@@ -1,11 +1,13 @@
 ---
 title: Recipes
-description: Copy-paste recipes for common multi-step form tasks with WizardKit, including react-hook-form with Zod, Next.js App Router and saving progress to localStorage.
+description: Recipes for common multi-step form tasks with WizardKit, including react-hook-form with Zod, Next.js App Router and saving progress to localStorage.
 ---
 
 # Recipes
 
-Complete, working answers to common multi-step form tasks. The code on these pages is type-checked against the published packages. The wizard flows were run against the core, and the Next.js project was built with `next build`.
+Worked answers to common multi-step form tasks.
+
+The code on these pages is type-checked against the published packages. The wizard flows were run against the core, including the failure paths, and the Next.js project was built with `next build`. The components were not tested in a browser, and the server endpoints are placeholders you replace with your own.
 
 | Recipe | What it shows |
 | --- | --- |

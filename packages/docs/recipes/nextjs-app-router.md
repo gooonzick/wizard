@@ -1,13 +1,13 @@
 ---
 title: Multi-step form in Next.js App Router
-description: Build a multi-step form in Next.js App Router with WizardKit. Client component for the wizard, a Server Action on completion and saved progress without hydration errors.
+description: Build a multi-step form in Next.js App Router with WizardKit. Client component for the wizard, a Server Action that validates on completion and saved progress without hydration errors.
 ---
 
 # Multi-step form in Next.js App Router
 
 This recipe adds a multi-step signup to a Next.js App Router project. The wizard runs in a client component, the final submit goes to a Server Action, and progress is saved to `localStorage` without hydration errors.
 
-Tested with Next.js 16 and React 19: the project below builds, and the page is prerendered as static content.
+Built with Next.js 16 and React 19: the project below compiles with `next build`, and the page is prerendered as static content. The Server Action validates its input but does not create anything; replace the placeholder with your own code.
 
 ## Install
 
@@ -22,31 +22,16 @@ app/signup/
 ├── page.tsx         # Server Component
 ├── signup-form.tsx  # Client Component with the wizard
 ├── signup.ts        # Wizard definition
+├── schema.ts        # Zod schemas shared by browser and server
 └── actions.ts       # Server Action
 ```
 
-## 1. The Server Action
+## 1. The schemas
 
-```ts [app/signup/actions.ts]
-"use server";
+The step schemas drive the wizard. `signupSchema` describes the whole payload and is what the server checks.
 
-import type { Signup } from "./signup";
-
-export async function createAccount(data: Signup) {
-  // Validate again on the server: never trust data sent from the browser.
-  // await db.accounts.create(data);
-  console.log("createAccount", data.email);
-}
-```
-
-## 2. The wizard definition
-
-The definition is plain TypeScript. `onComplete` calls the Server Action when the user confirms the last step.
-
-```ts [app/signup/signup.ts]
-import { createWizard } from "@wizardkit/core";
+```ts [app/signup/schema.ts]
 import { z } from "zod";
-import { createAccount } from "./actions";
 
 export const accountSchema = z.object({
   email: z.string().email("Enter a valid email"),
@@ -57,7 +42,43 @@ export const companySchema = z.object({
   company: z.string().min(1, "Company name is required"),
 });
 
-export type Signup = z.infer<typeof accountSchema> & z.infer<typeof companySchema>;
+/** The whole signup, as the server must receive it. */
+export const signupSchema = accountSchema
+  .extend({ company: z.string() })
+  .refine((data) => !data.isBusiness || data.company.trim().length > 0, {
+    path: ["company"],
+    message: "Company name is required",
+  });
+
+export type Signup = z.infer<typeof signupSchema>;
+```
+
+## 2. The Server Action
+
+```ts [app/signup/actions.ts]
+"use server";
+
+import { signupSchema } from "./schema";
+
+export async function createAccount(input: unknown) {
+  // A Server Action is a public endpoint: anyone can call it with any payload.
+  // Parse the input here; the wizard's checks ran in the browser only.
+  const result = signupSchema.safeParse(input);
+  if (!result.success) throw new Error("Invalid signup data");
+
+  // Placeholder: create the account with result.data, for example
+  // await db.accounts.create(result.data);
+}
+```
+
+## 3. The wizard definition
+
+The definition is plain TypeScript. `onComplete` calls the Server Action when the user confirms the last step.
+
+```ts [app/signup/signup.ts]
+import { createWizard } from "@wizardkit/core";
+import { createAccount } from "./actions";
+import { type Signup, accountSchema, companySchema } from "./schema";
 
 export const signup = createWizard<Signup>("signup")
   .initialStep("account")
@@ -71,19 +92,25 @@ export const signup = createWizard<Signup>("signup")
       .next("review"),
   )
   .step("review", (s) => s.title("Review").previous("company"))
+  // If the action throws, the wizard stays on the review step.
   .onComplete((data) => createAccount(data))
   .build();
 ```
 
-## 3. The client component
+## 4. The client component
 
 ```tsx [app/signup/signup-form.tsx]
 "use client";
 
-import { createPersistencePlugin, localStorageAdapter } from "@wizardkit/core";
+import {
+  WizardValidationError,
+  createPersistencePlugin,
+  localStorageAdapter,
+} from "@wizardkit/core";
 import { useWizard } from "@wizardkit/react";
-import { useMemo, useSyncExternalStore } from "react";
-import { type Signup, signup } from "./signup";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import type { Signup } from "./schema";
+import { signup } from "./signup";
 
 const subscribe = () => () => {};
 
@@ -97,6 +124,7 @@ function useIsClient() {
 }
 
 function SignupWizard() {
+  // One plugin per wizard instance: it holds timers and a reference to the wizard.
   const plugins = useMemo(
     () => [
       createPersistencePlugin<Signup>({
@@ -111,8 +139,24 @@ function SignupWizard() {
     initialData: { email: "", isBusiness: false, company: "" },
     plugins,
   });
+  const [failure, setFailure] = useState<string>();
 
-  if (state.isCompleted) return <p>Account created.</p>;
+  // goNext() and goBack() reject when a move is refused. Validation errors are
+  // rendered from `validation.validationErrors`; anything else gets a message.
+  const move = async (go: () => Promise<void>) => {
+    setFailure(undefined);
+    try {
+      await go();
+    } catch (error) {
+      if (!(error instanceof WizardValidationError)) {
+        setFailure("Something went wrong. Please try again.");
+      }
+    }
+  };
+
+  if (state.isCompleted) return <p>Thanks! Your account is ready.</p>;
+
+  const errors = validation.validationErrors ?? {};
 
   return (
     <div>
@@ -120,11 +164,22 @@ function SignupWizard() {
 
       {state.currentStepId === "account" && (
         <>
+          <label htmlFor="email">Email</label>
           <input
+            id="email"
             type="email"
+            autoComplete="email"
             value={state.data.email}
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby={errors.email ? "email-error" : undefined}
             onChange={(event) => actions.updateField("email", event.target.value)}
           />
+          {errors.email && (
+            <p id="email-error" role="alert">
+              {errors.email}
+            </p>
+          )}
+
           <label>
             <input
               type="checkbox"
@@ -137,25 +192,45 @@ function SignupWizard() {
       )}
 
       {state.currentStepId === "company" && (
-        <input
-          value={state.data.company}
-          onChange={(event) => actions.updateField("company", event.target.value)}
-        />
+        <>
+          <label htmlFor="company">Company name</label>
+          <input
+            id="company"
+            autoComplete="organization"
+            value={state.data.company}
+            aria-invalid={Boolean(errors.company)}
+            aria-describedby={errors.company ? "company-error" : undefined}
+            onChange={(event) => actions.updateField("company", event.target.value)}
+          />
+          {errors.company && (
+            <p id="company-error" role="alert">
+              {errors.company}
+            </p>
+          )}
+        </>
       )}
 
-      {state.currentStepId === "review" && <p>{state.data.email}</p>}
+      {state.currentStepId === "review" && (
+        <>
+          <p>{state.data.email}</p>
+          {state.data.isBusiness && <p>{state.data.company}</p>}
+        </>
+      )}
 
-      {validation.validationErrors &&
-        Object.entries(validation.validationErrors).map(([field, message]) => (
-          <p key={field} role="alert">
-            {message}
-          </p>
-        ))}
+      {failure && <p role="alert">{failure}</p>}
 
-      <button type="button" onClick={() => navigation.goBack()} disabled={!navigation.canGoBack}>
+      <button
+        type="button"
+        onClick={() => move(navigation.goBack)}
+        disabled={!navigation.canGoBack || loading.isNavigating}
+      >
         Back
       </button>
-      <button type="button" onClick={() => navigation.goNext()} disabled={loading.isNavigating}>
+      <button
+        type="button"
+        onClick={() => move(navigation.goNext)}
+        disabled={loading.isNavigating}
+      >
         {navigation.isLastStep ? "Create account" : "Next"}
       </button>
     </div>
@@ -173,7 +248,7 @@ export function SignupForm() {
 }
 ```
 
-## 4. The page
+## 5. The page
 
 ```tsx [app/signup/page.tsx]
 import { SignupForm } from "./signup-form";
@@ -200,7 +275,13 @@ If you do not persist progress, you can drop `useIsClient` and render `<SignupWi
 
 ## Notes
 
-- **`"use client"` is required** in the file that calls `useWizard`. The definition file needs no directive.
-- **Create plugins inside `useMemo`**, not at module level. A module-level plugin would be shared between requests on the server.
-- **Validate again in the Server Action.** The wizard's validation runs in the browser and can be bypassed.
-- **One step per URL?** This recipe keeps all steps on one route. If each step needs its own URL, call `router.replace` from an `onStepEnter` handler to mirror the current step in the address bar.
+- **Where `"use client"` goes.** Put it in the file the Server Component imports, here `signup-form.tsx`. Files imported from that file, such as `signup.ts`, become part of the client bundle without a directive of their own.
+- **One persistence plugin per wizard.** The plugin holds timers and a reference to its wizard, so create it inside the component with `useMemo`. A plugin created at module level would be shared by every wizard that imports the module.
+- **Handle rejected navigation.** `goNext()` and `goBack()` reject when a move is refused, including when validation fails. The `move` helper catches them: validation errors are shown from `validation.validationErrors`, and other failures, such as the Server Action throwing, get a retry message.
+- **The Server Action is a public endpoint.** It parses its input with `signupSchema` because the wizard's validation runs in the browser and can be bypassed.
+
+## One URL per step
+
+This recipe keeps all steps on one route. To show the current step in the address bar, call `router.replace` from a `useEffect` that depends on `state.currentStepId`. Do it in an effect rather than in an `onStepEnter` handler: that handler can fire while the component is rendering, and it does not fire when saved progress is restored.
+
+Making the URL drive the wizard is a separate job. You would read the step from the URL on load and on browser Back and Forward, and call `navigation.goTo()`.

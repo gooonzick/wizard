@@ -1,6 +1,6 @@
 ---
 title: Save and restore multi-step form progress
-description: Save multi-step form progress to localStorage and restore it after a page reload with WizardKit's persistence plugin, including how to keep secrets out of storage.
+description: Save multi-step form progress to localStorage and restore it after a page reload with WizardKit's persistence plugin, including what is saved, when, and how to handle sensitive data.
 ---
 
 # Save and restore multi-step form progress
@@ -9,88 +9,86 @@ A long form should survive a page reload. WizardKit's persistence plugin saves t
 
 ## Add the plugin
 
-```tsx [PersistentSignup.tsx]
+This continues the [react-hook-form and Zod recipe](/recipes/react-hook-form-zod). Only the `SignupForm` wrapper changes: it creates the plugin and passes it to the provider. Here the step components from that recipe have been moved to `Steps.tsx`, so this file contains the wrapper alone.
+
+```tsx [SignupForm.tsx]
 import { createPersistencePlugin, localStorageAdapter } from "@wizardkit/core";
-import { useWizard } from "@wizardkit/react";
+import { WizardProvider } from "@wizardkit/react";
 import { useMemo } from "react";
+import { Steps } from "./Steps";
 import { type Signup, signup } from "./signup";
 
-export function PersistentSignup() {
-  // Create the plugin once: `plugins` is read a single time, when the wizard is created.
+const ONE_WEEK = 7 * 24 * 60 * 60 * 1000;
+
+export function SignupForm() {
+  // One plugin per wizard, created once: `plugins` is read when the wizard is created.
   const plugins = useMemo(
     () => [
       createPersistencePlugin<Signup>({
         adapter: localStorageAdapter<Signup>("wizard:signup"),
-        debounceMs: 300,
+        maxAgeMs: ONE_WEEK,
+        flushOnUnload: true,
       }),
     ],
     [],
   );
 
-  const { state, actions, navigation } = useWizard({
-    definition: signup,
-    initialData: { email: "", isBusiness: false, company: "" },
-    plugins,
-  });
-
   return (
-    <div>
-      <p>
-        Step {state.progress.currentStepIndex + 1} of {state.progress.enabledSteps}
-      </p>
-
-      {state.currentStepId === "account" && (
-        <input
-          type="email"
-          value={state.data.email}
-          onChange={(event) => actions.updateField("email", event.target.value)}
-        />
-      )}
-      {/* other steps */}
-
-      <button type="button" onClick={() => navigation.goBack()} disabled={!navigation.canGoBack}>
-        Back
-      </button>
-      <button type="button" onClick={() => navigation.goNext()}>
-        {navigation.isLastStep ? "Create account" : "Next"}
-      </button>
-      <button type="button" onClick={() => actions.reset()}>
-        Start over
-      </button>
-    </div>
+    <WizardProvider
+      definition={signup}
+      initialData={{ email: "", isBusiness: false, company: "" }}
+      plugins={plugins}
+    >
+      <Steps />
+    </WizardProvider>
   );
 }
 ```
 
-The `signup` definition is the one from the [react-hook-form and Zod recipe](/recipes/react-hook-form-zod#_1-define-the-flow).
-
 ## What the plugin does
 
 - **Restores on creation.** With `localStorage` the saved state is applied before the first render, so the user lands on the step they left, with their data and history. Back still works after a restore.
-- **Saves automatically.** Data changes are saved after the debounce interval, and every step change is saved immediately.
+- **Saves automatically.** Changes to the wizard's data are saved after a debounce (300 ms by default), and every step change is saved right away.
 - **Cleans up.** The saved record is removed when the wizard completes and when you call `actions.reset()`.
+- **Expires.** `maxAgeMs` discards a saved record older than the given age. Without it a record never expires.
 
 Use a different storage key for each wizard. Two wizards sharing a key overwrite each other's progress.
 
-## Keep secrets out of storage
+## What is saved, and when
 
-Anything in the wizard's data is saved unless you remove it. Strip sensitive fields with `beforeSave`:
+The plugin saves the wizard's data, not what is typed into a form library.
 
-```ts [checkout.ts]
+In the react-hook-form recipe, a step's values enter the wizard only when the step is submitted. So a reload brings the user back to the right step with every completed step filled in, but the step they were typing in starts from its last submitted values.
+
+To keep a step while it is being typed, write its fields into the wizard as they change: use controlled inputs with `actions.updateField`, as the [Next.js recipe](/recipes/nextjs-app-router) does, or copy react-hook-form's values with `updateData` from a `watch` subscription.
+
+Debounced saves can be lost if the tab closes within the debounce interval. `flushOnUnload: true`, used above, writes any pending save when the page is hidden.
+
+## Sensitive data
+
+Everything in the wizard's data is written to storage, where any script running on your site can read it.
+
+- **Keep secrets out of the wizard's data when you can.** Card numbers belong in your payment provider's hosted fields, which give you a token to store instead.
+- **Saved data stays on the device** until the wizard completes, is reset, or expires. The signup above saves an email address. On shared computers, set `maxAgeMs` and clear the record on sign-out with the plugin's `clear()` method.
+- **If a secret must be in the data**, remove it before each write with `beforeSave`:
+
+```ts [persistence.ts]
 import { createPersistencePlugin, sessionStorageAdapter } from "@wizardkit/core";
 
-type Checkout = { email: string; cardNumber: string };
+type Signup = { email: string; password: string };
 
-export const persistence = createPersistencePlugin<Checkout>({
-  adapter: sessionStorageAdapter<Checkout>("wizard:checkout"),
+export const persistence = createPersistencePlugin<Signup>({
+  adapter: sessionStorageAdapter<Signup>("wizard:signup"),
   beforeSave: (state) => ({
     ...state,
-    data: { ...state.data, cardNumber: "" },
+    data: { ...state.data, password: "" },
   }),
 });
 ```
 
-`sessionStorageAdapter` keeps progress only until the tab is closed, which suits checkouts and other short-lived flows.
+`beforeSave` affects future writes only. It does not remove a value that an earlier version of your code already saved.
+
+`sessionStorageAdapter` keeps progress only until the tab is closed, which suits short-lived flows.
 
 ## Server rendering
 

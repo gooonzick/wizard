@@ -314,19 +314,24 @@ function AccountStep() {
   const { updateData } = useWizardActions<Signup>();
   const { goNext } = useWizardNavigation();
 
-  const { register, handleSubmit } = useForm<Pick<Signup, "email">>({
+  const { register, handleSubmit, formState } = useForm<Pick<Signup, "email">>({
     defaultValues: { email: data.email },
   });
 
   const onSubmit = handleSubmit(async (values) => {
     updateData((current) => ({ ...current, ...values }));
-    await goNext();
+    // goNext() rejects when the wizard refuses the move; see "Handling Errors".
+    await goNext().catch(() => {});
   });
 
   return (
-    <form onSubmit={onSubmit}>
-      <input {...register("email", { required: true })} />
-      <button type="submit">Next</button>
+    <form onSubmit={onSubmit} noValidate>
+      <label htmlFor="email">Email</label>
+      <input id="email" type="email" {...register("email", { required: "Email is required" })} />
+      {formState.errors.email && <p role="alert">{formState.errors.email.message}</p>}
+      <button type="submit" disabled={formState.isSubmitting}>
+        Next
+      </button>
     </form>
   );
 }
