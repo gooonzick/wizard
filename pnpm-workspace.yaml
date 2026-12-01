@@ -1,3 +1,10 @@
 packages:
   - "packages/*"
   - "examples/*"
+
+# wrangler pulls in @cloudflare/workers-utils, whose optional vitest peer gets
+# resolved against the docs site's Vite 5 (VitePress). That made pnpm point
+# @vitest/coverage-v8 at a vitest built on Vite 5, which breaks `vitest --coverage`
+# in every package. Nothing here uses that peer, so drop it.
+overrides:
+  "@cloudflare/workers-utils>vitest": "-"
