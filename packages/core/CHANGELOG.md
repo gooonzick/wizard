@@ -1,5 +1,15 @@
 # @wizardkit/core
 
+## 1.13.0
+
+### Minor Changes
+
+- c2e9d1f: Rename the packages from `@gooonzick/wizard-*` to `@wizardkit/*`. The API is unchanged: replace the package names in `package.json` and in imports (`@gooonzick/wizard-core` becomes `@wizardkit/core`, `@gooonzick/wizard-react` becomes `@wizardkit/react`, and so on; subpaths such as `/plugins` and `/runes` keep their names). The documentation moved to https://wizardkit.dev.
+
+### Patch Changes
+
+- c2e9d1f: `createLinearWizard()` now accepts synchronous `validate`, `onSubmit` and `onComplete` handlers, like `createWizard()` and `createStep()` already do. Previously its types required each of them to return a promise, so a plain `validate: (data) => ({ valid: true })` was a type error. Async handlers keep working unchanged.
+
 ## 1.12.0
 
 ### Minor Changes
