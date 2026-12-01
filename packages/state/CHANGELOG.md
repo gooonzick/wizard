@@ -1,5 +1,17 @@
 # @wizardkit/state
 
+## 1.13.0
+
+### Minor Changes
+
+- c2e9d1f: Rename the packages from `@gooonzick/wizard-*` to `@wizardkit/*`. The API is unchanged: replace the package names in `package.json` and in imports (`@gooonzick/wizard-core` becomes `@wizardkit/core`, `@gooonzick/wizard-react` becomes `@wizardkit/react`, and so on; subpaths such as `/plugins` and `/runes` keep their names). The documentation moved to https://wizardkit.dev.
+
+### Patch Changes
+
+- Updated dependencies [c2e9d1f]
+- Updated dependencies [c2e9d1f]
+  - @wizardkit/core@1.13.0
+
 ## 1.12.0
 
 ### Minor Changes

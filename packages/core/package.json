@@ -1,6 +1,6 @@
 {
 	"name": "@wizardkit/core",
-	"version": "1.12.0",
+	"version": "1.13.0",
 	"description": "Headless, type-safe multi-step form and wizard engine for TypeScript. Declarative steps, conditional branching, validation, history and lazy steps. Framework-agnostic core of WizardKit.",
 	"keywords": [
 		"wizard",

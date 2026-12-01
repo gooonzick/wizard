@@ -1,5 +1,19 @@
 # @wizardkit/react
 
+## 1.13.0
+
+### Minor Changes
+
+- c2e9d1f: Support React 18: the peer range is now `^18.0.0 || ^19.0.0` (was `^19.2.7`). The binding only uses APIs available since React 18 (`useSyncExternalStore`, context, the automatic JSX runtime). One development-only difference: under React 18 `<StrictMode>` the wizard machine created by the discarded first mount render is never destroyed, so each plugin's `onInit` runs one extra time without a matching `destroy()`. Production builds and React 19 are not affected; the built-in plugins are idempotent on `onInit`.
+- c2e9d1f: Rename the packages from `@gooonzick/wizard-*` to `@wizardkit/*`. The API is unchanged: replace the package names in `package.json` and in imports (`@gooonzick/wizard-core` becomes `@wizardkit/core`, `@gooonzick/wizard-react` becomes `@wizardkit/react`, and so on; subpaths such as `/plugins` and `/runes` keep their names). The documentation moved to https://wizardkit.dev.
+
+### Patch Changes
+
+- Updated dependencies [c2e9d1f]
+- Updated dependencies [c2e9d1f]
+  - @wizardkit/core@1.13.0
+  - @wizardkit/state@1.13.0
+
 ## 1.12.0
 
 ### Minor Changes
