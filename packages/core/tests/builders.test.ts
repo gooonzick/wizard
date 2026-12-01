@@ -1,8 +1,12 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { WizardData } from "../src";
+import { WizardMachine } from "../src";
 import { createStep } from "../src/builders/create-step";
-import { createWizard } from "../src/builders/create-wizard";
+import {
+	createLinearWizard,
+	createWizard,
+} from "../src/builders/create-wizard";
 
 describe("StepBuilder", () => {
 	test("should build step with all properties", () => {
@@ -157,5 +161,38 @@ describe("StepBuilder.lazy (WIZ-013)", () => {
 			.step("a", (s) => s.lazy(loader))
 			.build();
 		expect(def.steps.a.load).toBe(loader);
+	});
+});
+
+describe("createLinearWizard", () => {
+	test("accepts synchronous validate, onSubmit and onComplete handlers", async () => {
+		const onSubmit = vi.fn();
+		const onComplete = vi.fn();
+		const definition = createLinearWizard<{ name: string }>({
+			id: "linear",
+			steps: [
+				{
+					id: "only",
+					validate: (data) => ({
+						valid: Boolean(data.name),
+						errors: data.name ? undefined : { name: "Name is required" },
+					}),
+					onSubmit,
+				},
+			],
+			onComplete,
+		});
+		const events = { onComplete: vi.fn() };
+		const machine = new WizardMachine(definition, {}, { name: "" }, events);
+
+		await expect(machine.goNext()).rejects.toThrow("Validation failed");
+		expect(onSubmit).not.toHaveBeenCalled();
+
+		machine.updateData((data) => ({ ...data, name: "Ada" }));
+		await machine.goNext();
+
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+		expect(onComplete).toHaveBeenCalledWith({ name: "Ada" }, {});
+		expect(events.onComplete).toHaveBeenCalledWith({ name: "Ada" });
 	});
 });
