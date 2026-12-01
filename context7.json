@@ -1,0 +1,27 @@
+{
+	"$schema": "https://context7.com/schema/context7.json",
+	"projectTitle": "WizardKit",
+	"description": "Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid. Declarative steps, conditional branching, validation, navigation history, lazy steps and plugins.",
+	"folders": ["packages/docs"],
+	"excludeFolders": [
+		"packages/docs/.vitepress",
+		"packages/docs/public",
+		"**/node_modules",
+		"**/dist"
+	],
+	"excludeFiles": ["CHANGELOG.md", "ci-cd.md"],
+	"rules": [
+		"Install @wizardkit/core plus one binding: @wizardkit/react, @wizardkit/vue, @wizardkit/svelte or @wizardkit/solid.",
+		"The packages were renamed from @gooonzick/wizard-*; always import from @wizardkit/*.",
+		"Wizard data types must extend Record<string, unknown>.",
+		"Define steps as data with createWizard(), createLinearWizard() or a WizardDefinition; do not track the step index in component state.",
+		"Use conditional transitions (nextWhen) or the enabled guard for branching instead of if/else in components.",
+		"Guards must be pure and return a boolean; combine them with andGuards, orGuards and notGuard.",
+		"Validate with requiredFields, combineValidators or createStandardSchemaValidator (Zod, Valibot, ArkType).",
+		"For Back buttons use navigation.goBack() and navigation.canGoBack so branched flows return to the visited step.",
+		"Persist progress with createPersistencePlugin and localStorageAdapter instead of writing to storage by hand.",
+		"Import built-in plugins from @wizardkit/core or @wizardkit/core/plugins.",
+		"Svelte 5 runes API lives in @wizardkit/svelte/runes; the main entry exposes stores for Svelte 4 and 5.",
+		"WizardKit is headless: render your own inputs and buttons, it ships no UI components."
+	]
+}
