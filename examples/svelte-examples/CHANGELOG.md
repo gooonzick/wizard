@@ -1,5 +1,13 @@
 # @wizardkit/svelte-example
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies [a74fbff]
+  - @wizardkit/core@1.13.2
+  - @wizardkit/svelte@1.13.2
+
 ## 0.0.9
 
 ### Patch Changes
