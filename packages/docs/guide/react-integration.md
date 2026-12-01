@@ -301,38 +301,38 @@ export function WizardForm() {
 
 ### Form Library Integration (React Hook Form)
 
+Let react-hook-form manage the fields of a step and the wizard manage the flow. On a valid submit, copy the step's values into the wizard, then move on:
+
 ```tsx
 import { useForm } from "react-hook-form";
-import { useWizard } from "@wizardkit/react";
+import { useWizardActions, useWizardData, useWizardNavigation } from "@wizardkit/react";
 
-export function FormWizard() {
-  const { register, handleSubmit, watch } = useForm();
-  const { state, navigation, actions, validation } = useWizard({
-    definition,
-    initialData,
+type Signup = { email: string; company: string };
+
+function AccountStep() {
+  const { data } = useWizardData<Signup>();
+  const { updateData } = useWizardActions<Signup>();
+  const { goNext } = useWizardNavigation();
+
+  const { register, handleSubmit } = useForm<Pick<Signup, "email">>({
+    defaultValues: { email: data.email },
   });
 
-  const formData = watch();
-
-  const handleStepSubmit = async () => {
-    // Validate current step
-    await actions.validate();
-    if (validation.isValid) {
-      await navigation.goNext();
-    }
-  };
+  const onSubmit = handleSubmit(async (values) => {
+    updateData((current) => ({ ...current, ...values }));
+    await goNext();
+  });
 
   return (
-    <form onSubmit={handleSubmit(handleStepSubmit)}>
-      {state.currentStepId === "personal" && <input {...register("name")} />}
-
-      <button type="submit">
-        {navigation.isLastStep ? "Complete" : "Next"}
-      </button>
+    <form onSubmit={onSubmit}>
+      <input {...register("email", { required: true })} />
+      <button type="submit">Next</button>
     </form>
   );
 }
 ```
+
+Render the step inside a `WizardProvider`. For a complete example with Zod schemas, a conditional step and a review screen, see the recipe [Multi-step form with react-hook-form and Zod](/recipes/react-hook-form-zod).
 
 ### Custom Context with API Client
 
