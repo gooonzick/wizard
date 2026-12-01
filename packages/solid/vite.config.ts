@@ -24,8 +24,8 @@ export default defineConfig({
 			external: [
 				"solid-js",
 				"solid-js/web",
-				"@gooonzick/wizard-core",
-				"@gooonzick/wizard-state",
+				"@wizardkit/core",
+				"@wizardkit/state",
 			],
 		},
 	},

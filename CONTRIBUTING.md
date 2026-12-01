@@ -1,6 +1,6 @@
-# Contributing to WizardForm
+# Contributing to WizardKit
 
-Thank you for considering contributing to WizardForm! This document provides guidelines and instructions for contributing.
+Thank you for considering contributing to WizardKit! This document provides guidelines and instructions for contributing.
 
 ## Table of Contents
 
@@ -50,11 +50,11 @@ This project follows a standard code of conduct. Be respectful, inclusive, and c
 ```
 wizard-vite/
 ├── packages/
-│   ├── core/       # @gooonzick/wizard-core - Framework-agnostic core
-│   ├── react/      # @gooonzick/wizard-react - React integration
-│   ├── vue/        # @gooonzick/wizard-vue - Vue integration
-│   ├── svelte/     # @gooonzick/wizard-svelte - Svelte integration (stores + runes)
-│   └── solid/      # @gooonzick/wizard-solid - Solid.js integration (signals)
+│   ├── core/       # @wizardkit/core - Framework-agnostic core
+│   ├── react/      # @wizardkit/react - React integration
+│   ├── vue/        # @wizardkit/vue - Vue integration
+│   ├── svelte/     # @wizardkit/svelte - Svelte integration (stores + runes)
+│   └── solid/      # @wizardkit/solid - Solid.js integration (signals)
 ├── examples/       # Example applications
 └── docs/          # Documentation
 ```
@@ -71,11 +71,11 @@ pnpm test
 pnpm test:watch
 
 # Run tests for specific package
-pnpm --filter=@gooonzick/wizard-core test
-pnpm --filter=@gooonzick/wizard-react test
-pnpm --filter=@gooonzick/wizard-vue test
-pnpm --filter=@gooonzick/wizard-svelte test
-pnpm --filter=@gooonzick/wizard-solid test
+pnpm --filter=@wizardkit/core test
+pnpm --filter=@wizardkit/react test
+pnpm --filter=@wizardkit/vue test
+pnpm --filter=@wizardkit/svelte test
+pnpm --filter=@wizardkit/solid test
 ```
 
 ### Building
@@ -85,7 +85,7 @@ pnpm --filter=@gooonzick/wizard-solid test
 pnpm build
 
 # Build specific package
-pnpm --filter=@gooonzick/wizard-core build
+pnpm --filter=@wizardkit/core build
 ```
 
 ### Linting and Formatting
@@ -161,11 +161,11 @@ Types:
 
 Scopes:
 
-- `core`: Changes to @gooonzick/wizard-core
-- `react`: Changes to @gooonzick/wizard-react
-- `vue`: Changes to @gooonzick/wizard-vue
-- `svelte`: Changes to @gooonzick/wizard-svelte
-- `solid`: Changes to @gooonzick/wizard-solid
+- `core`: Changes to @wizardkit/core
+- `react`: Changes to @wizardkit/react
+- `vue`: Changes to @wizardkit/vue
+- `svelte`: Changes to @wizardkit/svelte
+- `solid`: Changes to @wizardkit/solid
 - `examples`: Changes to examples
 - `ci`: Changes to CI/CD
 
@@ -249,7 +249,7 @@ Svelte component and does not format one, so `packages/svelte/biome.json` and
 
 ### Architecture Principles
 
-1. **Framework Agnostic Core**: Keep `@gooonzick/wizard-core` free of framework dependencies
+1. **Framework Agnostic Core**: Keep `@wizardkit/core` free of framework dependencies
 2. **Type Safety**: Use TypeScript generics to ensure type safety
 3. **Immutability**: Prefer immutable data structures
 4. **Single Responsibility**: Each function/class should have one clear purpose
@@ -288,10 +288,10 @@ describe("WizardMachine", () => {
 
 ```bash
 # Run specific test file
-pnpm --filter=@gooonzick/wizard-core test wizard-machine.test.ts
+pnpm --filter=@wizardkit/core test wizard-machine.test.ts
 
 # Run tests matching pattern
-pnpm --filter=@gooonzick/wizard-core test -t "navigation"
+pnpm --filter=@wizardkit/core test -t "navigation"
 ```
 
 ## Documentation

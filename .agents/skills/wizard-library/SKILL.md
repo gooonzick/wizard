@@ -16,7 +16,7 @@ Use this skill to execute Wizard tasks with high correctness and minimal regress
 
 ## Use Correctly By Area
 
-### Core (`@gooonzick/wizard-core`)
+### Core (`@wizardkit/core`)
 
 - Change behavior through the core public APIs and machine flow.
 - Keep transition logic centralized in `resolveTransition()` semantics.
@@ -37,12 +37,12 @@ Use this skill to execute Wizard tasks with high correctness and minimal regress
   `WizardState.isLoadingStep`, `WizardStepLoadError`, `ErrorContext.phase` `"load"`.
   See `references/api_reference.md` and `references/architecture_and_changes.md`.
 
-### React (`@gooonzick/wizard-react`)
+### React (`@wizardkit/react`)
 
 - Keep `useWizard` API shape stable unless request explicitly requires breaking changes.
 - Preserve loading-state handling (`isValidating`, `isSubmitting`, `isNavigating`, and the machine-mirrored `isLoadingStep`).
 
-### Vue (`@gooonzick/wizard-vue`)
+### Vue (`@wizardkit/vue`)
 
 - Preserve composable return structure parity with React slices (`state`, `validation`, `navigation`, `loading`, `actions`).
 - Keep machine-driven state updates and avoid introducing duplicate state authority.

@@ -1,4 +1,4 @@
-import type { ValidationResult } from "@gooonzick/wizard-core";
+import type { ValidationResult } from "@wizardkit/core";
 import type { RegistrationData } from "../types/wizard-data";
 
 export const emailValidator = (data: RegistrationData): ValidationResult => {

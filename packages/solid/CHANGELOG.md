@@ -1,4 +1,4 @@
-# @gooonzick/wizard-solid
+# @wizardkit/solid
 
 ## 1.11.2
 

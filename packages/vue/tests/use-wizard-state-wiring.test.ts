@@ -1,6 +1,6 @@
-import { createLinearWizard } from "@gooonzick/wizard-core";
-import type { WizardStateManager } from "@gooonzick/wizard-state";
 import { mount } from "@vue/test-utils";
+import { createLinearWizard } from "@wizardkit/core";
+import type { WizardStateManager } from "@wizardkit/state";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, nextTick } from "vue";
 import type { UseWizardReturn } from "../src/types";
@@ -14,9 +14,8 @@ const captured = vi.hoisted(() => ({
 	managers: [] as unknown[],
 }));
 
-vi.mock("@gooonzick/wizard-state", async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import("@gooonzick/wizard-state")>();
+vi.mock("@wizardkit/state", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@wizardkit/state")>();
 	return {
 		...actual,
 		createMachineAndManager: ((options) => {

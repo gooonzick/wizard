@@ -1,9 +1,23 @@
 {
     "versionGroups": [
         {
-            "label": "@gooonzick/wizard-svelte supports Svelte 4 and 5, so its peer range is deliberately wider than the Svelte 5 dev dependency CI builds against.",
+            "label": "@wizardkit/react supports React 18 and 19, so its peer range is deliberately wider than the React 19 dev dependency CI builds against.",
             "packages": [
-                "@gooonzick/wizard-svelte"
+                "@wizardkit/react"
+            ],
+            "dependencies": [
+                "react",
+                "react-dom"
+            ],
+            "dependencyTypes": [
+                "peer"
+            ],
+            "isIgnored": true
+        },
+        {
+            "label": "@wizardkit/svelte supports Svelte 4 and 5, so its peer range is deliberately wider than the Svelte 5 dev dependency CI builds against.",
+            "packages": [
+                "@wizardkit/svelte"
             ],
             "dependencies": [
                 "svelte"
@@ -14,9 +28,9 @@
             "isIgnored": true
         },
         {
-            "label": "@gooonzick/wizard-solid supports Solid 1.8+, so its peer range is deliberately wider than the Solid 1.9 dev dependency CI builds against.",
+            "label": "@wizardkit/solid supports Solid 1.8+, so its peer range is deliberately wider than the Solid 1.9 dev dependency CI builds against.",
             "packages": [
-                "@gooonzick/wizard-solid"
+                "@wizardkit/solid"
             ],
             "dependencies": [
                 "solid-js"

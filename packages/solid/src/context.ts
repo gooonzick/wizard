@@ -1,4 +1,4 @@
-import type { WizardData } from "@gooonzick/wizard-core";
+import type { WizardData } from "@wizardkit/core";
 import { createComponent, createContext, type JSX, useContext } from "solid-js";
 import type { Wizard } from "./types";
 

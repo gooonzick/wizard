@@ -1,4 +1,4 @@
-import { createWizard } from "@gooonzick/wizard-core";
+import { createWizard } from "@wizardkit/core";
 
 /** Shared registration data used by several React demos. */
 export type RegistrationData = {

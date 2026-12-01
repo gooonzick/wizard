@@ -1,4 +1,4 @@
-import type { WizardData } from "@gooonzick/wizard-core";
+import type { WizardData } from "@wizardkit/core";
 import { computed, type WritableComputedRef } from "vue";
 import type {
 	UseWizardActions,

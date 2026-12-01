@@ -1,7 +1,7 @@
 import {
 	createPersistencePlugin,
 	type PersistencePlugin,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AsyncMemoryAdapter,

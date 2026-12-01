@@ -1,5 +1,5 @@
-import type { WizardSerializedState } from "@gooonzick/wizard-core";
-import { WizardRestoreError } from "@gooonzick/wizard-core";
+import type { WizardSerializedState } from "@wizardkit/core";
+import { WizardRestoreError } from "@wizardkit/core";
 import { get } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
 import { createWizardStore } from "../src/create-wizard-store";

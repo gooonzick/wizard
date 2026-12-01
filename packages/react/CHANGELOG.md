@@ -1,4 +1,4 @@
-# @gooonzick/wizard-react
+# @wizardkit/react
 
 ## 1.11.2
 

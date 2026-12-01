@@ -1,4 +1,4 @@
-# @gooonzick/wizard-core
+# @wizardkit/core
 
 A framework-agnostic, type-safe state machine for building multi-step wizards in TypeScript.
 
@@ -17,13 +17,13 @@ A framework-agnostic, type-safe state machine for building multi-step wizards in
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-core
+npm install @wizardkit/core
 ```
 
 ## Quick Start
 
 ```typescript
-import { WizardMachine, createLinearWizard } from "@gooonzick/wizard-core";
+import { WizardMachine, createLinearWizard } from "@wizardkit/core";
 
 // 1. Define your data type
 type SignupData = {
@@ -78,7 +78,7 @@ console.log(machine.snapshot.currentStepId); // "email"
 Define wizards as data, not imperative code:
 
 ```typescript
-import type { WizardDefinition } from "@gooonzick/wizard-core";
+import type { WizardDefinition } from "@wizardkit/core";
 
 const wizard: WizardDefinition<MyData> = {
   id: "my-wizard",
@@ -120,8 +120,8 @@ below.
 ### Plugins
 
 ```typescript
-import { createLoggingPlugin, type WizardPlugin } from "@gooonzick/wizard-core";
-// or: import { createLoggingPlugin } from "@gooonzick/wizard-core/plugins";
+import { createLoggingPlugin, type WizardPlugin } from "@wizardkit/core";
+// or: import { createLoggingPlugin } from "@wizardkit/core/plugins";
 
 const plugins: WizardPlugin<MyData>[] = [
   createLoggingPlugin({ level: "debug" }),
@@ -137,7 +137,7 @@ Built-in persistence (restore on init, debounced auto-save, clear on complete/re
 import {
   createPersistencePlugin,
   localStorageAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 machine.use(
   createPersistencePlugin<MyData>({
@@ -147,7 +147,7 @@ machine.use(
 );
 ```
 
-See the [Plugins guide](../../docs/plugins.md) for veto semantics and lifecycle hooks.
+See the [Plugins guide](https://wizardkit.dev/guide/plugins) for veto semantics and lifecycle hooks.
 
 ### Lazy Steps
 
@@ -170,7 +170,7 @@ machine.preloadStep("documents").catch(() => {}); // prefetch, e.g. on hover of 
 
 A hook defined on both the skeleton and the loaded implementation is composed, not replaced (`validate` via `combineValidators`, both must pass; `onEnter` / `onLeave` / `onSubmit` run the skeleton's first), so `.required("passport").lazy(...)` keeps its required check.
 
-A failed load rejects the operation with `WizardStepLoadError` (message `Failed to load step "<id>": <cause message>`, native `cause`), is reported with `ErrorContext.phase === "load"`, leaves the wizard on its current step and is retried by the next attempt. Leaving a step whose own chunk failed is not blocked (its `onLeave` falls back to the skeleton's); only a failing target load blocks. `machine.preloadStep()` rejects, bindings' `actions.preloadStep()` never does. See the [Lazy Steps guide](../../docs/defining-wizards.md#lazy-steps).
+A failed load rejects the operation with `WizardStepLoadError` (message `Failed to load step "<id>": <cause message>`, native `cause`), is reported with `ErrorContext.phase === "load"`, leaves the wizard on its current step and is retried by the next attempt. Leaving a step whose own chunk failed is not blocked (its `onLeave` falls back to the skeleton's); only a failing target load blocks. `machine.preloadStep()` rejects, bindings' `actions.preloadStep()` never does. See the [Lazy Steps guide](https://wizardkit.dev/guide/defining-wizards#lazy-steps).
 
 ### Three Transition Types
 
@@ -237,7 +237,7 @@ const wizard: WizardDefinition<CheckoutData> = {
 Use fluent API for readability:
 
 ```typescript
-import { createWizard } from "@gooonzick/wizard-core";
+import { createWizard } from "@wizardkit/core";
 
 const wizard = createWizard<SignupData>("signup")
   .initialStep("personal")
@@ -324,7 +324,7 @@ import {
   combineValidators,
   requiredFields,
   createValidator,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 const emailValidator = createValidator(
   (data) => data.email?.includes("@"),
@@ -341,7 +341,7 @@ step.validate = combineValidators(
 ### Schema Validation
 
 ```typescript
-import { createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createStandardSchemaValidator } from "@wizardkit/core";
 
 step.validate = createStandardSchemaValidator(myValibotSchema);
 ```
@@ -463,10 +463,10 @@ machine.snapshot.data.unknown; // ❌ TypeScript error
 
 ## Documentation
 
-- [Getting Started](../../docs/getting-started.md) - Quick introduction
-- [Core Concepts](../../docs/core-concepts.md) - Understand the fundamentals
-- [Defining Wizards](../../docs/defining-wizards.md) - Different definition patterns
-- [API Reference](../../docs/api-reference.md) - Complete API documentation
+- [Getting Started](https://wizardkit.dev/guide/getting-started) - Quick introduction
+- [Core Concepts](https://wizardkit.dev/guide/core-concepts) - Understand the fundamentals
+- [Defining Wizards](https://wizardkit.dev/guide/defining-wizards) - Different definition patterns
+- [API Reference](https://wizardkit.dev/guide/api/core) - Complete API documentation
 
 ## No Dependencies
 

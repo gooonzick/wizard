@@ -1,5 +1,5 @@
-import { createLinearWizard } from "@gooonzick/wizard-core";
 import { act, render, renderHook } from "@testing-library/react";
+import { createLinearWizard } from "@wizardkit/core";
 import { describe, expect, it } from "vitest";
 import { useWizard } from "../src/use-wizard";
 import { useWizardField } from "../src/use-wizard-granular";

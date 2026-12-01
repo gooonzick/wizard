@@ -12,8 +12,8 @@ export default defineConfig({
 		alias: {
 			// MANDATORY: run tests against core/state TypeScript SOURCES, not dist
 			// (this is what packages/react and packages/vue do).
-			"@gooonzick/wizard-core": resolve(__dirname, "../core/src/index.ts"),
-			"@gooonzick/wizard-state": resolve(__dirname, "../state/src/index.ts"),
+			"@wizardkit/core": resolve(__dirname, "../core/src/index.ts"),
+			"@wizardkit/state": resolve(__dirname, "../state/src/index.ts"),
 			// NOTE: no `svelte -> node_modules/svelte` alias here (unlike
 			// packages/vue's `vue` alias). A path alias bypasses Svelte's exports
 			// map and makes `svelte/internal/client` unresolvable. There is only one

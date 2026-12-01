@@ -1,8 +1,8 @@
+import { fireEvent, screen, waitFor } from "@testing-library/svelte";
 import type {
 	PersistedWizardSnapshot,
 	WizardPersistenceAdapter,
-} from "@gooonzick/wizard-core";
-import { fireEvent, screen, waitFor } from "@testing-library/svelte";
+} from "@wizardkit/core";
 import { expect } from "vitest";
 import type { RegistrationData } from "./registration";
 

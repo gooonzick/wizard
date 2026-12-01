@@ -6,7 +6,7 @@ This guide covers how to use the `useWizard` hook to integrate wizards into your
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-core @gooonzick/wizard-react
+npm install @wizardkit/core @wizardkit/react
 ```
 
 ## Basic Usage
@@ -14,8 +14,8 @@ npm install @gooonzick/wizard-core @gooonzick/wizard-react
 The `useWizard()` hook connects a wizard definition to React state and provides everything you need to build a wizard UI.
 
 ```tsx
-import { useWizard } from "@gooonzick/wizard-react";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { useWizard } from "@wizardkit/react";
+import { createLinearWizard } from "@wizardkit/core";
 
 type SignupData = {
   name: string;
@@ -298,7 +298,7 @@ export function WizardForm() {
 
 ```tsx
 import { useForm } from "react-hook-form";
-import { useWizard } from "@gooonzick/wizard-react";
+import { useWizard } from "@wizardkit/react";
 
 export function FormWizard() {
   const { register, handleSubmit, watch } = useForm();
@@ -372,7 +372,7 @@ import { useMemo } from "react";
 import {
   createPersistencePlugin,
   localStorageAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 export function PersistentWizard() {
   // Create the plugin ONCE: `plugins` is read a single time, at machine creation.
@@ -640,7 +640,7 @@ import {
   useWizardValidation,
   useWizardLoading,
   useWizardActions,
-} from "@gooonzick/wizard-react";
+} from "@wizardkit/react";
 
 function App() {
   return (

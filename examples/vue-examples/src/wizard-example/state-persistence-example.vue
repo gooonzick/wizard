@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { createWizard, type WizardSerializedState } from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-vue";
+import { createWizard, type WizardSerializedState } from "@wizardkit/core";
+import { useWizard } from "@wizardkit/vue";
 import { computed, onMounted, ref, watch } from "vue";
 import Button from "@/components/ui/button.vue";
 import Card from "@/components/ui/card.vue";

@@ -1,5 +1,5 @@
 {
-	"name": "@gooonzick/wizard-vue-examples",
+	"name": "@wizardkit/vue-examples",
 	"version": "0.0.17",
 	"private": true,
 	"type": "module",
@@ -15,8 +15,8 @@
 		"format": "prettier --write --experimental-cli src/"
 	},
 	"dependencies": {
-		"@gooonzick/wizard-core": "workspace:*",
-		"@gooonzick/wizard-vue": "workspace:*",
+		"@wizardkit/core": "workspace:*",
+		"@wizardkit/vue": "workspace:*",
 		"@lucide/vue": "^1.24.0",
 		"clsx": "^2.1.1",
 		"tailwind-merge": "^3.6.0",

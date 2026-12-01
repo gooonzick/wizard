@@ -1,5 +1,5 @@
-import type { StepLoader, WizardDefinition } from "@gooonzick/wizard-core";
 import { mount } from "@vue/test-utils";
+import type { StepLoader, WizardDefinition } from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, watch } from "vue";
 import type { UseWizardReturn } from "../src/types";

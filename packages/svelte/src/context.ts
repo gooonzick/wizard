@@ -1,8 +1,8 @@
-import type { WizardData } from "@gooonzick/wizard-core";
+import type { WizardData } from "@wizardkit/core";
 import { getContext, hasContext, setContext } from "svelte";
 import type { WizardStore } from "./types";
 
-const WIZARD_STORE_KEY = Symbol("gooonzick.wizard.store");
+const WIZARD_STORE_KEY = Symbol("wizardkit.store");
 
 /** Must be called during component initialisation. Returns the same store. */
 export function setWizardContext<T extends WizardData>(

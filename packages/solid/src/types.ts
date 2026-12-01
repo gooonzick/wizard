@@ -12,14 +12,14 @@ import type {
 	WizardSerializedState,
 	WizardState,
 	WizardStepDefinition,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import type {
 	LoadingState,
 	NavigationState,
 	StateSnapshot,
 	ValidationState,
 	WizardStateManager,
-} from "@gooonzick/wizard-state";
+} from "@wizardkit/state";
 
 /**
  * Options accepted by `createWizard()`.

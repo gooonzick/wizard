@@ -1,11 +1,26 @@
-# 🧙‍♂️ WizardForm TypeScript Framework
+# 🧙‍♂️ WizardKit
+
+**Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid.**
 
 [![CI](https://github.com/gooonzick/wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/gooonzick/wizard/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/gooonzick/wizard/branch/main/graph/badge.svg)](https://codecov.io/gh/gooonzick/wizard)
-[![npm version](https://badge.fury.io/js/@gooonzick%2Fwizard-core.svg)](https://www.npmjs.com/package/@gooonzick/wizard-core)
+[![npm version](https://badge.fury.io/js/@wizardkit%2Fcore.svg)](https://www.npmjs.com/package/@wizardkit/core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A declarative, type-safe, and extensible framework for building multi-step wizards in TypeScript.
+WizardKit is a TypeScript library for building multi-step forms, onboarding flows, checkouts and other wizards. You describe the steps as data — transitions, conditional branches, validation, lifecycle hooks — and one framework-agnostic state machine runs them. It is headless: you bring your own UI and form library.
+
+📖 **Documentation: [wizardkit.dev](https://wizardkit.dev)** · LLM-friendly docs: [llms.txt](https://wizardkit.dev/llms.txt), [llms-full.txt](https://wizardkit.dev/llms-full.txt)
+
+| Package | Use it for |
+| --- | --- |
+| [`@wizardkit/core`](https://www.npmjs.com/package/@wizardkit/core) | Framework-agnostic wizard state machine |
+| [`@wizardkit/react`](https://www.npmjs.com/package/@wizardkit/react) | React hooks (`useWizard`, granular hooks, provider) |
+| [`@wizardkit/vue`](https://www.npmjs.com/package/@wizardkit/vue) | Vue 3 composables |
+| [`@wizardkit/svelte`](https://www.npmjs.com/package/@wizardkit/svelte) | Svelte stores and Svelte 5 runes |
+| [`@wizardkit/solid`](https://www.npmjs.com/package/@wizardkit/solid) | Solid.js signals |
+| [`@wizardkit/state`](https://www.npmjs.com/package/@wizardkit/state) | State manager for building your own binding |
+
+> **Renamed:** WizardKit was previously published as `@gooonzick/wizard-*`. See [Migrating from `@gooonzick/wizard-*`](#migrating-from-gooonzickwizard-) below.
 
 ## ✨ Features
 
@@ -27,19 +42,19 @@ A declarative, type-safe, and extensible framework for building multi-step wizar
 
 ```bash
 # Install core package
-npm install @gooonzick/wizard-core
+npm install @wizardkit/core
 
 # For React integration
-npm install @gooonzick/wizard-core @gooonzick/wizard-react
+npm install @wizardkit/core @wizardkit/react
 
 # For Vue integration
-npm install @gooonzick/wizard-core @gooonzick/wizard-vue
+npm install @wizardkit/core @wizardkit/vue
 
 # For Svelte integration
-npm install @gooonzick/wizard-core @gooonzick/wizard-svelte
+npm install @wizardkit/core @wizardkit/svelte
 
 # For Solid integration
-npm install @gooonzick/wizard-core @gooonzick/wizard-solid
+npm install @wizardkit/core @wizardkit/solid
 ```
 
 ## 🚀 Quick Start
@@ -59,7 +74,7 @@ type SignupData = {
 ### 2. Create Wizard Definition (Declarative)
 
 ```typescript
-import { WizardDefinition } from "@gooonzick/wizard-core";
+import { WizardDefinition } from "@wizardkit/core";
 
 const signupWizard: WizardDefinition<SignupData> = {
   id: "signup",
@@ -115,7 +130,7 @@ const signupWizard: WizardDefinition<SignupData> = {
 ### 3. Or Use Builder Pattern
 
 ```typescript
-import { createWizard } from "@gooonzick/wizard-core";
+import { createWizard } from "@wizardkit/core";
 
 const wizard = createWizard<SignupData>("signup")
   .initialStep("personal")
@@ -137,7 +152,7 @@ const wizard = createWizard<SignupData>("signup")
 ### 4. Use with React
 
 ```typescript
-import { useWizard } from "@gooonzick/wizard-react";
+import { useWizard } from "@wizardkit/react";
 
 function WizardComponent() {
   const { state, navigation, actions, validation, loading } = useWizard({
@@ -207,7 +222,7 @@ function WizardComponent() {
 ### 5. Or Use Runtime Machine Directly
 
 ```typescript
-import { WizardMachine, createWizardContext } from "@gooonzick/wizard-core";
+import { WizardMachine, createWizardContext } from "@wizardkit/core";
 
 const context = createWizardContext({
   logger: console,
@@ -330,7 +345,7 @@ import {
   combineValidators,
   requiredFields,
   createValidator,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 const emailValidator = createValidator(
   (data) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email),
@@ -345,10 +360,10 @@ const step = {
 
 ### Standard Schema Validators
 
-WizardForm understands any validator that implements the [Standard Schema](https://standardschema.dev/) contract. Wrap your favorite schema library (Valibot, ArkType, Zod adapters, etc.) with `createStandardSchemaValidator` and WizardMachine will handle the rest.
+WizardKit understands any validator that implements the [Standard Schema](https://standardschema.dev/) contract. Wrap your favorite schema library (Valibot, ArkType, Zod adapters, etc.) with `createStandardSchemaValidator` and WizardMachine will handle the rest.
 
 ```typescript
-import { createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createStandardSchemaValidator } from "@wizardkit/core";
 import { mySchema } from "./schema"; // Anything exposing the ~standard interface
 
 const step = {
@@ -361,7 +376,7 @@ const step = {
 ### Guard Combinators
 
 ```typescript
-import { andGuards, orGuards, notGuard } from "@gooonzick/wizard-core";
+import { andGuards, orGuards, notGuard } from "@wizardkit/core";
 
 const isPremium = (data) => data.plan === "premium";
 const hasInvoice = (data) => data.needsInvoice;
@@ -400,7 +415,7 @@ validate: async (data, ctx: MyContext) => {
 For simple linear flows:
 
 ```typescript
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { createLinearWizard } from "@wizardkit/core";
 
 const wizard = createLinearWizard({
   id: "onboarding",
@@ -490,6 +505,21 @@ wizard-vite/
 6. **State Machine Architecture**: Predictable state transitions
 
 ## 🔄 Migration Guide
+
+### Migrating from `@gooonzick/wizard-*`
+
+The packages were renamed; the API is unchanged. Replace the package names in `package.json` and in your imports:
+
+| Old | New |
+| --- | --- |
+| `@gooonzick/wizard-core` | `@wizardkit/core` |
+| `@gooonzick/wizard-react` | `@wizardkit/react` |
+| `@gooonzick/wizard-vue` | `@wizardkit/vue` |
+| `@gooonzick/wizard-svelte` | `@wizardkit/svelte` |
+| `@gooonzick/wizard-solid` | `@wizardkit/solid` |
+| `@gooonzick/wizard-state` | `@wizardkit/state` |
+
+Subpath imports keep their names: `@gooonzick/wizard-core/plugins` becomes `@wizardkit/core/plugins`, `@gooonzick/wizard-svelte/runes` becomes `@wizardkit/svelte/runes`.
 
 ### From Imperative Code
 

@@ -3,7 +3,7 @@ import {
 	type ValidationResult,
 	type WizardDefinition,
 	WizardNavigationError,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { createWizard } from "../src/create-wizard";
 import { flush } from "./helpers/flush";

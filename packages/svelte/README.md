@@ -1,10 +1,10 @@
-# @gooonzick/wizard-svelte
+# @wizardkit/svelte
 
 Svelte integration for the Wizard framework — a classic store API and a Svelte 5 runes API in one package.
 
 ## Features
 
-- **Two layers, one package** - `@gooonzick/wizard-svelte` (stores) and `@gooonzick/wizard-svelte/runes` (Svelte 5 runes)
+- **Two layers, one package** - `@wizardkit/svelte` (stores) and `@wizardkit/svelte/runes` (Svelte 5 runes)
 - **Flat reactive aggregate** - `$wizard.currentStepId`, `$wizard.canGoNext`, `$wizard.progress`, …
 - **Per-channel sub-stores** - `wizard.state`, `wizard.validation`, `wizard.navigation`, `wizard.loading` for fine-grained subscriptions
 - **Safe two-way binding** - `wizard.field('name')` is a `Writable` routed through `machine.updateField`
@@ -15,11 +15,11 @@ Svelte integration for the Wizard framework — a classic store API and a Svelte
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-svelte @gooonzick/wizard-core
+npm install @wizardkit/svelte @wizardkit/core
 # or
-pnpm add @gooonzick/wizard-svelte @gooonzick/wizard-core
+pnpm add @wizardkit/svelte @wizardkit/core
 # or
-yarn add @gooonzick/wizard-svelte @gooonzick/wizard-core
+yarn add @wizardkit/svelte @wizardkit/core
 ```
 
 ### Svelte version support
@@ -30,8 +30,8 @@ per-subpath peer range, so it is documented here instead:
 
 | Import specifier | Primitive | Requires |
 | ---------------- | --------- | -------- |
-| `@gooonzick/wizard-svelte` | classic store contract (`subscribe`) | Svelte 4 **or** 5 |
-| `@gooonzick/wizard-svelte/runes` | Svelte 5 runes (`$state`) | Svelte 5 **only** |
+| `@wizardkit/svelte` | classic store contract (`subscribe`) | Svelte 4 **or** 5 |
+| `@wizardkit/svelte/runes` | Svelte 5 runes (`$state`) | Svelte 5 **only** |
 
 The `/runes` subpath ships **uncompiled** (`$state(...)` verbatim, packaged by
 `svelte-package`) and is advertised via the `"svelte"` export condition, so it needs the
@@ -48,8 +48,8 @@ Svelte 5 compiler in your build. Importing it under Svelte 4 will not work.
 
 ```svelte
 <script lang="ts">
-  import { createWizardStore } from "@gooonzick/wizard-svelte";
-  import { createLinearWizard } from "@gooonzick/wizard-core";
+  import { createWizardStore } from "@wizardkit/svelte";
+  import { createLinearWizard } from "@wizardkit/core";
 
   type SignupData = {
     name: string;
@@ -96,7 +96,7 @@ Svelte 4 users write `on:click={wizard.goNext}` instead of `onclick=`.
 
 ```svelte
 <script lang="ts">
-  import { createWizard } from "@gooonzick/wizard-svelte/runes";
+  import { createWizard } from "@wizardkit/svelte/runes";
   import { signupWizard, type SignupData } from "./wizard";
 
   const wizard = createWizard<SignupData>({
@@ -122,7 +122,7 @@ same navigation methods. Only the reactivity primitive differs.
 ```svelte
 <!-- Parent.svelte -->
 <script lang="ts">
-  import { createWizardStore, setWizardContext } from "@gooonzick/wizard-svelte";
+  import { createWizardStore, setWizardContext } from "@wizardkit/svelte";
 
   const wizard = setWizardContext(
     createWizardStore({ definition, initialData }),
@@ -135,7 +135,7 @@ same navigation methods. Only the reactivity primitive differs.
 ```svelte
 <!-- Child.svelte -->
 <script lang="ts">
-  import { getWizardContext } from "@gooonzick/wizard-svelte";
+  import { getWizardContext } from "@wizardkit/svelte";
 
   const wizard = getWizardContext<SignupData>();
 </script>
@@ -143,7 +143,7 @@ same navigation methods. Only the reactivity primitive differs.
 <span>{$wizard.currentStepId}</span>
 ```
 
-The runes layer exports the same three helpers from `@gooonzick/wizard-svelte/runes` under
+The runes layer exports the same three helpers from `@wizardkit/svelte/runes` under
 a **distinct context key**, so mixing both layers in one component tree cannot
 cross-contaminate.
 

@@ -1,10 +1,10 @@
-import type { WizardData } from "@gooonzick/wizard-core";
+import type { WizardData } from "@wizardkit/core";
 import { getContext, hasContext, setContext } from "svelte";
 import type { Wizard } from "./types";
 
 // A distinct symbol from the store layer's key, so mixing the two layers in one
 // component tree cannot cross-contaminate.
-const WIZARD_RUNES_KEY = Symbol("gooonzick.wizard.runes");
+const WIZARD_RUNES_KEY = Symbol("wizardkit.runes");
 
 /** Must be called during component initialisation. Returns the same wizard. */
 export function setWizardContext<T extends WizardData>(

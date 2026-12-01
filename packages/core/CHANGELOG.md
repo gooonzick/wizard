@@ -1,4 +1,4 @@
-# @gooonzick/wizard-core
+# @wizardkit/core
 
 ## 1.11.2
 

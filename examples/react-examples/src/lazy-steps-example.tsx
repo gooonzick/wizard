@@ -1,5 +1,5 @@
-import { WizardStepLoadError } from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-react";
+import { WizardStepLoadError } from "@wizardkit/core";
+import { useWizard } from "@wizardkit/react";
 import type React from "react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";

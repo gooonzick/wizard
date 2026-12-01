@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { WizardStepLoadError } from "@gooonzick/wizard-core";
-	import { createWizard } from "@gooonzick/wizard-svelte/runes";
+	import { WizardStepLoadError } from "@wizardkit/core";
+	import { createWizard } from "@wizardkit/svelte/runes";
 	import { armLoadFailure, createLazyStepsWizard } from "./lazy-steps/definition";
 	import { type LazyDemoData, lazyInitialData } from "./lazy-steps/types";
 

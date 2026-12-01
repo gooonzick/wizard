@@ -10,7 +10,7 @@
 
 ## Source-of-Truth Model
 
-`WizardMachine` in `@gooonzick/wizard-core` is the runtime authority.
+`WizardMachine` in `@wizardkit/core` is the runtime authority.
 
 Keep these behaviors machine-owned:
 

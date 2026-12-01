@@ -1,11 +1,66 @@
 import { defineConfig } from "vitepress";
-import llmstxt from 'vitepress-plugin-llms'
+import llmstxt from "vitepress-plugin-llms";
+
+const SITE_URL = "https://wizardkit.dev";
+const SITE_TITLE = "WizardKit";
+const SITE_DESCRIPTION =
+	"Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid. Declarative steps, conditional branching, validation and navigation history.";
 
 export default defineConfig({
-	title: "WizardForm",
-	description: "Declarative, type-safe wizard framework for TypeScript",
-	base: process.env.NODE_ENV === "production" ? "/wizard/" : "/",
+	title: SITE_TITLE,
+	titleTemplate: ":title | WizardKit — multi-step forms and wizards",
+	description: SITE_DESCRIPTION,
+	base: "/",
 	lang: "en-US",
+
+	sitemap: {
+		hostname: SITE_URL,
+	},
+
+	head: [
+		["meta", { property: "og:type", content: "website" }],
+		["meta", { property: "og:site_name", content: SITE_TITLE }],
+		["meta", { property: "og:image", content: `${SITE_URL}/wizard-logo.png` }],
+		["meta", { name: "twitter:card", content: "summary" }],
+		[
+			"script",
+			{ type: "application/ld+json" },
+			JSON.stringify({
+				"@context": "https://schema.org",
+				"@type": "SoftwareSourceCode",
+				name: SITE_TITLE,
+				description: SITE_DESCRIPTION,
+				url: SITE_URL,
+				codeRepository: "https://github.com/gooonzick/wizard",
+				programmingLanguage: "TypeScript",
+				license: "https://opensource.org/licenses/MIT",
+			}),
+		],
+	],
+
+	// Per-page canonical URL and Open Graph tags, derived from the page itself.
+	transformPageData(pageData) {
+		const path = pageData.relativePath
+			.replace(/(^|\/)index\.md$/, "$1")
+			.replace(/\.md$/, "");
+		const url = `${SITE_URL}/${path}`;
+		const title = pageData.title
+			? `${pageData.title} | ${SITE_TITLE}`
+			: SITE_TITLE;
+		pageData.frontmatter.head ??= [];
+		pageData.frontmatter.head.push(
+			["link", { rel: "canonical", href: url }],
+			["meta", { property: "og:url", content: url }],
+			["meta", { property: "og:title", content: title }],
+			[
+				"meta",
+				{
+					property: "og:description",
+					content: pageData.description || SITE_DESCRIPTION,
+				},
+			],
+		);
+	},
 
 	lastUpdated: true,
 	cleanUrls: true,
@@ -13,7 +68,6 @@ export default defineConfig({
 	vite: {
 		plugins: [llmstxt() as never],
 	},
-
 
 	themeConfig: {
 		logo: "🧙",
@@ -87,7 +141,7 @@ export default defineConfig({
 
 		footer: {
 			message: "Released under the MIT License.",
-			copyright: "Copyright © 2026-present WizardForm contributors",
+			copyright: "Copyright © 2026-present WizardKit contributors",
 		},
 	},
 });

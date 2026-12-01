@@ -18,7 +18,7 @@ export default defineConfig({
 			fileName: "index",
 		},
 		rollupOptions: {
-			external: ["vue", "@gooonzick/wizard-core", "@gooonzick/wizard-state"],
+			external: ["vue", "@wizardkit/core", "@wizardkit/state"],
 			output: {
 				globals: {
 					vue: "Vue",

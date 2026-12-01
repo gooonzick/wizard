@@ -1,4 +1,4 @@
-import { useWizardContext } from "@gooonzick/wizard-solid";
+import { useWizardContext } from "@wizardkit/solid";
 import type { SignupData } from "./wizard/types";
 
 export function ContextChild() {

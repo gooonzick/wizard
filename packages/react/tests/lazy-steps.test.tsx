@@ -1,5 +1,5 @@
-import type { StepLoader, WizardDefinition } from "@gooonzick/wizard-core";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { StepLoader, WizardDefinition } from "@wizardkit/core";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useWizard } from "../src/use-wizard";

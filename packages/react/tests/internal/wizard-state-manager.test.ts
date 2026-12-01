@@ -1,5 +1,5 @@
-import { createLinearWizard, WizardMachine } from "@gooonzick/wizard-core";
-import { WizardStateManager } from "@gooonzick/wizard-state";
+import { createLinearWizard, WizardMachine } from "@wizardkit/core";
+import { WizardStateManager } from "@wizardkit/state";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("WizardStateManager", () => {

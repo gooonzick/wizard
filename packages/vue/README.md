@@ -1,4 +1,4 @@
-# @gooonzick/wizard-vue
+# @wizardkit/vue
 
 Vue 3 Composition API integration for the Wizard framework.
 
@@ -15,11 +15,11 @@ Vue 3 Composition API integration for the Wizard framework.
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-vue @gooonzick/wizard-core
+npm install @wizardkit/vue @wizardkit/core
 # or
-pnpm add @gooonzick/wizard-vue @gooonzick/wizard-core
+pnpm add @wizardkit/vue @wizardkit/core
 # or
-yarn add @gooonzick/wizard-vue @gooonzick/wizard-core
+yarn add @wizardkit/vue @wizardkit/core
 ```
 
 ## Quick Start
@@ -28,8 +28,8 @@ yarn add @gooonzick/wizard-vue @gooonzick/wizard-core
 
 ```vue
 <script setup lang="ts">
-import { useWizard } from "@gooonzick/wizard-vue";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { useWizard } from "@wizardkit/vue";
+import { createLinearWizard } from "@wizardkit/core";
 
 interface FormData {
   name: string;
@@ -107,8 +107,8 @@ const { state, navigation, loading, actions } = useWizard({
 ```vue
 <!-- App.vue -->
 <script setup lang="ts">
-import { WizardProvider } from "@gooonzick/wizard-vue";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { WizardProvider } from "@wizardkit/vue";
+import { createLinearWizard } from "@wizardkit/core";
 import WizardSteps from "./WizardSteps.vue";
 import WizardNavigation from "./WizardNavigation.vue";
 
@@ -132,7 +132,7 @@ const definition = createLinearWizard({
 ```vue
 <!-- WizardSteps.vue -->
 <script setup lang="ts">
-import { useWizardData, useWizardActions } from "@gooonzick/wizard-vue";
+import { useWizardData, useWizardActions } from "@wizardkit/vue";
 
 const { currentStepId, data } = useWizardData();
 const { updateField } = useWizardActions();
@@ -152,7 +152,7 @@ const { updateField } = useWizardActions();
 ```vue
 <!-- WizardNavigation.vue -->
 <script setup lang="ts">
-import { useWizardLoading, useWizardNavigation } from "@gooonzick/wizard-vue";
+import { useWizardLoading, useWizardNavigation } from "@wizardkit/vue";
 
 const { canGoPrevious, isLastStep, goNext, goPrevious } = useWizardNavigation();
 const { isNavigating } = useWizardLoading();

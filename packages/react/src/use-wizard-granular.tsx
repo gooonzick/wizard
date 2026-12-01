@@ -1,4 +1,4 @@
-import type { WizardData } from "@gooonzick/wizard-core";
+import type { WizardData } from "@wizardkit/core";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import {
 	pickDataActions,

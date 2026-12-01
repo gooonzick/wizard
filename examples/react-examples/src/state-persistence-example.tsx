@@ -1,8 +1,5 @@
-import {
-	createWizard,
-	type WizardSerializedState,
-} from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-react";
+import { createWizard, type WizardSerializedState } from "@wizardkit/core";
+import { useWizard } from "@wizardkit/react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";

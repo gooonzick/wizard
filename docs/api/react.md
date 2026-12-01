@@ -1,5 +1,5 @@
 
-# React Package (`@gooonzick/wizard-react`)
+# React Package (`@wizardkit/react`)
 
 ## useWizard Hook
 
@@ -107,7 +107,7 @@ interface UseWizardActions<T> {
 **Example:**
 
 ```ts
-import { useWizard } from "@gooonzick/wizard-react";
+import { useWizard } from "@wizardkit/react";
 
 const { state, navigation, actions, validation, loading } = useWizard({
   definition: myWizard,
@@ -190,5 +190,5 @@ import type {
   SerializeFn,
   RestoreFn,
   // …
-} from "@gooonzick/wizard-react";
+} from "@wizardkit/react";
 ```

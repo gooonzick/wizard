@@ -1,11 +1,11 @@
 ---
 title: Solid API
-description: API reference for the @gooonzick/wizard-solid package
+description: API reference for the @wizardkit/solid package
 ---
 
-# Solid Package (`@gooonzick/wizard-solid`)
+# Solid Package (`@wizardkit/solid`)
 
-API reference for `@gooonzick/wizard-solid`.
+API reference for `@wizardkit/solid`.
 
 ## `createWizard(options)`
 
@@ -131,7 +131,7 @@ Returns `true` when a `WizardProvider` is above the caller, otherwise `false`. N
 
 ## Re-exports
 
-For convenience the package re-exports `WizardProgress`, `WizardSerializedState` and `WizardRestoreError` from `@gooonzick/wizard-core`, and `WizardStateManager`, `LoadingState`, `NavigationState`, `StateSnapshot`, `SubscriptionChannel`, `ValidationState` from `@gooonzick/wizard-state`.
+For convenience the package re-exports `WizardProgress`, `WizardSerializedState` and `WizardRestoreError` from `@wizardkit/core`, and `WizardStateManager`, `LoadingState`, `NavigationState`, `StateSnapshot`, `SubscriptionChannel`, `ValidationState` from `@wizardkit/state`.
 
 ## Related Documentation
 

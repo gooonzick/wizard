@@ -3,7 +3,7 @@ import {
 	useWizardActions,
 	useWizardData,
 	useWizardValidation,
-} from "@gooonzick/wizard-vue";
+} from "@wizardkit/vue";
 import { computed } from "vue";
 import Alert from "@/components/ui/alert.vue";
 import Card from "@/components/ui/card.vue";

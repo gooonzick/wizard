@@ -1,7 +1,7 @@
-import type { WizardSerializedState } from "@gooonzick/wizard-core";
-import { createLinearWizard, WizardRestoreError } from "@gooonzick/wizard-core";
-import type { WizardStateManager } from "@gooonzick/wizard-state";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { WizardSerializedState } from "@wizardkit/core";
+import { createLinearWizard, WizardRestoreError } from "@wizardkit/core";
+import type { WizardStateManager } from "@wizardkit/state";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import {

@@ -1,8 +1,5 @@
-import type { WizardData } from "@gooonzick/wizard-core";
-import {
-	createMachineAndManager,
-	createWizardActions,
-} from "@gooonzick/wizard-state";
+import type { WizardData } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
 import { onDestroy } from "svelte";
 import type { Writable } from "svelte/store";
 import { createChannelStore } from "./internal/channel-store";
@@ -77,7 +74,7 @@ export function createWizardStore<T extends WizardData>(
 	};
 	const aggregateStore = createChannelStore(manager, "all", readAggregate);
 
-	// ---- actions (shared with every binding via @gooonzick/wizard-state) ----
+	// ---- actions (shared with every binding via @wizardkit/state) ----
 	// Loading flags are reference-counted by `manager.trackLoading()`, so a
 	// busy-rejected double click cannot clear the flag of the operation still in
 	// flight. `reset`/`restore` are fire-and-forget; their failures (e.g. a

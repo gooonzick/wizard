@@ -1,7 +1,7 @@
 import type {
 	StepStatus,
 	WizardProgress as WizardProgressSnapshot,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import type React from "react";
 import { Progress } from "@/components/ui/progress";

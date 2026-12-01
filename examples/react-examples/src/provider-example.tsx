@@ -1,4 +1,4 @@
-import type { ValidationSummary } from "@gooonzick/wizard-core";
+import type { ValidationSummary } from "@wizardkit/core";
 import {
 	useWizardActions,
 	useWizardData,
@@ -6,7 +6,7 @@ import {
 	useWizardNavigation,
 	useWizardValidation,
 	WizardProvider,
-} from "@gooonzick/wizard-react";
+} from "@wizardkit/react";
 import type React from "react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";

@@ -1,4 +1,4 @@
-import { andGuards } from "@gooonzick/wizard-core";
+import { andGuards } from "@wizardkit/core";
 import type { RegistrationData } from "../types/wizard-data";
 
 export const businessComplete = (data: RegistrationData): boolean =>

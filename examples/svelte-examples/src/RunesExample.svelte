@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createWizard } from "@gooonzick/wizard-svelte/runes";
+	import { createWizard } from "@wizardkit/svelte/runes";
 	import { createSignupWizard } from "./wizard/definition";
 	import { initialData, PLANS } from "./wizard/initial-data";
 	import type { SignupData } from "./wizard/types";

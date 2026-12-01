@@ -1,5 +1,5 @@
-import type { WizardDefinition } from "@gooonzick/wizard-core";
 import { act, renderHook } from "@testing-library/react";
+import type { WizardDefinition } from "@wizardkit/core";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useWizard } from "../src/use-wizard";

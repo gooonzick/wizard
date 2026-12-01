@@ -2,13 +2,10 @@
 
 // `src/runes/**` must stay self-contained: `svelte-package` emits declarations
 // with libRoot=src/runes, so a relative import escaping it yields dangling .d.ts
-// references. Shared wiring comes from the `@gooonzick/wizard-state` package.
+// references. Shared wiring comes from the `@wizardkit/state` package.
 
-import type { WizardData } from "@gooonzick/wizard-core";
-import {
-	createMachineAndManager,
-	createWizardActions,
-} from "@gooonzick/wizard-state";
+import type { WizardData } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
 import { onDestroy } from "svelte";
 import type { CreateWizardOptions, Wizard, WizardField } from "./types";
 
@@ -63,7 +60,7 @@ export function createWizard<T extends WizardData>(
 		loadingSnapshot = manager.getLoadingSnapshot();
 	}, "loading");
 
-	// Shared with every binding via @gooonzick/wizard-state. Loading flags are
+	// Shared with every binding via @wizardkit/state. Loading flags are
 	// reference-counted by `manager.trackLoading()`, so a busy-rejected double
 	// click cannot clear the flag of the operation still in flight.
 	// `reset`/`restore` are fire-and-forget; their failures (e.g. a malformed

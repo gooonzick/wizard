@@ -1,7 +1,4 @@
-import {
-	createAnalyticsPlugin,
-	type WizardPlugin,
-} from "@gooonzick/wizard-core";
+import { createAnalyticsPlugin, type WizardPlugin } from "@wizardkit/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { settle } from "./fixtures/async-helpers";
 import {

@@ -1,6 +1,6 @@
-import type { WizardPlugin } from "@gooonzick/wizard-core";
-import { createLinearWizard } from "@gooonzick/wizard-core";
 import { mount } from "@vue/test-utils";
+import type { WizardPlugin } from "@wizardkit/core";
+import { createLinearWizard } from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { useWizard } from "../src/use-wizard";

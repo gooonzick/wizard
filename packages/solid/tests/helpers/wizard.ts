@@ -1,5 +1,5 @@
-import type { WizardDefinition } from "@gooonzick/wizard-core";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import type { WizardDefinition } from "@wizardkit/core";
+import { createLinearWizard } from "@wizardkit/core";
 
 /**
  * Shared 3-step fixture data type.

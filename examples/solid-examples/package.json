@@ -1,5 +1,5 @@
 {
-	"name": "@gooonzick/wizard-solid-example",
+	"name": "@wizardkit/solid-example",
 	"private": true,
 	"version": "0.0.4",
 	"type": "module",
@@ -12,8 +12,8 @@
 		"lint:fix": "biome check . --write"
 	},
 	"dependencies": {
-		"@gooonzick/wizard-core": "workspace:*",
-		"@gooonzick/wizard-solid": "workspace:*",
+		"@wizardkit/core": "workspace:*",
+		"@wizardkit/solid": "workspace:*",
 		"solid-js": "^1.9.15"
 	},
 	"devDependencies": {

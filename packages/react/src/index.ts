@@ -4,8 +4,8 @@
 export type {
 	WizardProgress,
 	WizardSerializedState,
-} from "@gooonzick/wizard-core";
-export { WizardRestoreError } from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
+export { WizardRestoreError } from "@wizardkit/core";
 export {
 	type LoadingState,
 	type NavigationState,
@@ -13,7 +13,7 @@ export {
 	type SubscriptionChannel,
 	type ValidationState,
 	WizardStateManager,
-} from "@gooonzick/wizard-state";
+} from "@wizardkit/state";
 export {
 	type CancelFn,
 	type CanSubmitFn,

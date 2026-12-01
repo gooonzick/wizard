@@ -1,15 +1,15 @@
 import {
-	createPersistencePlugin,
-	type PersistenceRestoreOutcome,
-	type WizardPlugin,
-} from "@gooonzick/wizard-core";
-import {
 	act,
 	fireEvent,
 	render,
 	screen,
 	waitFor,
 } from "@testing-library/react";
+import {
+	createPersistencePlugin,
+	type PersistenceRestoreOutcome,
+	type WizardPlugin,
+} from "@wizardkit/core";
 import { describe, expect, it } from "vitest";
 import { maybeStrict, variants } from "./components";
 import {

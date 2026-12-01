@@ -1,7 +1,7 @@
 import type {
 	PersistedWizardSnapshot,
 	WizardPersistenceAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { type Mock, vi } from "vitest";
 import { createDeferred, type Deferred } from "./deferred";
 

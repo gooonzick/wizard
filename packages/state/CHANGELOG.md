@@ -1,4 +1,4 @@
-# @gooonzick/wizard-state
+# @wizardkit/state
 
 ## 1.11.2
 

@@ -1,7 +1,4 @@
-import {
-	createWizard,
-	type LazyStepImplementation,
-} from "@gooonzick/wizard-core";
+import { createWizard, type LazyStepImplementation } from "@wizardkit/core";
 import type { LazyDemoData } from "./types";
 
 let failNextLoad = false;

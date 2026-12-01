@@ -1,6 +1,6 @@
-# @gooonzick/wizard-react
+# @wizardkit/react
 
-React integration for the WizardForm state machine. Provides a convenient `useWizard()` hook that connects your wizard definitions to React state.
+React integration for the WizardKit state machine. Provides a convenient `useWizard()` hook that connects your wizard definitions to React state.
 
 ## Features
 
@@ -17,14 +17,14 @@ React integration for the WizardForm state machine. Provides a convenient `useWi
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-core @gooonzick/wizard-react
+npm install @wizardkit/core @wizardkit/react
 ```
 
 ## Quick Start
 
 ```tsx
-import { useWizard } from "@gooonzick/wizard-react";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { useWizard } from "@wizardkit/react";
+import { createLinearWizard } from "@wizardkit/core";
 
 type SignupData = {
   name: string;
@@ -282,7 +282,7 @@ import {
   useWizardNavigation,
   useWizardLoading,
   useWizardActions,
-} from "@gooonzick/wizard-react";
+} from "@wizardkit/react";
 
 function App() {
   return (
@@ -384,7 +384,7 @@ function MyWizard() {
 
 ```tsx
 import { useForm } from "react-hook-form";
-import { useWizard } from "@gooonzick/wizard-react";
+import { useWizard } from "@wizardkit/react";
 
 function FormWizard() {
   const { register, watch, handleSubmit } = useForm({
@@ -570,15 +570,17 @@ const { state, actions, navigation } = useWizard({ definition, initialData });
 
 For more details, see:
 
-- [React Integration Guide](../../docs/react-integration.md) - Deep dive into React-specific features
-- [Getting Started](../../docs/getting-started.md) - Quick introduction
-- [Core Concepts](../../docs/core-concepts.md) - Understand the fundamentals
-- [API Reference](../../docs/api-reference.md) - Complete API documentation
+- [React Integration Guide](https://wizardkit.dev/guide/react-integration) - Deep dive into React-specific features
+- [Getting Started](https://wizardkit.dev/guide/getting-started) - Quick introduction
+- [Core Concepts](https://wizardkit.dev/guide/core-concepts) - Understand the fundamentals
+- [API Reference](https://wizardkit.dev/guide/api/react) - Complete API documentation
 
 ## Peer Dependencies
 
-- React 19.0+
-- React-DOM 19.0+
+- React 18.0+ or React 19
+
+**React 18 and StrictMode.** In development, React 18's `<StrictMode>` renders a component twice on mount and discards the first render together with its refs. The wizard machine created by that discarded render is never destroyed, so each plugin's `onInit` runs one extra time without a matching `destroy()`. This happens only in development under StrictMode: production builds and React 19 are not affected. The built-in plugins re-seed themselves on every `onInit`, so they are safe; a custom plugin that acquires a resource in `onInit` (a timer, a listener, a connection) should be idempotent on React 18.
+- React-DOM 18.0+ or 19
 
 ## License
 

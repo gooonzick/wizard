@@ -1,11 +1,11 @@
 
 # Core Concepts
 
-Understanding these fundamental concepts will help you build effective wizards with WizardForm.
+Understanding these fundamental concepts will help you build effective wizards with WizardKit.
 
 ## 1. State Machine Architecture
 
-WizardForm is built on **finite state machine** principles. This means:
+WizardKit is built on **finite state machine** principles. This means:
 
 - Your wizard has a well-defined set of states (steps)
 - It starts in a known initial state
@@ -166,7 +166,7 @@ import {
   combineValidators,
   requiredFields,
   createValidator,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 const emailValidator = createValidator(
   (data) => data.email?.includes("@"),
@@ -184,7 +184,7 @@ const step = {
 Use validators from Valibot, ArkType, or any Standard Schema implementation:
 
 ```typescript
-import { createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createStandardSchemaValidator } from "@wizardkit/core";
 
 const step = {
   validate: createStandardSchemaValidator(myValibotSchema),
@@ -252,7 +252,7 @@ Guards can be:
 Combine multiple guards:
 
 ```typescript
-import { andGuards, orGuards, notGuard } from "@gooonzick/wizard-core";
+import { andGuards, orGuards, notGuard } from "@wizardkit/core";
 
 const isPremium = (data) => data.plan === "premium";
 const hasInvoice = (data) => data.needsInvoice;
@@ -452,7 +452,7 @@ This prevents data mismatches and provides IDE autocomplete.
 
 ## 11. Navigation History Stack
 
-WizardForm maintains a **navigation history stack** that tracks the actual path the user took through the wizard. This solves a fundamental problem with conditional transitions: when going backward, the wizard always returns to the step the user actually came from, regardless of how transitions are configured.
+WizardKit maintains a **navigation history stack** that tracks the actual path the user took through the wizard. This solves a fundamental problem with conditional transitions: when going backward, the wizard always returns to the step the user actually came from, regardless of how transitions are configured.
 
 ### The Problem
 
@@ -521,7 +521,7 @@ navigation.stepHistory.value; // StepId[]
 
 ## 12. Step Status Tracking
 
-WizardForm automatically tracks the **status** of every step throughout the wizard lifecycle. This powers navigation bars, progress indicators, and sidebar navigation without manual bookkeeping.
+WizardKit automatically tracks the **status** of every step throughout the wizard lifecycle. This powers navigation bars, progress indicators, and sidebar navigation without manual bookkeeping.
 
 ### Step Statuses
 
@@ -599,7 +599,7 @@ function StepIndicator({ stepId }: { stepId: string }) {
 Here's how these concepts work together:
 
 ```typescript
-import { createWizard } from "@gooonzick/wizard-core";
+import { createWizard } from "@wizardkit/core";
 
 type OnboardingData = {
   name: string;

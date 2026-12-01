@@ -20,7 +20,7 @@ Write the raw `WizardDefinition` object directly. Use this for:
 - When you need the clearest representation of wizard structure
 
 ```typescript
-import type { WizardDefinition } from "@gooonzick/wizard-core";
+import type { WizardDefinition } from "@wizardkit/core";
 
 type CheckoutData = {
   email: string;
@@ -120,7 +120,7 @@ Use `createWizard()` for a fluent, chainable API. Use this for:
 - Most everyday use cases
 
 ```typescript
-import { createWizard, requiredFields } from "@gooonzick/wizard-core";
+import { createWizard, requiredFields } from "@wizardkit/core";
 
 type CheckoutData = {
   email: string;
@@ -248,7 +248,7 @@ Use `createLinearWizard()` for simple step-by-step flows with no branching. Use 
 - Forms that go straight through with no conditional logic
 
 ```typescript
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { createLinearWizard } from "@wizardkit/core";
 
 type SignupData = {
   name: string;
@@ -318,7 +318,7 @@ import {
   combineValidators,
   requiredFields,
   createValidator,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 const emailValidator = createValidator(
   (data) => data.email?.includes("@"),
@@ -347,7 +347,7 @@ const step = (s) =>
 ### Using Schema Validation
 
 ```typescript
-import { createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createStandardSchemaValidator } from "@wizardkit/core";
 import * as v from "valibot"; // or any Standard Schema library
 
 const schema = v.object({
@@ -389,7 +389,7 @@ Large wizards can defer a step's heavy implementation — validation schemas, li
 
 ```typescript
 // steps/documents.ts — becomes its own chunk
-import type { LazyStepImplementation } from "@gooonzick/wizard-core";
+import type { LazyStepImplementation } from "@wizardkit/core";
 
 export default {
   validate: createStandardSchemaValidator(heavyDocumentsSchema),

@@ -26,8 +26,8 @@ export default defineConfig({
 			external: [
 				"svelte",
 				"svelte/store",
-				"@gooonzick/wizard-core",
-				"@gooonzick/wizard-state",
+				"@wizardkit/core",
+				"@wizardkit/state",
 			],
 		},
 	},

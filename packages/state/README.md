@@ -1,6 +1,6 @@
-# @gooonzick/wizard-state
+# @wizardkit/state
 
-**Internal adapter package** — used by `@gooonzick/wizard-react` and `@gooonzick/wizard-vue`. Most applications should depend on the React/Vue packages only; import `WizardStateManager` from those packages when needed for advanced integrations.
+**Internal adapter package** — used by `@wizardkit/react` and `@wizardkit/vue`. Most applications should depend on the React/Vue packages only; import `WizardStateManager` from those packages when needed for advanced integrations.
 
 A state management layer for multi-step wizards. Provides fine-grained subscription channels for efficient React component rendering when using `useSyncExternalStore`.
 
@@ -11,14 +11,14 @@ A state management layer for multi-step wizards. Provides fine-grained subscript
 ## Installation
 
 ```bash
-pnpm add @gooonzick/wizard-state @gooonzick/wizard-core
+pnpm add @wizardkit/state @wizardkit/core
 ```
 
 ## Basic Usage
 
 ```typescript
-import { WizardMachine } from "@gooonzick/wizard-core";
-import { WizardStateManager } from "@gooonzick/wizard-state";
+import { WizardMachine } from "@wizardkit/core";
+import { WizardStateManager } from "@wizardkit/state";
 
 // Create a wizard machine
 const machine = new WizardMachine(wizardDefinition, context, initialData);
@@ -197,5 +197,5 @@ const history = manager.getStepHistory();
 
 ## See Also
 
-- [@gooonzick/wizard-core](../core) - Core state machine
-- [@gooonzick/wizard-react](../react) - React hooks using WizardStateManager
+- [@wizardkit/core](https://www.npmjs.com/package/@wizardkit/core) - Core state machine
+- [@wizardkit/react](https://www.npmjs.com/package/@wizardkit/react) - React hooks using WizardStateManager

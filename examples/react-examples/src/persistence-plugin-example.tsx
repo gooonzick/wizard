@@ -2,8 +2,8 @@ import {
 	createPersistencePlugin,
 	localStorageAdapter,
 	type WizardPersistenceAdapter,
-} from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-react";
+} from "@wizardkit/core";
+import { useWizard } from "@wizardkit/react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";

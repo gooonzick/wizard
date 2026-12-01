@@ -2,12 +2,12 @@
 layout: home
 
 hero:
-  name: 🧙 WizardForm
+  name: 🧙 WizardKit
   text: Declarative, type-safe wizard framework for TypeScript
   tagline: Build powerful multi-step forms with confidence
   image:
     src: /wizard-logo.png
-    alt: WizardForm Logo
+    alt: WizardKit Logo
   actions:
     - theme: brand
       text: Get Started
@@ -42,25 +42,25 @@ features:
 Install the core package:
 
 ```bash
-npm install @gooonzick/wizard-core
+npm install @wizardkit/core
 ```
 
 For React, Vue, Svelte or Solid integration:
 
 ```bash
-npm install @gooonzick/wizard-react
+npm install @wizardkit/react
 # or
-npm install @gooonzick/wizard-vue
+npm install @wizardkit/vue
 # or
-npm install @gooonzick/wizard-svelte
+npm install @wizardkit/svelte
 # or
-npm install @gooonzick/wizard-solid
+npm install @wizardkit/solid
 ```
 
 ## Define Your First Wizard
 
 ```typescript
-import { createWizard } from "@gooonzick/wizard-core";
+import { createWizard } from "@wizardkit/core";
 
 type FormData = { name: string; email: string };
 

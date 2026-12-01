@@ -10,7 +10,7 @@
 
 ## Core Packages and Primary Exports
 
-Use public exports from `@gooonzick/wizard-core`:
+Use public exports from `@wizardkit/core`:
 
 - Builders: `createWizard`, `createLinearWizard`, `createStep`
 - Machine: `WizardMachine`, `WizardEvents`, `WizardState`
@@ -24,7 +24,7 @@ Use public exports from `@gooonzick/wizard-core`:
   synchronous `getReport(): AnalyticsReport`) and `createPersistencePlugin`
   (restore-on-init + debounced auto-save, with the built-in `localStorageAdapter` /
   `sessionStorageAdapter`). All are re-exported from the main barrel and from the
-  `@gooonzick/wizard-core/plugins` subpath.
+  `@wizardkit/core/plugins` subpath.
 - Lazy steps (WIZ-013): `WizardStepDefinition.load`, `StepLoader`, `LazyStepImplementation`,
   `StepBuilder.lazy(loader)`, `WizardMachine.preloadStep(stepId)`, `WizardState.isLoadingStep`,
   `WizardStepLoadError` (`stepId`, `cause`). See "Lazy steps" below.
@@ -33,7 +33,7 @@ Use public exports from `@gooonzick/wizard-core`:
 Prefer building on exported APIs over importing deep internal modules.
 
 The React, Vue, Svelte and Solid adapters additionally re-export state-layer types from
-`@gooonzick/wizard-state` for typing consumers: all expose `StateSnapshot`,
+`@wizardkit/state` for typing consumers: all expose `StateSnapshot`,
 `LoadingState`, `NavigationState`, `ValidationState`, and `SubscriptionChannel`
 (alongside `WizardStateManager`). Prefer these public re-exports over importing the
 state package directly.
@@ -96,7 +96,7 @@ Use `createStandardSchemaValidator()` for Standard Schema compatible validators.
 
 ## Framework Adapter Surface
 
-React (`@gooonzick/wizard-react`) and Vue (`@gooonzick/wizard-vue`) expose aligned slices
+React (`@wizardkit/react`) and Vue (`@wizardkit/vue`) expose aligned slices
 via the main composable/hook `useWizard`:
 
 - `state`
@@ -117,7 +117,7 @@ call site must not switch between provider and direct mode across renders.
 
 When changing wizard behavior, verify these slices/hooks still return expected semantics.
 
-Svelte (`@gooonzick/wizard-svelte`) exposes the same four slices plus `actions`, but
+Svelte (`@wizardkit/svelte`) exposes the same four slices plus `actions`, but
 through Svelte primitives rather than a hook/composable:
 
 - Main entry (Svelte 4 + 5): `createWizardStore(options)` returns a `Readable`
@@ -125,7 +125,7 @@ through Svelte primitives rather than a hook/composable:
   `navigation` / `loading` sub-stores, `actions`, `goNext`/`goPrevious`/`goTo`
   (+ deprecated `goBack`/`goToStep`), `field(key): Writable<T[K]>`,
   `getMachine()` / `getManager()`, `destroy()` and `isDestroyed`.
-- `@gooonzick/wizard-svelte/runes` (Svelte 5 only): `createWizard(options)` returns the
+- `@wizardkit/svelte/runes` (Svelte 5 only): `createWizard(options)` returns the
   same surface with flat rune getters and `field(key): { get value, set value }`.
 - Context helpers on both entries: `setWizardContext` / `getWizardContext` /
   `hasWizardContext` (distinct context key per layer).
@@ -136,7 +136,7 @@ through Svelte primitives rather than a hook/composable:
 - There are deliberately no granular helpers — `derived()` plus the four sub-stores cover
   that ground.
 
-Solid (`@gooonzick/wizard-solid`, Solid 1.x) mirrors the Svelte runes surface with signals:
+Solid (`@wizardkit/solid`, Solid 1.x) mirrors the Svelte runes surface with signals:
 
 - `createWizard(options)` returns flat reactive getters (`wizard.currentStepId`,
   `wizard.canGoNext`, …), slice getters `state` / `validation` / `navigation` / `loading`,
@@ -154,7 +154,7 @@ Solid (`@gooonzick/wizard-solid`, Solid 1.x) mirrors the Svelte runes surface wi
 Lazy steps in the adapters (WIZ-013): `isLoadingStep` sits in every `loading` slice next to
 `isNavigating` (React/Vue `useWizardLoading`, Svelte stores + runes incl. the flat getter,
 Solid loading slice + flat getter) and `actions.preloadStep(stepId)` is in every `actions`
-slice. `isLoadingStep` mirrors `machine.snapshot.isLoadingStep`; `@gooonzick/wizard-state`
+slice. `isLoadingStep` mirrors `machine.snapshot.isLoadingStep`; `@wizardkit/state`
 exports `TrackedLoadingFlag` (the flags `trackLoading()` accepts), so
 `trackLoading("isLoadingStep")` is a type error.
 
@@ -170,8 +170,8 @@ adapter surface.
 ### Build a definition and run machine
 
 ```ts
-import { requiredFields } from "@gooonzick/wizard-core";
-import { createLinearWizard, WizardMachine } from "@gooonzick/wizard-core";
+import { requiredFields } from "@wizardkit/core";
+import { createLinearWizard, WizardMachine } from "@wizardkit/core";
 
 type FormData = {
   name: string;
@@ -351,7 +351,7 @@ createWizard<Application>("loan").step("documents", (s) =>
 Use package-manager equivalents as needed:
 
 ```bash
-npm install @gooonzick/wizard-core @gooonzick/wizard-react @gooonzick/wizard-vue @gooonzick/wizard-svelte @gooonzick/wizard-solid
+npm install @wizardkit/core @wizardkit/react @wizardkit/vue @wizardkit/svelte @wizardkit/solid
 ```
 
 Install only the adapters your project uses.

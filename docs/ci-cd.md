@@ -50,11 +50,11 @@ Creates GitHub releases from git tags.
 **Tag Formats:**
 
 - `v*.*.*` - Release all packages
-- `@gooonzick/wizard-core@*` - Release core package only
-- `@gooonzick/wizard-react@*` - Release React package only
-- `@gooonzick/wizard-vue@*` - Release Vue package only
-- `@gooonzick/wizard-svelte@*` - Release Svelte package only
-- `@gooonzick/wizard-solid@*` - Release Solid package only
+- `@wizardkit/core@*` - Release core package only
+- `@wizardkit/react@*` - Release React package only
+- `@wizardkit/vue@*` - Release Vue package only
+- `@wizardkit/svelte@*` - Release Svelte package only
+- `@wizardkit/solid@*` - Release Solid package only
 
 **Features:**
 
@@ -66,7 +66,7 @@ Creates GitHub releases from git tags.
 
 ### 1. Configure npm trusted publishing
 
-For each package (`@gooonzick/wizard-core`, `-react`, `-vue`, `-state`, `-svelte`, `-solid`):
+For each package (`@wizardkit/core`, `@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/state`, `@wizardkit/svelte`, `@wizardkit/solid`):
 
 1. On npmjs.com open the package → **Settings** → **Trusted Publisher** → **GitHub Actions**, and enter:
    - Organization or user: `gooonzick`
@@ -76,7 +76,7 @@ For each package (`@gooonzick/wizard-core`, `-react`, `-vue`, `-state`, `-svelte
 2. Or, with npm >= 11.15 and a logged-in account that has 2FA enabled:
 
    ```bash
-   npm trust github @gooonzick/wizard-core --repo gooonzick/wizard --file changesets.yml --allow-publish
+   npm trust github @wizardkit/core --repo gooonzick/wizard --file changesets.yml --allow-publish
    ```
 
 A brand-new package must exist on npm before a trusted publisher can be configured, so its first version has to be published once by other means.
@@ -98,7 +98,7 @@ Ensure GitHub Actions is enabled in repository Settings → Actions → General.
 
 1. In a feature PR, add a changeset: `pnpm changeset` (choose packages and bump type). All publishable packages are in one fixed version group, so they always release together.
 2. Merge the PR to `main`. The Changesets workflow opens or updates the **Version Packages** PR with the version bumps and CHANGELOG entries.
-3. Merge the Version Packages PR. The workflow publishes the new versions to npm via trusted publishing, pushes `@gooonzick/wizard-<name>@<version>` tags and creates GitHub releases.
+3. Merge the Version Packages PR. The workflow publishes the new versions to npm via trusted publishing, pushes `@wizardkit/<name>@<version>` tags and creates GitHub releases.
 
 ## Testing Locally
 

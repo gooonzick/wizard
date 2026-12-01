@@ -6,7 +6,7 @@ This guide covers how to use the `useWizard` composable to integrate wizards int
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-core @gooonzick/wizard-vue
+npm install @wizardkit/core @wizardkit/vue
 ```
 
 ## Basic Usage
@@ -15,8 +15,8 @@ The `useWizard()` composable connects a wizard definition to Vue reactive state 
 
 ```typescript
 <script setup lang="ts">
-import { useWizard, useWizardField } from "@gooonzick/wizard-vue";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { useWizard, useWizardField } from "@wizardkit/vue";
+import { createLinearWizard } from "@wizardkit/core";
 
 type SignupData = {
   name: string;
@@ -123,7 +123,7 @@ You do not need to manually translate schema issues into wizard errors when your
 
 ```typescript
 <script setup lang="ts">
-import { createLinearWizard, createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createLinearWizard, createStandardSchemaValidator } from "@wizardkit/core";
 import * as v from "valibot";
 
 const accountSchema = v.object({
@@ -352,7 +352,7 @@ const { state, actions } = useWizard({ definition, initialData });
 ```typescript
 <script setup lang="ts">
 import { useForm } from "vee-validate";
-import { useWizard } from "@gooonzick/wizard-vue";
+import { useWizard } from "@wizardkit/vue";
 
 const { handleSubmit, values: formData } = useForm();
 
@@ -429,8 +429,8 @@ The recommended path is the built-in persistence plugin. See the
 import {
   createPersistencePlugin,
   localStorageAdapter,
-} from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-vue";
+} from "@wizardkit/core";
+import { useWizard } from "@wizardkit/vue";
 
 // Reference-stable: `plugins` is read once, at setup.
 const plugins = [
@@ -680,7 +680,7 @@ import {
   useWizardValidation,
   useWizardLoading,
   useWizardActions,
-} from "@gooonzick/wizard-vue";
+} from "@wizardkit/vue";
 </script>
 
 <template>

@@ -21,7 +21,7 @@ export default defineConfig({
 			// Never bundle core (nor any of its subpath entries): consumers must
 			// share one copy of the machine and error classes
 			// (`instanceof WizardValidationError` etc.).
-			external: [/^@gooonzick\/wizard-core(\/|$)/],
+			external: [/^@wizardkit\/core(\/|$)/],
 		},
 	},
 });

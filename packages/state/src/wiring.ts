@@ -5,8 +5,8 @@ import type {
 	WizardDefinition,
 	WizardPlugin,
 	WizardState,
-} from "@gooonzick/wizard-core";
-import { WizardMachine } from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
+import { WizardMachine } from "@wizardkit/core";
 import { WizardStateManager } from "./manager";
 
 /**
