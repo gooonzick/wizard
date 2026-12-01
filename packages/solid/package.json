@@ -1,7 +1,28 @@
 {
-	"name": "@gooonzick/wizard-solid",
+	"name": "@wizardkit/solid",
 	"version": "1.12.0",
-	"description": "Solid.js integration for the WizardForm framework",
+	"description": "Headless multi-step form and wizard for Solid.js. Signal-backed createWizard with conditional steps, validation and navigation history, powered by WizardKit.",
+	"keywords": [
+		"wizard",
+		"multi-step-form",
+		"multistep",
+		"stepper",
+		"form-wizard",
+		"onboarding",
+		"state-machine",
+		"headless",
+		"typescript",
+		"solid",
+		"solid-js",
+		"solidjs",
+		"signals",
+		"solid-wizard",
+		"solid-stepper"
+	],
+	"homepage": "https://wizardkit.dev/guide/solid-integration",
+	"bugs": {
+		"url": "https://github.com/gooonzick/wizard/issues"
+	},
 	"type": "module",
 	"sideEffects": false,
 	"main": "./dist/index.js",
@@ -30,8 +51,8 @@
 		"solid-js": "^1.8.0"
 	},
 	"dependencies": {
-		"@gooonzick/wizard-core": "workspace:*",
-		"@gooonzick/wizard-state": "workspace:*"
+		"@wizardkit/core": "workspace:*",
+		"@wizardkit/state": "workspace:*"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.3",
@@ -53,13 +74,5 @@
 	},
 	"publishConfig": {
 		"access": "public"
-	},
-	"keywords": [
-		"wizard",
-		"solid",
-		"solid-js",
-		"signals",
-		"form",
-		"multi-step"
-	]
+	}
 }

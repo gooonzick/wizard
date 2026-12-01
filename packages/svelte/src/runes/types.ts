@@ -18,8 +18,8 @@ import type {
 	WizardSerializedState,
 	WizardState,
 	WizardStepDefinition,
-} from "@gooonzick/wizard-core";
-import type { WizardStateManager } from "@gooonzick/wizard-state";
+} from "@wizardkit/core";
+import type { WizardStateManager } from "@wizardkit/state";
 
 /**
  * Options accepted by `createWizard()`.

@@ -1,4 +1,4 @@
-import { createWizard } from "@gooonzick/wizard-solid";
+import { createWizard } from "@wizardkit/solid";
 import { createSignal, For, Match, Show, Switch } from "solid-js";
 import { createSignupWizard } from "./wizard/definition";
 import { initialData, PLANS } from "./wizard/initial-data";

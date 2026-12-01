@@ -3,7 +3,7 @@ import {
 	useWizardActions,
 	useWizardLoading,
 	useWizardNavigation,
-} from "@gooonzick/wizard-vue";
+} from "@wizardkit/vue";
 import Button from "@/components/ui/button.vue";
 
 const { canGoNext, canGoPrevious, isLastStep, goNext, goPrevious } =

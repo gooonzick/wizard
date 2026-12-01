@@ -1,8 +1,5 @@
-import type { WizardData } from "@gooonzick/wizard-core";
-import {
-	createMachineAndManager,
-	createWizardActions,
-} from "@gooonzick/wizard-state";
+import type { WizardData } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
 import { batch, createSignal, getOwner, onCleanup } from "solid-js";
 import type {
 	CreateWizardOptions,

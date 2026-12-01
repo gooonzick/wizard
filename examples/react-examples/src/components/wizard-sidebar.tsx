@@ -1,4 +1,4 @@
-import type { StepStatus } from "@gooonzick/wizard-core";
+import type { StepStatus } from "@wizardkit/core";
 import { AlertCircle, CheckCircle2, Circle } from "lucide-react";
 import type React from "react";
 import { Card } from "@/components/ui/card";

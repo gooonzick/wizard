@@ -1,4 +1,4 @@
-import type { StepLoader, WizardDefinition } from "@gooonzick/wizard-core";
+import type { StepLoader, WizardDefinition } from "@wizardkit/core";
 import { get } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
 import { createWizardStore } from "../src/create-wizard-store";

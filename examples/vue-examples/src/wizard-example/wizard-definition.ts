@@ -1,4 +1,4 @@
-import { createWizard } from "@gooonzick/wizard-core";
+import { createWizard } from "@wizardkit/core";
 import type { RegistrationData } from "../types/wizard-data";
 import { businessComplete, enterpriseEligible } from "./guards";
 import { emailValidator, passwordMatchValidator } from "./validators";

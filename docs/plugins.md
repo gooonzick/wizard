@@ -8,7 +8,7 @@ Plugins let you intercept wizard transitions and lifecycle events globally, acro
 ## The `WizardPlugin` Interface
 
 ```ts
-import type { WizardPlugin } from "@gooonzick/wizard-core";
+import type { WizardPlugin } from "@wizardkit/core";
 
 interface WizardPlugin<TData = unknown> {
   name: string; // unique; used by removePlugin
@@ -99,7 +99,7 @@ await machine.destroy();
 Pass the `plugins` option to `useWizard` or `<WizardProvider>`. The array is read **once at machine creation** and is not reactive — define it outside the render function or wrap it in `useMemo`.
 
 ```tsx
-import { createLoggingPlugin } from "@gooonzick/wizard-core";
+import { createLoggingPlugin } from "@wizardkit/core";
 
 // Define outside the component (or useMemo):
 const plugins = [createLoggingPlugin({ level: "debug" })];
@@ -135,7 +135,7 @@ function App() {
 Pass the `plugins` option to `useWizard` or `<WizardProvider>`. Captured once at composable setup — not reactive.
 
 ```ts
-import { createLoggingPlugin } from "@gooonzick/wizard-core";
+import { createLoggingPlugin } from "@wizardkit/core";
 
 // Define outside setup or as a module-level constant:
 const plugins = [createLoggingPlugin({ level: "info" })];
@@ -238,8 +238,8 @@ import {
   createPersistencePlugin,
   localStorageAdapter,
   sessionStorageAdapter,
-} from "@gooonzick/wizard-core";
-import type { WizardPlugin, TransitionEvent, ErrorContext } from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
+import type { WizardPlugin, TransitionEvent, ErrorContext } from "@wizardkit/core";
 
 // Dedicated subpath — useful for tree-shaking or plugin-only bundles:
 import {
@@ -248,7 +248,7 @@ import {
   createPersistencePlugin,
   localStorageAdapter,
   sessionStorageAdapter,
-} from "@gooonzick/wizard-core/plugins";
+} from "@wizardkit/core/plugins";
 import type {
   WizardPlugin,
   TransitionEvent,
@@ -267,7 +267,7 @@ import type {
   WizardPersistenceAdapter,
   StorageLike,
   WebStorageAdapterOptions,
-} from "@gooonzick/wizard-core/plugins";
+} from "@wizardkit/core/plugins";
 ```
 
 ---
@@ -277,7 +277,7 @@ import type {
 The logging plugin is a reference implementation that logs every hook to the console (or a custom logger). It never vetoes and never throws.
 
 ```ts
-import { createLoggingPlugin } from "@gooonzick/wizard-core";
+import { createLoggingPlugin } from "@wizardkit/core";
 
 const logger = createLoggingPlugin({
   level: "debug", // "debug" | "info" | "warn" — default: "debug"
@@ -313,8 +313,8 @@ callbacks. Unlike `createLoggingPlugin`, the returned instance exposes a synchro
 `getReport()` method for reading aggregated metrics at any time. It never vetoes.
 
 ```ts
-import { createAnalyticsPlugin } from "@gooonzick/wizard-core";
-// or: import { createAnalyticsPlugin } from "@gooonzick/wizard-core/plugins";
+import { createAnalyticsPlugin } from "@wizardkit/core";
+// or: import { createAnalyticsPlugin } from "@wizardkit/core/plugins";
 
 const analytics = createAnalyticsPlugin<SignupData>({
   onStepView: (stepId, data) => track("step_view", { stepId }),
@@ -389,7 +389,7 @@ interface BacktrackEntry {
 
 ```tsx
 import { useMemo } from "react";
-import { createAnalyticsPlugin } from "@gooonzick/wizard-core";
+import { createAnalyticsPlugin } from "@wizardkit/core";
 
 function MyWizard() {
   const analytics = useMemo(
@@ -421,7 +421,7 @@ completes or is reset.
 import {
   createPersistencePlugin,
   localStorageAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 machine.use(
   createPersistencePlugin<MyData>({
@@ -560,7 +560,7 @@ import { useMemo } from "react";
 import {
   createPersistencePlugin,
   localStorageAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 function MyWizard() {
   const plugins = useMemo(
@@ -593,7 +593,7 @@ would build a custom tracking plugin from scratch.) Here is a minimal tracking
 plugin:
 
 ```ts
-import type { WizardPlugin, TransitionEvent, DeepReadonly } from "@gooonzick/wizard-core";
+import type { WizardPlugin, TransitionEvent, DeepReadonly } from "@wizardkit/core";
 
 interface TrackingConfig {
   track: (event: string, props?: Record<string, unknown>) => void;

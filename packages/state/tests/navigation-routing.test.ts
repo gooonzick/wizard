@@ -1,4 +1,4 @@
-import { createLinearWizard, WizardMachine } from "@gooonzick/wizard-core";
+import { createLinearWizard, WizardMachine } from "@wizardkit/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WizardStateManager } from "../src/manager";
 import { createMachineAndManager } from "../src/wiring";

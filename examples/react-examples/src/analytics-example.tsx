@@ -1,5 +1,5 @@
-import { createAnalyticsPlugin } from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-react";
+import { createAnalyticsPlugin } from "@wizardkit/core";
+import { useWizard } from "@wizardkit/react";
 import type React from "react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";

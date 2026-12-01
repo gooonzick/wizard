@@ -4,7 +4,7 @@ import {
 	type StepGuard,
 	type WizardDefinition,
 	type WizardPersistenceAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 /**
  * Shared registration-wizard fixture. The same shape is used by the Vue /

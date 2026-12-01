@@ -1,5 +1,5 @@
 /**
- * Base utility types for WizardForm
+ * Base utility types for WizardKit
  */
 
 export type SyncOrAsync<T> = T | Promise<T>;

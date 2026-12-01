@@ -4,7 +4,7 @@ import {
 	WizardNavigationError,
 	type WizardPlugin,
 	WizardValidationError,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
 import {
 	createWizard,

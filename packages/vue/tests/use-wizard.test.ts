@@ -1,6 +1,6 @@
-import type { WizardSerializedState } from "@gooonzick/wizard-core";
-import { createLinearWizard, WizardRestoreError } from "@gooonzick/wizard-core";
 import { mount } from "@vue/test-utils";
+import type { WizardSerializedState } from "@wizardkit/core";
+import { createLinearWizard, WizardRestoreError } from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, nextTick } from "vue";
 import type { UseWizardReturn } from "../src/types";

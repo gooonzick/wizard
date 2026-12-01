@@ -60,7 +60,7 @@ watch(approach, (newVal) => {
 			<div class="mb-8">
 				<h1 class="text-3xl font-bold text-gray-900">Vue Wizard Examples</h1>
 				<p class="text-gray-600 mt-2">
-					Demonstration of @gooonzick/wizard-vue adapter
+					Demonstration of @wizardkit/vue adapter
 				</p>
 			</div>
 

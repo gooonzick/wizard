@@ -3,7 +3,7 @@ import {
 	WizardNavigationError,
 	WizardRestoreError,
 	type WizardSerializedState,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWizardActions } from "../src/actions";
 import { createMachineAndManager } from "../src/wiring";

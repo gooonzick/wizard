@@ -1,11 +1,11 @@
-# @gooonzick/wizard-solid-example
+# @wizardkit/solid-example
 
 A deliberately minimal Vite + Solid app demonstrating
-[`@gooonzick/wizard-solid`](../../packages/solid).
+[`@wizardkit/solid`](../../packages/solid).
 
 ```bash
-pnpm --filter @gooonzick/wizard-solid-example dev
-pnpm --filter @gooonzick/wizard-solid-example build
+pnpm --filter @wizardkit/solid-example dev
+pnpm --filter @wizardkit/solid-example build
 ```
 
 ## What it shows

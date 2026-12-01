@@ -1,6 +1,6 @@
 # React Examples
 
-Demo app for `@gooonzick/wizard-core` + `@gooonzick/wizard-react`.
+Demo app for `@wizardkit/core` + `@wizardkit/react`.
 
 ## Available Demos
 
@@ -23,12 +23,12 @@ Shared definition: `src/registration-wizard.ts`.
 ## Run
 
 ```sh
-pnpm --filter @gooonzick/wizard-react-example dev
+pnpm --filter @wizardkit/react-example dev
 ```
 
 ## Build And Typecheck
 
 ```sh
-pnpm --filter @gooonzick/wizard-react-example typecheck
-pnpm --filter @gooonzick/wizard-react-example build
+pnpm --filter @wizardkit/react-example typecheck
+pnpm --filter @wizardkit/react-example build
 ```

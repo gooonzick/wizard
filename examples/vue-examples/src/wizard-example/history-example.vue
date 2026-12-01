@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { createWizard } from "@gooonzick/wizard-core";
-import { useWizard } from "@gooonzick/wizard-vue";
+import { createWizard } from "@wizardkit/core";
+import { useWizard } from "@wizardkit/vue";
 import Button from "@/components/ui/button.vue";
 import Card from "@/components/ui/card.vue";
 

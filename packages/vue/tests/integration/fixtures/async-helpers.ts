@@ -1,8 +1,8 @@
+import { flushPromises } from "@vue/test-utils";
 import type {
 	PersistedWizardSnapshot,
 	WizardPersistenceAdapter,
-} from "@gooonzick/wizard-core";
-import { flushPromises } from "@vue/test-utils";
+} from "@wizardkit/core";
 
 export interface Deferred<T> {
 	promise: Promise<T>;

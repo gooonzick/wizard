@@ -2,7 +2,7 @@ import {
 	type StepLoader,
 	type WizardDefinition,
 	WizardMachine,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createWizardActions } from "../src/actions";
 import { WizardStateManager } from "../src/manager";

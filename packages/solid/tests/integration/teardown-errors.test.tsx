@@ -1,8 +1,5 @@
-import {
-	createAnalyticsPlugin,
-	type WizardPlugin,
-} from "@gooonzick/wizard-core";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createAnalyticsPlugin, type WizardPlugin } from "@wizardkit/core";
 import { createSignal, Show } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { Wizard } from "../../src/index";

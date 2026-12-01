@@ -1,10 +1,10 @@
-# WizardForm Documentation
+# WizardKit Documentation
 
-Welcome to the WizardForm framework documentation. This directory mirrors the published guides under `packages/docs` for easy repo browsing.
+Welcome to the WizardKit framework documentation. This directory mirrors the published guides under `packages/docs` for easy repo browsing.
 
 ## Start Here
 
-**New to WizardForm?** Start with the [Getting Started](./getting-started.md) guide for installation and your first wizard.
+**New to WizardKit?** Start with the [Getting Started](./getting-started.md) guide for installation and your first wizard.
 
 ## Documentation Guide
 
@@ -13,7 +13,7 @@ Welcome to the WizardForm framework documentation. This directory mirrors the pu
 | Guide | Purpose | Best For |
 | ----- | ------- | -------- |
 | [Getting Started](./getting-started.md) | Installation and quick start | First-time users |
-| [Core Concepts](./core-concepts.md) | How WizardForm works | Learning fundamentals |
+| [Core Concepts](./core-concepts.md) | How WizardKit works | Learning fundamentals |
 | [Defining Wizards](./defining-wizards.md) | Ways to build wizards | Building your first wizard |
 | [Plugins](./plugins.md) | Global lifecycle interception | Logging, analytics, persistence, veto |
 | [React Integration](./react-integration.md) | `useWizard()` in React | React developers |
@@ -41,21 +41,21 @@ Welcome to the WizardForm framework documentation. This directory mirrors the pu
 - **Understand state machines & transitions** → [Core Concepts](./core-concepts.md)
 - **Validate all steps at once** → [Core Concepts](./core-concepts.md) — *Validating All Steps*
 - **Build a wizard** → [Defining Wizards](./defining-wizards.md)
-- **Use WizardForm in React** → [React Integration](./react-integration.md)
-- **Use WizardForm in Vue** → [Vue Integration](./vue-integration.md)
-- **Use WizardForm in Svelte** → [Svelte Integration](./svelte-integration.md)
-- **Use WizardForm in Solid** → [Solid Integration](./solid-integration.md)
+- **Use WizardKit in React** → [React Integration](./react-integration.md)
+- **Use WizardKit in Vue** → [Vue Integration](./vue-integration.md)
+- **Use WizardKit in Svelte** → [Svelte Integration](./svelte-integration.md)
+- **Use WizardKit in Solid** → [Solid Integration](./solid-integration.md)
 - **Add plugins** → [Plugins](./plugins.md)
 - **Look up a type or function** → [API Reference](./api-reference.md)
 
 ## Package Documentation
 
-- **@gooonzick/wizard-core**: [packages/core/README.md](../packages/core/README.md)
-- **@gooonzick/wizard-react**: [packages/react/README.md](../packages/react/README.md)
-- **@gooonzick/wizard-vue**: [packages/vue/README.md](../packages/vue/README.md)
-- **@gooonzick/wizard-svelte**: [packages/svelte/README.md](../packages/svelte/README.md)
-- **@gooonzick/wizard-solid**: [packages/solid/README.md](../packages/solid/README.md)
-- **@gooonzick/wizard-state**: [packages/state/README.md](../packages/state/README.md) — **internal** adapter (`WizardStateManager`); prefer `@gooonzick/wizard-react` / `@gooonzick/wizard-vue` / `@gooonzick/wizard-svelte` / `@gooonzick/wizard-solid`
+- **@wizardkit/core**: [packages/core/README.md](../packages/core/README.md)
+- **@wizardkit/react**: [packages/react/README.md](../packages/react/README.md)
+- **@wizardkit/vue**: [packages/vue/README.md](../packages/vue/README.md)
+- **@wizardkit/svelte**: [packages/svelte/README.md](../packages/svelte/README.md)
+- **@wizardkit/solid**: [packages/solid/README.md](../packages/solid/README.md)
+- **@wizardkit/state**: [packages/state/README.md](../packages/state/README.md) — **internal** adapter (`WizardStateManager`); prefer `@wizardkit/react` / `@wizardkit/vue` / `@wizardkit/svelte` / `@wizardkit/solid`
 
 ## Examples
 

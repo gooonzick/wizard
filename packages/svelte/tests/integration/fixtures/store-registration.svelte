@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { StepId, WizardDefinition, WizardPlugin } from "@gooonzick/wizard-core";
+	import type { StepId, WizardDefinition, WizardPlugin } from "@wizardkit/core";
 	import { createWizardStore } from "../../../src/create-wizard-store";
 	import {
 		blankData,

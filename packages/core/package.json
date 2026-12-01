@@ -1,7 +1,26 @@
 {
-	"name": "@gooonzick/wizard-core",
+	"name": "@wizardkit/core",
 	"version": "1.12.0",
-	"description": "Core package for WizardForm framework",
+	"description": "Headless, type-safe multi-step form and wizard engine for TypeScript. Declarative steps, conditional branching, validation, history and lazy steps. Framework-agnostic core of WizardKit.",
+	"keywords": [
+		"wizard",
+		"multi-step-form",
+		"multistep",
+		"stepper",
+		"form-wizard",
+		"onboarding",
+		"state-machine",
+		"headless",
+		"typescript",
+		"framework-agnostic",
+		"conditional-steps",
+		"standard-schema",
+		"validation"
+	],
+	"homepage": "https://wizardkit.dev",
+	"bugs": {
+		"url": "https://github.com/gooonzick/wizard/issues"
+	},
 	"type": "module",
 	"sideEffects": false,
 	"files": [

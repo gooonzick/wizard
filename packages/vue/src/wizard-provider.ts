@@ -5,7 +5,7 @@ import type {
 	WizardDefinition,
 	WizardPlugin,
 	WizardState,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import {
 	type DefineComponent,
 	defineComponent,

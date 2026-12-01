@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getWizardContext } from "@gooonzick/wizard-svelte";
+	import { getWizardContext } from "@wizardkit/svelte";
 	import type { SignupData } from "./wizard/types";
 
 	const wizard = getWizardContext<SignupData>();

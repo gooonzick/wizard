@@ -17,9 +17,9 @@
 </script>
 
 <main>
-	<h1>WizardForm — Svelte examples</h1>
+	<h1>WizardKit — Svelte examples</h1>
 	<p class="lede">
-		The same wizard driven by both layers of <code>@gooonzick/wizard-svelte</code>.
+		The same wizard driven by both layers of <code>@wizardkit/svelte</code>.
 		Switching tabs unmounts the previous demo, which destroys its machine — so each
 		tab starts from a clean wizard.
 	</p>

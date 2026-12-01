@@ -8,11 +8,11 @@ Complete type and function reference for the Wizard packages.
 
 | Package | Reference |
 | ------- | --------- |
-| `@gooonzick/wizard-core` | [Core API](./api/core.md) |
-| `@gooonzick/wizard-react` | [React API](./api/react.md) |
-| `@gooonzick/wizard-vue` | [Vue API](./api/vue.md) |
-| `@gooonzick/wizard-svelte` | [Svelte API](./api/svelte.md) |
-| `@gooonzick/wizard-solid` | [Solid API](./api/solid.md) |
+| `@wizardkit/core` | [Core API](./api/core.md) |
+| `@wizardkit/react` | [React API](./api/react.md) |
+| `@wizardkit/vue` | [Vue API](./api/vue.md) |
+| `@wizardkit/svelte` | [Svelte API](./api/svelte.md) |
+| `@wizardkit/solid` | [Solid API](./api/solid.md) |
 
 ## Related guides
 

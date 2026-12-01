@@ -1,22 +1,22 @@
 # Solid Integration Guide
 
-`@gooonzick/wizard-solid` binds a `WizardMachine` to Solid signals. `createWizard()` returns an object whose properties are **reactive getters**: read them in JSX, `createEffect` or `createMemo` and Solid tracks exactly the channel you touched.
+`@wizardkit/solid` binds a `WizardMachine` to Solid signals. `createWizard()` returns an object whose properties are **reactive getters**: read them in JSX, `createEffect` or `createMemo` and Solid tracks exactly the channel you touched.
 
 > Supports **Solid 1.x** (`solid-js` ≥ 1.8). Solid 2.0 is not supported yet.
 
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-core @gooonzick/wizard-solid
+npm install @wizardkit/core @wizardkit/solid
 # or
-pnpm add @gooonzick/wizard-core @gooonzick/wizard-solid
+pnpm add @wizardkit/core @wizardkit/solid
 ```
 
 ## Quick Start
 
 ```tsx
-import { createLinearWizard } from "@gooonzick/wizard-core";
-import { createWizard } from "@gooonzick/wizard-solid";
+import { createLinearWizard } from "@wizardkit/core";
+import { createWizard } from "@wizardkit/solid";
 import { Match, Show, Switch } from "solid-js";
 
 type Signup = { name: string; email: string; plan: string };
@@ -95,7 +95,7 @@ export function SignupWizard() {
 | Binding | `field(key)` |
 | Escape hatches | `getMachine()`, `getManager()`, `destroy()`, `isDestroyed` |
 
-The shape matches the Svelte runes API (`@gooonzick/wizard-svelte/runes`), so code and docs translate one-to-one.
+The shape matches the Svelte runes API (`@wizardkit/svelte/runes`), so code and docs translate one-to-one.
 
 ## Reactivity
 
@@ -120,7 +120,7 @@ const email = wizard.field("email");
 ## Sharing a wizard with context
 
 ```tsx
-import { createWizard, useWizardContext, WizardProvider } from "@gooonzick/wizard-solid";
+import { createWizard, useWizardContext, WizardProvider } from "@wizardkit/solid";
 
 function Parent() {
 	const wizard = createWizard({ definition, initialData });
@@ -151,7 +151,7 @@ function Step() {
 ## Plugins
 
 ```ts
-import { createLoggingPlugin } from "@gooonzick/wizard-core";
+import { createLoggingPlugin } from "@wizardkit/core";
 
 const wizard = createWizard({ definition, initialData, plugins: [createLoggingPlugin()] });
 ```

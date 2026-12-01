@@ -1,7 +1,7 @@
 
-# Getting Started with WizardForm
+# Getting Started with WizardKit
 
-This guide will help you get up and running with the WizardForm framework in minutes.
+This guide will help you get up and running with the WizardKit framework in minutes.
 
 ## Installation
 
@@ -9,48 +9,48 @@ This guide will help you get up and running with the WizardForm framework in min
 
 ```bash
 # React
-npm install @gooonzick/wizard-core @gooonzick/wizard-react
+npm install @wizardkit/core @wizardkit/react
 # Vue
-npm install @gooonzick/wizard-core @gooonzick/wizard-vue
+npm install @wizardkit/core @wizardkit/vue
 # Svelte
-npm install @gooonzick/wizard-core @gooonzick/wizard-svelte
+npm install @wizardkit/core @wizardkit/svelte
 # Solid
-npm install @gooonzick/wizard-core @gooonzick/wizard-solid
+npm install @wizardkit/core @wizardkit/solid
 ```
 
 ### Using yarn
 
 ```bash
-yarn add @gooonzick/wizard-core @gooonzick/wizard-react
-# or: yarn add @gooonzick/wizard-core @gooonzick/wizard-vue
-# or: yarn add @gooonzick/wizard-core @gooonzick/wizard-svelte
-# or: yarn add @gooonzick/wizard-core @gooonzick/wizard-solid
+yarn add @wizardkit/core @wizardkit/react
+# or: yarn add @wizardkit/core @wizardkit/vue
+# or: yarn add @wizardkit/core @wizardkit/svelte
+# or: yarn add @wizardkit/core @wizardkit/solid
 ```
 
 ### Using pnpm
 
 ```bash
-pnpm add @gooonzick/wizard-core @gooonzick/wizard-react
-# or: pnpm add @gooonzick/wizard-core @gooonzick/wizard-vue
-# or: pnpm add @gooonzick/wizard-core @gooonzick/wizard-svelte
-# or: pnpm add @gooonzick/wizard-core @gooonzick/wizard-solid
+pnpm add @wizardkit/core @wizardkit/react
+# or: pnpm add @wizardkit/core @wizardkit/vue
+# or: pnpm add @wizardkit/core @wizardkit/svelte
+# or: pnpm add @wizardkit/core @wizardkit/solid
 ```
 
 ## Core vs Framework Integrations
 
-- **`@gooonzick/wizard-core`**: Framework-agnostic state machine. Use this if you're building a wizard in vanilla TypeScript or any other framework without a dedicated binding.
-- **`@gooonzick/wizard-react`**: React-specific integration with the `useWizard()` hook. Use this for React applications.
-- **`@gooonzick/wizard-vue`**: Vue 3 Composition API integration. Use this for Vue applications.
-- **`@gooonzick/wizard-svelte`**: Svelte integration — `createWizardStore()` on the main entry (Svelte 4 + 5) and a Svelte 5 runes API on `@gooonzick/wizard-svelte/runes`.
-- **`@gooonzick/wizard-solid`**: Solid.js 1.x integration — `createWizard()` with signal-backed reactive getters, `field()` and `WizardProvider`.
+- **`@wizardkit/core`**: Framework-agnostic state machine. Use this if you're building a wizard in vanilla TypeScript or any other framework without a dedicated binding.
+- **`@wizardkit/react`**: React-specific integration with the `useWizard()` hook. Use this for React applications.
+- **`@wizardkit/vue`**: Vue 3 Composition API integration. Use this for Vue applications.
+- **`@wizardkit/svelte`**: Svelte integration — `createWizardStore()` on the main entry (Svelte 4 + 5) and a Svelte 5 runes API on `@wizardkit/svelte/runes`.
+- **`@wizardkit/solid`**: Solid.js 1.x integration — `createWizard()` with signal-backed reactive getters, `field()` and `WizardProvider`.
 
 ## Your First Wizard (React)
 
 Here's a minimal example of a simple two-step wizard in React:
 
 ```tsx
-import { useWizard } from "@gooonzick/wizard-react";
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { useWizard } from "@wizardkit/react";
+import { createLinearWizard } from "@wizardkit/core";
 
 // 1. Define your data type
 type FormData = {
@@ -144,10 +144,10 @@ export function MyForm() {
 
 ## Your First Wizard (Core Only)
 
-If you're not using React, use `@gooonzick/wizard-core` directly:
+If you're not using React, use `@wizardkit/core` directly:
 
 ```typescript
-import { WizardMachine, createLinearWizard } from "@gooonzick/wizard-core";
+import { WizardMachine, createLinearWizard } from "@wizardkit/core";
 
 type FormData = {
   name: string;
@@ -221,7 +221,7 @@ Learn more about these in the [Core Concepts](./core-concepts) guide.
 ## Common Questions
 
 **Q: Do I need React?**
-A: No! `@gooonzick/wizard-core` works with any JavaScript/TypeScript codebase. Use `@gooonzick/wizard-react` only if you're building a React app.
+A: No! `@wizardkit/core` works with any JavaScript/TypeScript codebase. Use `@wizardkit/react` only if you're building a React app.
 
 **Q: Can I use this with form libraries?**
 A: Yes! The wizard is agnostic to your form library. You can use it with React Hook Form, Formik, plain React state, or anything else.

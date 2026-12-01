@@ -1,9 +1,9 @@
+import { render, screen } from "@testing-library/svelte";
 import {
 	createAnalyticsPlugin,
 	createPersistencePlugin,
 	type WizardPlugin,
-} from "@gooonzick/wizard-core";
-import { render, screen } from "@testing-library/svelte";
+} from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { flush } from "../helpers/flush";
 import {

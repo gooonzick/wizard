@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides context and instructions for AI agents working in the WizardForm repository.
+This file provides context and instructions for AI agents working in the WizardKit repository.
 It combines build/test commands, code style guidelines, and architectural rules.
 
 ## 1. Environment & Build System
@@ -23,12 +23,12 @@ It combines build/test commands, code style guidelines, and architectural rules.
 - **Lint Check:** `pnpm lint` (Biome)
 - **Lint Fix:** `pnpm lint:fix`
 - **Type Check:** `pnpm typecheck`
-- **Docs Dev:** `pnpm docs:dev` (or `turbo run dev --filter=@gooonzick/wizard-docs`)
+- **Docs Dev:** `pnpm docs:dev` (or `turbo run dev --filter=@wizardkit/docs`)
 - **Docs Build:** `pnpm docs:build`
 
 **Running Specific Tests:**
 To run a single test file, use `vitest` directly or filter via pnpm:
-- **Via Turbo:** `pnpm turbo run test --filter=@gooonzick/wizard-core -- <test-file-pattern>`
+- **Via Turbo:** `pnpm turbo run test --filter=@wizardkit/core -- <test-file-pattern>`
 
 **Note:** Always run `pnpm lint:fix` and `pnpm typecheck` before finishing a task to ensure compliance.
 

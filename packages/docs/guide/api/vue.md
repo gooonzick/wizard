@@ -1,9 +1,9 @@
 ---
 title: Vue API
-description: API reference for the @gooonzick/wizard-vue package
+description: API reference for the @wizardkit/vue package
 ---
 
-# Vue Package (`@gooonzick/wizard-vue`)
+# Vue Package (`@wizardkit/vue`)
 
 ## useWizard Composable
 
@@ -233,7 +233,7 @@ import type {
   SerializeFn,
   RestoreFn,
   // …
-} from "@gooonzick/wizard-vue";
+} from "@wizardkit/vue";
 ```
 
 ## Related Documentation

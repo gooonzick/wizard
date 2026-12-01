@@ -1,9 +1,9 @@
 {
-	"name": "wizard-monorepo",
+	"name": "wizardkit-monorepo",
 	"private": true,
 	"version": "0.0.1",
 	"type": "module",
-	"description": "A monorepo for the WizardForm framework with core and framework-specific integrations",
+	"description": "Monorepo for WizardKit: a headless, type-safe multi-step form and wizard engine with React, Vue, Svelte and Solid bindings",
 	"scripts": {
 		"build": "turbo run build",
 		"test": "turbo run test",
@@ -19,8 +19,8 @@
 		"changeset": "changeset",
 		"changeset:version": "changeset version",
 		"release": "changeset publish",
-		"docs:dev": "turbo run dev --filter=@gooonzick/wizard-docs",
-		"docs:build": "turbo run build --filter=@gooonzick/wizard-docs"
+		"docs:dev": "turbo run dev --filter=@wizardkit/docs",
+		"docs:build": "turbo run build --filter=@wizardkit/docs"
 	},
 	"devDependencies": {
 		"@changesets/cli": "^2.31.0",

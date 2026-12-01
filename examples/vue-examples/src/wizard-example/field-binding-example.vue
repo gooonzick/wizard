@@ -4,8 +4,8 @@ import {
   createLinearWizard,
   createValidator,
   requiredFields,
-} from '@gooonzick/wizard-core'
-import { useWizard, useWizardField } from '@gooonzick/wizard-vue'
+} from '@wizardkit/core'
+import { useWizard, useWizardField } from '@wizardkit/vue'
 import { computed, watchEffect } from 'vue'
 import Alert from '@/components/ui/alert.vue'
 import Button from '@/components/ui/button.vue'

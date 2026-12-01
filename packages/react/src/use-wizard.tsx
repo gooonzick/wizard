@@ -11,13 +11,13 @@ import type {
 	WizardSerializedState,
 	WizardState,
 	WizardStepDefinition,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import {
 	createMachineAndManager,
 	createWizardActions,
 	type WizardBindingActions,
 	type WizardStateManager,
-} from "@gooonzick/wizard-state";
+} from "@wizardkit/state";
 import {
 	useCallback,
 	useEffect,
@@ -292,6 +292,9 @@ export function useWizard<T extends WizardData>(
 	// side-effecting `new WizardMachine(...)` (plugin onInit) runs exactly once
 	// per live manager. Never construct in a useState initializer (double-invoked)
 	// or unconditionally in render.
+	// React 18 caveat: its dev-only StrictMode double render does NOT share refs
+	// between the two mount renders, so the first render's manager is orphaned
+	// (one extra plugin onInit, no destroy). Production and React 19 are unaffected.
 	const managerRef = useRef<WizardStateManager<T> | null>(null);
 	if (managerRef.current === null || managerRef.current.isDestroyed) {
 		// isDestroyed is only true after the StrictMode mount->unmount->remount

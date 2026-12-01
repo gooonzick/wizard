@@ -1,8 +1,5 @@
-import type { WizardDefinition } from "@gooonzick/wizard-core";
-import {
-	createLinearWizard,
-	WizardNavigationError,
-} from "@gooonzick/wizard-core";
+import type { WizardDefinition } from "@wizardkit/core";
+import { createLinearWizard, WizardNavigationError } from "@wizardkit/core";
 import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
 import { createWizardStore } from "../src/create-wizard-store";

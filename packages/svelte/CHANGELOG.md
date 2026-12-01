@@ -1,4 +1,4 @@
-# @gooonzick/wizard-svelte
+# @wizardkit/svelte
 
 ## 1.12.0
 

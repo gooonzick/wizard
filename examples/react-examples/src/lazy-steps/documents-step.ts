@@ -1,4 +1,4 @@
-import type { LazyStepImplementation } from "@gooonzick/wizard-core";
+import type { LazyStepImplementation } from "@wizardkit/core";
 import type { LazyDemoData } from "./types";
 
 /**

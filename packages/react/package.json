@@ -1,7 +1,28 @@
 {
-	"name": "@gooonzick/wizard-react",
+	"name": "@wizardkit/react",
 	"version": "1.12.0",
-	"description": "React integration for Wizard framework",
+	"description": "Headless multi-step form and wizard hooks for React. Type-safe useWizard with conditional steps, validation and navigation history, powered by WizardKit.",
+	"keywords": [
+		"wizard",
+		"multi-step-form",
+		"multistep",
+		"stepper",
+		"form-wizard",
+		"onboarding",
+		"state-machine",
+		"headless",
+		"typescript",
+		"react",
+		"react-hooks",
+		"hook",
+		"use-wizard",
+		"react-wizard",
+		"react-stepper"
+	],
+	"homepage": "https://wizardkit.dev/guide/react-integration",
+	"bugs": {
+		"url": "https://github.com/gooonzick/wizard/issues"
+	},
 	"type": "module",
 	"sideEffects": false,
 	"main": "./dist/index.js",
@@ -26,12 +47,12 @@
 		"lint:fix": "biome check . --write"
 	},
 	"peerDependencies": {
-		"react": "^19.2.7",
-		"react-dom": "^19.2.7"
+		"react": "^18.0.0 || ^19.0.0",
+		"react-dom": "^18.0.0 || ^19.0.0"
 	},
 	"dependencies": {
-		"@gooonzick/wizard-core": "workspace:*",
-		"@gooonzick/wizard-state": "workspace:*"
+		"@wizardkit/core": "workspace:*",
+		"@wizardkit/state": "workspace:*"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.3",
@@ -55,12 +76,5 @@
 	},
 	"publishConfig": {
 		"access": "public"
-	},
-	"keywords": [
-		"wizard",
-		"react",
-		"hook",
-		"form",
-		"multi-step"
-	]
+	}
 }

@@ -1,5 +1,5 @@
-import { createLinearWizard } from "@gooonzick/wizard-core";
 import { flushPromises } from "@vue/test-utils";
+import { createLinearWizard } from "@wizardkit/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { effectScope, isProxy, reactive, ref } from "vue";
 import { useWizard } from "../src/use-wizard";

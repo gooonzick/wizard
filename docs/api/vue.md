@@ -1,5 +1,5 @@
 
-# Vue Package (`@gooonzick/wizard-vue`)
+# Vue Package (`@wizardkit/vue`)
 
 ## useWizard Composable
 
@@ -216,7 +216,7 @@ import type {
   SerializeFn,
   RestoreFn,
   // …
-} from "@gooonzick/wizard-vue";
+} from "@wizardkit/vue";
 ```
 
 ## Related Documentation

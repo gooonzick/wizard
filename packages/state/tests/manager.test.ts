@@ -5,7 +5,7 @@ import {
 	type WizardDefinition,
 	WizardMachine,
 	type WizardState,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { WizardStateManager } from "../src/manager";
 

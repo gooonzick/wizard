@@ -16,11 +16,11 @@ export function App() {
 
 	return (
 		<main>
-			<h1>WizardForm — Solid examples</h1>
+			<h1>WizardKit — Solid examples</h1>
 			<p class="lede">
-				The same wizard driven by <code>@gooonzick/wizard-solid</code>.
-				Switching tabs unmounts the previous demo, which destroys its machine —
-				so each tab starts from a clean wizard.
+				The same wizard driven by <code>@wizardkit/solid</code>. Switching tabs
+				unmounts the previous demo, which destroys its machine — so each tab
+				starts from a clean wizard.
 			</p>
 
 			<div class="tabs" role="tablist">

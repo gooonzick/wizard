@@ -1,8 +1,5 @@
-import {
-	createAnalyticsPlugin,
-	type WizardPlugin,
-} from "@gooonzick/wizard-core";
 import { render, screen, waitFor } from "@testing-library/react";
+import { createAnalyticsPlugin, type WizardPlugin } from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { variants } from "./components";
 import {

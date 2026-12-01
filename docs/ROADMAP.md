@@ -1,4 +1,4 @@
-# 🧙‍♂️ @gooonzick/wizard — Extension Specification & Backlog
+# 🧙‍♂️ WizardKit — Extension Specification & Backlog
 
 ## Table of Contents
 
@@ -49,8 +49,8 @@ The published version is **1.11.2** (`core`, `react`, `vue`, `svelte`, `solid`, 
 | 1.6.0   | `onDataChange` event, `updateField` / `watchField`, plugin `onDataChange` hook (WIZ-010)   |
 | 1.7.0   | Built-in `createAnalyticsPlugin` (WIZ-016)                                                 |
 | 1.8.0   | Built-in `createPersistencePlugin` + storage adapters (WIZ-006 follow-up)                  |
-| 1.9.0   | `@gooonzick/wizard-svelte` (WIZ-014); React/Vue `updateField` and reset/restore error fixes |
-| 1.10.0  | `@gooonzick/wizard-solid` (WIZ-015); `onStateChange` subscriber errors isolated via `onError` (new `ErrorContext.phase` `"state"`); `WizardStateManager.trackLoading()` |
+| 1.9.0   | `@wizardkit/svelte` (WIZ-014); React/Vue `updateField` and reset/restore error fixes |
+| 1.10.0  | `@wizardkit/solid` (WIZ-015); `onStateChange` subscriber errors isolated via `onError` (new `ErrorContext.phase` `"state"`); `WizardStateManager.trackLoading()` |
 | 1.11.0  | Correctness batch from a full-repo review (reset/cancel supersede pending validation, `onComplete` ordering, guard-aware `goPrevious()`, `"skipped"` status for guard-disabled steps, progress reaches 100%); all bindings moved onto shared `wizard-state` wiring (`createMachineAndManager`, `createWizardActions`, ref-counted loading flags, synchronously seeded `canGoNext`/`isLastStep`) |
 | 1.11.1  | Docs: Svelte/Solid/state READMEs synced to the 1.11.0 navigation seeding; Quick Start Next buttons fixed |
 | 1.11.2  | Docs: React/Vue README Next buttons fixed so the last step can be finished |
@@ -71,7 +71,7 @@ Remaining backlog: WIZ-011 (sub-wizards), WIZ-012 (DevTools / Mermaid export).
 
 ### Feature Matrix
 
-| Feature                   | gooonzick/wizard   | react-use-wizard | react-step-wizard | use-wizard  | react-albus | XState (raw) | xstate-wizards | SurveyJS    | Formiz   | react-multistep v6 | @robo-wizard |
+| Feature                   | WizardKit          | react-use-wizard | react-step-wizard | use-wizard  | react-albus | XState (raw) | xstate-wizards | SurveyJS    | Formiz   | react-multistep v6 | @robo-wizard |
 | ------------------------- | ------------------ | ---------------- | ----------------- | ----------- | ----------- | ------------ | -------------- | ----------- | -------- | ------------------ | ------------ |
 | Framework-agnostic core   | ✅                 | ❌ React         | ❌ React          | ❌ React    | ❌ React    | ✅           | ✅             | ✅          | ❌ React | ❌ React           | ✅           |
 | **Framework bindings**    | ✅ React/Vue/Svelte/Solid | ❌ React        | ❌ React          | ❌ React    | ❌ React    | ➖ DIY       | ❌ React       | ✅ multi    | ❌ React | ❌ React           | ➖ DIY       |
@@ -94,7 +94,7 @@ Remaining backlog: WIZ-011 (sub-wizards), WIZ-012 (DevTools / Mermaid export).
 
 ### Key Takeaway
 
-`gooonzick/wizard` already outperforms most competitors in its foundation: typing, declarative approach, framework-agnostic architecture, conditional branching, guard combinators, and Standard Schema. Its **runtime capabilities** are now complete too — navigation (including `goTo` and history), step status tracking, progress, reset/cancel, persistence, plugins, and all-steps validation (WIZ-001 through WIZ-008) have all shipped. Its **framework reach** is now a differentiator as well: alongside React and Vue, first-class Svelte support ships in `@gooonzick/wizard-svelte` (WIZ-014) with a classic store API for Svelte 4/5 and a native Svelte 5 runes API, and Solid support in `@gooonzick/wizard-solid` (WIZ-015) — almost every lightweight competitor is React-only, and the framework-agnostic ones (XState, `@robo-wizard`) leave the binding to you. The remaining differentiators on the horizon are sub-wizards and DevTools/visualization — closing those will make the library an undisputed leader in its niche.
+WizardKit already outperforms most competitors in its foundation: typing, declarative approach, framework-agnostic architecture, conditional branching, guard combinators, and Standard Schema. Its **runtime capabilities** are now complete too — navigation (including `goTo` and history), step status tracking, progress, reset/cancel, persistence, plugins, and all-steps validation (WIZ-001 through WIZ-008) have all shipped. Its **framework reach** is now a differentiator as well: alongside React and Vue, first-class Svelte support ships in `@wizardkit/svelte` (WIZ-014) with a classic store API for Svelte 4/5 and a native Svelte 5 runes API, and Solid support in `@wizardkit/solid` (WIZ-015) — almost every lightweight competitor is React-only, and the framework-agnostic ones (XState, `@robo-wizard`) leave the binding to you. The remaining differentiators on the horizon are sub-wizards and DevTools/visualization — closing those will make the library an undisputed leader in its niche.
 
 ---
 
@@ -111,7 +111,7 @@ Remaining backlog: WIZ-011 (sub-wizards), WIZ-012 (DevTools / Mermaid export).
 **Status:** ✅ Done
 **Priority:** 🔴 Critical
 **Effort:** S (2–4 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -166,7 +166,7 @@ class WizardMachine<TData> {
 **Status:** ✅ Done
 **Priority:** 🔴 Critical
 **Effort:** S (2–3 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -226,7 +226,7 @@ navigation.goTo('personal', { skipValidation: true });
 **Status:** ✅ Done
 **Priority:** 🔴 Critical
 **Effort:** S (3–4 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -299,7 +299,7 @@ When the machine is created, all steps receive the `pristine` status, except `in
 **Status:** ✅ Done
 **Priority:** 🟡 High
 **Effort:** XS (1–2 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -351,7 +351,7 @@ The order is determined by traversing the transition graph from `initialStepId` 
 **Status:** ✅ Done
 **Priority:** 🟡 High
 **Effort:** XS (1–2 hours)
-**Package:** `@gooonzick/wizard-core`, `@gooonzick/wizard-react`, `@gooonzick/wizard-vue`
+**Package:** `@wizardkit/core`, `@wizardkit/react`, `@wizardkit/vue`
 
 ##### Problem
 
@@ -431,7 +431,7 @@ actions.cancel();
 **Status:** ✅ Done (see "Shipped vs. specced deltas")
 **Priority:** 🟡 High
 **Effort:** M (4–6 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -544,7 +544,7 @@ aligns `canGoBack` with the first-step definition, and re-validates `isValid`.
 
 **Status:** ✅ Done
 **Priority:** 🟡 High
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -652,7 +652,7 @@ Plugins fire in registration order:
 ##### Shipped Built-in Plugin
 
 ```typescript
-// createLoggingPlugin — ships in @gooonzick/wizard-core (main barrel + /plugins subpath)
+// createLoggingPlugin — ships in @wizardkit/core (main barrel + /plugins subpath)
 function createLoggingPlugin<TData>(config?: {
   level?: "debug" | "info" | "warn"; // default: "debug"
   logger?: Pick<Console, "log" | "warn" | "debug">; // default: console
@@ -676,7 +676,7 @@ All hook dispatch, veto, ordering, error isolation, busy-guard re-entrancy, and 
 **Status:** ✅ Done
 **Priority:** 🟡 High
 **Effort:** S (2–3 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -749,7 +749,7 @@ If `updateStatuses: true` — set `error` for invalid steps.
 **Status:** ✅ Done (see "Shipped vs. specced deltas")
 **Priority:** 🟠 Medium
 **Effort:** S (2–3 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -820,7 +820,7 @@ WIZ-010 should also add `onDataChange` to the `WizardPlugin` interface so plugin
 **Status:** 📋 Planned
 **Priority:** 🟠 Medium
 **Effort:** L (8–12 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -910,11 +910,11 @@ Sub-wizard steps contribute to the overall parent progress. One `documents` step
 **Status:** 📋 Planned
 **Priority:** 🟠 Medium
 **Effort:** M (4–6 hours)
-**Package:** `@gooonzick/wizard-devtools` (new package)
+**Package:** `@wizardkit/devtools` (new package)
 
 ##### Problem
 
-For complex wizards with 10+ steps and conditional branching, it is difficult for a developer to visualize the transition graph. XState solves this with a visualizer (Stately). `gooonzick/wizard` has no visualization tool.
+For complex wizards with 10+ steps and conditional branching, it is difficult for a developer to visualize the transition graph. XState solves this with a visualizer (Stately). WizardKit has no visualization tool.
 
 ##### Solution
 
@@ -925,9 +925,9 @@ For complex wizards with 10+ steps and conditional branching, it is difficult fo
 ##### API
 
 ````typescript
-// @gooonzick/wizard-devtools
+// @wizardkit/devtools
 
-import { toMermaid, toDot, WizardDevPanel } from '@gooonzick/wizard-devtools';
+import { toMermaid, toDot, WizardDevPanel } from '@wizardkit/devtools';
 
 // Static export (from definition, no runtime)
 const mermaid = toMermaid(signupWizard);
@@ -979,7 +979,7 @@ const dot = toDot(signupWizard);
 **Status:** ✅ Done (see "Shipped vs. specced deltas")
 **Priority:** 🟢 Low
 **Effort:** M (4–5 hours)
-**Package:** `@gooonzick/wizard-core`
+**Package:** `@wizardkit/core`
 
 ##### Problem
 
@@ -1051,7 +1051,7 @@ interface WizardState<TData> {
 **Status:** ✅ Done (see "Shipped vs. specced deltas")
 **Priority:** 🟢 Low
 **Effort:** M (4–6 hours)
-**Package:** `@gooonzick/wizard-svelte` (new package)
+**Package:** `@wizardkit/svelte` (new package)
 
 ##### Problem
 
@@ -1061,13 +1061,13 @@ Svelte is the third most popular framework, growing actively. The lack of integr
 
 A Svelte binding around `WizardMachine` + `WizardStateManager`, in two layers: a classic
 store API on the main entry (Svelte 4 + 5) and a native runes API on the
-`@gooonzick/wizard-svelte/runes` subpath (Svelte 5).
+`@wizardkit/svelte/runes` subpath (Svelte 5).
 
 ##### API — store layer
 
 ```svelte
 <script lang="ts">
-  import { createWizardStore } from '@gooonzick/wizard-svelte';
+  import { createWizardStore } from '@wizardkit/svelte';
 
   const wizard = createWizardStore<SignupData>({
     definition: signupWizard,
@@ -1111,7 +1111,7 @@ Svelte 4 users write `on:click={wizard.goNext}` instead of `onclick=`.
 
 ```svelte
 <script lang="ts">
-  import { createWizard } from '@gooonzick/wizard-svelte/runes';
+  import { createWizard } from '@wizardkit/svelte/runes';
 
   const wizard = createWizard<SignupData>({
     definition: signupWizard,
@@ -1147,7 +1147,7 @@ Svelte 4 users write `on:click={wizard.goNext}` instead of `onclick=`.
 ##### Dependencies
 
 - Peer dependency: `svelte ^4.0.0 || ^5.0.0` (the `/runes` subpath requires Svelte 5)
-- Dependencies: `@gooonzick/wizard-core`, `@gooonzick/wizard-state`
+- Dependencies: `@wizardkit/core`, `@wizardkit/state`
 
 ##### Tests
 
@@ -1235,7 +1235,7 @@ Svelte 4 users write `on:click={wizard.goNext}` instead of `onclick=`.
 **Status:** ✅ Done (see "Shipped vs. specced deltas")
 **Priority:** 🟢 Low
 **Effort:** M (4–6 hours)
-**Package:** `@gooonzick/wizard-solid` (new package)
+**Package:** `@wizardkit/solid` (new package)
 
 ##### Problem
 
@@ -1248,7 +1248,7 @@ A Solid.js primitive wrapper.
 ##### API
 
 ```tsx
-import { createWizard } from '@gooonzick/wizard-solid';
+import { createWizard } from '@wizardkit/solid';
 
 function App() {
   const wizard = createWizard({
@@ -1285,7 +1285,7 @@ function App() {
 ##### Dependencies
 
 - Peer dependency: `solid-js >= 1.8`
-- Dependency: `@gooonzick/wizard-core`
+- Dependency: `@wizardkit/core`
 
 ##### Shipped vs. specced deltas
 
@@ -1298,7 +1298,7 @@ function App() {
 - **`WizardProvider` takes an existing wizard** (`<WizardProvider wizard={wizard}>`),
   like Svelte's `setWizardContext`, rather than creation options.
 - **Solid 1.x only** (`solid-js ^1.8.0`); Solid 2.0 is a follow-up.
-- Also depends on `@gooonzick/wizard-state` (the shared `WizardStateManager`), like the other bindings.
+- Also depends on `@wizardkit/state` (the shared `WizardStateManager`), like the other bindings.
 - Shipped in **1.10.0**.
 
 ---
@@ -1308,7 +1308,7 @@ function App() {
 **Status:** ✅ Done (see "Shipped vs. specced deltas")
 **Priority:** 🟢 Low
 **Effort:** S (2–3 hours)
-**Package:** `@gooonzick/wizard-core` (as a built-in plugin)
+**Package:** `@wizardkit/core` (as a built-in plugin)
 
 ##### Problem
 
@@ -1321,7 +1321,7 @@ A built-in analytics collector that automatically gathers data.
 ##### API
 
 ```typescript
-import { createAnalyticsPlugin } from "@gooonzick/wizard-core/plugins";
+import { createAnalyticsPlugin } from "@wizardkit/core/plugins";
 
 const analytics = createAnalyticsPlugin<SignupData>({
   onStepView: (stepId, data) => {

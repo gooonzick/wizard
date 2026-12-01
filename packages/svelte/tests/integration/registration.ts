@@ -1,5 +1,5 @@
-import type { WizardDefinition } from "@gooonzick/wizard-core";
-import { createWizard } from "@gooonzick/wizard-core";
+import type { WizardDefinition } from "@wizardkit/core";
+import { createWizard } from "@wizardkit/core";
 
 /**
  * Shared registration fixture data.

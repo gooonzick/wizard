@@ -12,8 +12,8 @@ import type {
 	WizardSerializedState,
 	WizardState,
 	WizardStepDefinition,
-} from "@gooonzick/wizard-core";
-import type { WizardStateManager } from "@gooonzick/wizard-state";
+} from "@wizardkit/core";
+import type { WizardStateManager } from "@wizardkit/state";
 import type { Readable, Writable } from "svelte/store";
 
 /**

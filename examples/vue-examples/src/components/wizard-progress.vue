@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { StepStatus, WizardProgress } from "@gooonzick/wizard-core";
+import type { StepStatus, WizardProgress } from "@wizardkit/core";
 import { CheckCircle2, AlertCircle } from "@lucide/vue";
 
 interface Props {

@@ -1,8 +1,8 @@
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import {
 	createPersistencePlugin,
 	type PersistencePlugin,
-} from "@gooonzick/wizard-core";
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+} from "@wizardkit/core";
 import { describe, expect, it } from "vitest";
 import { flush } from "../helpers/flush";
 import {

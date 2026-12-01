@@ -2,8 +2,8 @@ import type {
 	StepGuard,
 	ValidationResult,
 	WizardDefinition,
-} from "@gooonzick/wizard-core";
-import { createWizard as defineWizard } from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
+import { createWizard as defineWizard } from "@wizardkit/core";
 
 /**
  * Registration wizard data (shared fixture across the framework bindings).

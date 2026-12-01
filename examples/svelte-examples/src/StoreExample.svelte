@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createWizardStore } from "@gooonzick/wizard-svelte";
+	import { createWizardStore } from "@wizardkit/svelte";
 	import { createSignupWizard } from "./wizard/definition";
 	import { initialData, PLANS } from "./wizard/initial-data";
 	import type { SignupData } from "./wizard/types";

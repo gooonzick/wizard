@@ -4,7 +4,7 @@ import type {
 	WizardData,
 	WizardProgress,
 	WizardStepDefinition,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 /**
  * Subscription channels for fine-grained re-renders

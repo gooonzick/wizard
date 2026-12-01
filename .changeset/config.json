@@ -9,12 +9,12 @@
     "commit": false,
     "fixed": [
         [
-            "@gooonzick/wizard-core",
-            "@gooonzick/wizard-react",
-            "@gooonzick/wizard-vue",
-            "@gooonzick/wizard-state",
-            "@gooonzick/wizard-svelte",
-            "@gooonzick/wizard-solid"
+            "@wizardkit/core",
+            "@wizardkit/react",
+            "@wizardkit/vue",
+            "@wizardkit/state",
+            "@wizardkit/svelte",
+            "@wizardkit/solid"
         ]
     ],
     "linked": [],
@@ -22,6 +22,6 @@
     "baseBranch": "main",
     "updateInternalDependencies": "patch",
     "ignore": [
-        "@gooonzick/wizard-docs"
+        "@wizardkit/docs"
     ]
 }

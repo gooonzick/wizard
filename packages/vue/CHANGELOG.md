@@ -1,4 +1,4 @@
-# @gooonzick/wizard-vue
+# @wizardkit/vue
 
 ## 1.12.0
 

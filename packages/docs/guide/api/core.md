@@ -1,9 +1,9 @@
 ---
 title: Core API
-description: API reference for the @gooonzick/wizard-core package
+description: API reference for the @wizardkit/core package
 ---
 
-# Core Package (`@gooonzick/wizard-core`)
+# Core Package (`@wizardkit/core`)
 
 ## Base Types
 
@@ -325,7 +325,7 @@ const step = {
 Wrap Standard Schema validators (Valibot, ArkType, etc.).
 
 ```ts
-import { createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createStandardSchemaValidator } from "@wizardkit/core";
 
 const validator = createStandardSchemaValidator(mySchema);
 
@@ -1117,8 +1117,8 @@ type DeepReadonly<T> =
 Reference plugin that logs every hook. Never vetoes, never throws.
 
 ```ts
-import { createLoggingPlugin } from "@gooonzick/wizard-core";
-// or: import { createLoggingPlugin } from "@gooonzick/wizard-core/plugins";
+import { createLoggingPlugin } from "@wizardkit/core";
+// or: import { createLoggingPlugin } from "@wizardkit/core/plugins";
 
 function createLoggingPlugin<TData>(config?: {
   level?: "debug" | "info" | "warn"; // default: "debug"
@@ -1134,8 +1134,8 @@ on teardown, and fires optional callbacks. The returned instance adds a synchron
 `TransitionEvent.timestamp`, so durations are injectable in tests.
 
 ```ts
-import { createAnalyticsPlugin } from "@gooonzick/wizard-core";
-// or: import { createAnalyticsPlugin } from "@gooonzick/wizard-core/plugins";
+import { createAnalyticsPlugin } from "@wizardkit/core";
+// or: import { createAnalyticsPlugin } from "@wizardkit/core/plugins";
 
 function createAnalyticsPlugin<TData>(
   config?: AnalyticsPluginConfig<TData>,
@@ -1189,8 +1189,8 @@ completion / reset. Never vetoes. `onInit` never throws and never returns a prom
 persistence failures never reach the machine's error channel.
 
 ```ts
-import { createPersistencePlugin } from "@gooonzick/wizard-core";
-// or: import { createPersistencePlugin } from "@gooonzick/wizard-core/plugins";
+import { createPersistencePlugin } from "@wizardkit/core";
+// or: import { createPersistencePlugin } from "@wizardkit/core/plugins";
 
 function createPersistencePlugin<TData>(
   config: PersistencePluginConfig<TData>,
@@ -1291,7 +1291,7 @@ unavailable `load()` returns `null` and `save()` / `clear()` are silent no-ops.
 import {
   localStorageAdapter,
   sessionStorageAdapter,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 
 function localStorageAdapter<TData>(
   key: string,

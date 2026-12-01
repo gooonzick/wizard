@@ -1,7 +1,7 @@
 import {
 	WizardRestoreError,
 	type WizardSerializedState,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { createWizard } from "../src/create-wizard";
 import type { CreateWizardOptions } from "../src/types";

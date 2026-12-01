@@ -24,7 +24,7 @@ Write the raw `WizardDefinition` object directly. Use this for:
 - When you need the clearest representation of wizard structure
 
 ```typescript
-import type { WizardDefinition } from "@gooonzick/wizard-core";
+import type { WizardDefinition } from "@wizardkit/core";
 
 type CheckoutData = {
   email: string;
@@ -60,7 +60,7 @@ const checkoutWizard: WizardDefinition<CheckoutData> = {
         description: "Enter your card details",
       },
       validate: (data) => ({
-        valid: data.cardNumber?.length === 16 ?? false,
+        valid: data.cardNumber?.length === 16,
         errors:
           data.cardNumber?.length === 16
             ? undefined
@@ -124,7 +124,7 @@ Use `createWizard()` for a fluent, chainable API. Use this for:
 - Most everyday use cases
 
 ```typescript
-import { createWizard, requiredFields } from "@gooonzick/wizard-core";
+import { createWizard, requiredFields } from "@wizardkit/core";
 
 type CheckoutData = {
   email: string;
@@ -157,7 +157,7 @@ const checkoutWizard = createWizard<CheckoutData>("checkout")
       .description("Enter your card details")
       .previous("email")
       .validate((data) => ({
-        valid: data.cardNumber?.length === 16 ?? false,
+        valid: data.cardNumber?.length === 16,
         errors:
           data.cardNumber?.length === 16
             ? undefined
@@ -252,7 +252,7 @@ Use `createLinearWizard()` for simple step-by-step flows with no branching. Use 
 - Forms that go straight through with no conditional logic
 
 ```typescript
-import { createLinearWizard } from "@gooonzick/wizard-core";
+import { createLinearWizard } from "@wizardkit/core";
 
 type SignupData = {
   name: string;
@@ -322,16 +322,18 @@ import {
   combineValidators,
   requiredFields,
   createValidator,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
+
+type AccountData = { email?: string; age?: number };
 
 const emailValidator = createValidator(
-  (data) => data.email?.includes("@"),
+  (data: AccountData) => Boolean(data.email?.includes("@")),
   "Invalid email format",
   "email",
 );
 
 const ageValidator = createValidator(
-  (data) => (data.age ?? 0) >= 18,
+  (data: AccountData) => (data.age ?? 0) >= 18,
   "Must be 18 or older",
   "age",
 );
@@ -351,7 +353,7 @@ const step = (s) =>
 ### Using Schema Validation
 
 ```typescript
-import { createStandardSchemaValidator } from "@gooonzick/wizard-core";
+import { createStandardSchemaValidator } from "@wizardkit/core";
 import * as v from "valibot"; // or any Standard Schema library
 
 const schema = v.object({
@@ -393,7 +395,7 @@ Large wizards can defer a step's heavy implementation — validation schemas, li
 
 ```typescript
 // steps/documents.ts — becomes its own chunk
-import type { LazyStepImplementation } from "@gooonzick/wizard-core";
+import type { LazyStepImplementation } from "@wizardkit/core";
 
 export default {
   validate: createStandardSchemaValidator(heavyDocumentsSchema),

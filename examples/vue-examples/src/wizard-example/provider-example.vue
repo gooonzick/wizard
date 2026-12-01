@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { createTypedWizardProvider } from "@gooonzick/wizard-vue";
+import { createTypedWizardProvider } from "@wizardkit/vue";
 import type { RegistrationData } from "../types/wizard-data";
 import { initialData } from "./initial-data";
 import WizardControls from "./wizard-controls.vue";

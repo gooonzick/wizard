@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createWizardStore, setWizardContext } from "@gooonzick/wizard-svelte";
+	import { createWizardStore, setWizardContext } from "@wizardkit/svelte";
 	import ContextChild from "./ContextChild.svelte";
 	import { createSignupWizard } from "./wizard/definition";
 	import { initialData } from "./wizard/initial-data";

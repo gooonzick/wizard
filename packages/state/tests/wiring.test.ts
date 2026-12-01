@@ -2,7 +2,7 @@ import {
 	createLinearWizard,
 	type WizardPlugin,
 	type WizardState,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMachineAndManager, type WizardCallbacks } from "../src/wiring";
 

@@ -1,5 +1,5 @@
-import type { WizardPlugin } from "@gooonzick/wizard-core";
 import { fireEvent, render, screen } from "@testing-library/svelte";
+import type { WizardPlugin } from "@wizardkit/core";
 import { tick } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import type { WizardStore } from "../../src/types";

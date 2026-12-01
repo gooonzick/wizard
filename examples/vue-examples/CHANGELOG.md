@@ -1,4 +1,4 @@
-# @gooonzick/wizard-vue-examples
+# @wizardkit/vue-examples
 
 ## 0.0.18
 

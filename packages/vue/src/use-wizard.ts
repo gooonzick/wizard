@@ -1,11 +1,11 @@
-import type { WizardData, WizardState } from "@gooonzick/wizard-core";
+import type { WizardData, WizardState } from "@wizardkit/core";
 import {
 	createMachineAndManager,
 	createWizardActions,
 	type LoadingState,
 	type NavigationState,
 	type WizardCallbacks,
-} from "@gooonzick/wizard-state";
+} from "@wizardkit/state";
 import { type ComputedRef, computed, onScopeDispose, shallowRef } from "vue";
 import { toRawDeep } from "./internal/to-raw-deep";
 import type {

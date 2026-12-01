@@ -11,8 +11,8 @@ export default defineConfig({
 		alias: {
 			// MANDATORY: run tests against core/state TypeScript SOURCES, not dist
 			// (same as packages/react, packages/vue and packages/svelte).
-			"@gooonzick/wizard-core": resolve(__dirname, "../core/src/index.ts"),
-			"@gooonzick/wizard-state": resolve(__dirname, "../state/src/index.ts"),
+			"@wizardkit/core": resolve(__dirname, "../core/src/index.ts"),
+			"@wizardkit/state": resolve(__dirname, "../state/src/index.ts"),
 		},
 	},
 	test: {

@@ -1,12 +1,12 @@
 
-# Svelte Package (`@gooonzick/wizard-svelte`)
+# Svelte Package (`@wizardkit/svelte`)
 
 Two entry points:
 
 | Import specifier | Primitive | Requires |
 | ---------------- | --------- | -------- |
-| `@gooonzick/wizard-svelte` | classic store contract (`subscribe`) | Svelte 4 **or** 5 |
-| `@gooonzick/wizard-svelte/runes` | Svelte 5 runes (`$state`) | Svelte 5 **only** |
+| `@wizardkit/svelte` | classic store contract (`subscribe`) | Svelte 4 **or** 5 |
+| `@wizardkit/svelte/runes` | Svelte 5 runes (`$state`) | Svelte 5 **only** |
 
 The declared peer range is `"svelte": "^4.0.0 || ^5.0.0"` and describes the main entry;
 export conditions cannot express a per-subpath peer, so the Svelte 5 requirement of
@@ -188,7 +188,7 @@ function getWizardContext<T extends WizardData>(): WizardStore<T>;
 function hasWizardContext(): boolean;
 ```
 
-## Runes entry (`@gooonzick/wizard-svelte/runes`)
+## Runes entry (`@wizardkit/svelte/runes`)
 
 ```ts
 function createWizard<T extends WizardData>(options: CreateWizardOptions<T>): Wizard<T>;
@@ -269,7 +269,7 @@ no-op *and* bypasses the machine — use `field()` or `actions.updateField`.
 ## Re-exports
 
 The main entry re-exports the core/state pieces consumers need, so a direct dependency on
-`@gooonzick/wizard-state` is unnecessary:
+`@wizardkit/state` is unnecessary:
 
 ```ts
 import {
@@ -282,7 +282,7 @@ import {
   type ValidationState,
   type WizardProgress,
   type WizardSerializedState,
-} from "@gooonzick/wizard-svelte";
+} from "@wizardkit/svelte";
 ```
 
 ## Exported helper types
@@ -303,7 +303,7 @@ import type {
   ValidateAllFn,
   ValidateFn,
   // …
-} from "@gooonzick/wizard-svelte";
+} from "@wizardkit/svelte";
 ```
 
 ## Related Documentation

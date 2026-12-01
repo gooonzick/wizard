@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing git tag to create a GitHub Release from (e.g. @gooonzick/wizard-core@1.6.0 or v1.6.0)"
+        description: "Existing git tag to create a GitHub Release from (e.g. @wizardkit/core@1.6.0 or v1.6.0)"
         required: true
         type: string
 
@@ -26,7 +26,7 @@ jobs:
           TAG="${{ github.event.inputs.tag }}"
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
-          if [[ $TAG =~ ^@gooonzick/wizard-([a-z-]+)@(.+)$ ]]; then
+          if [[ $TAG =~ ^@wizardkit/([a-z-]+)@(.+)$ ]]; then
             PACKAGE=${BASH_REMATCH[1]}
             VERSION=${BASH_REMATCH[2]}
           elif [[ $TAG =~ ^v(.+)$ ]]; then
@@ -50,7 +50,7 @@ jobs:
             TITLE="Release v${VERSION}"
             echo "title=$TITLE" >> $GITHUB_OUTPUT
           else
-            TITLE="@gooonzick/wizard-${PACKAGE} v${VERSION}"
+            TITLE="@wizardkit/${PACKAGE} v${VERSION}"
             echo "title=$TITLE" >> $GITHUB_OUTPUT
           fi
 
@@ -64,10 +64,10 @@ jobs:
 
           \`\`\`bash
           # Install specific package
-          npm install @gooonzick/wizard-${PACKAGE}@${VERSION}
+          npm install @wizardkit/${PACKAGE}@${VERSION}
 
           # Or with pnpm
-          pnpm add @gooonzick/wizard-${PACKAGE}@${VERSION}
+          pnpm add @wizardkit/${PACKAGE}@${VERSION}
           \`\`\`
 
           ### Documentation

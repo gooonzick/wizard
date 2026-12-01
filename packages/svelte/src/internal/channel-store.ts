@@ -1,4 +1,4 @@
-import type { SubscriptionChannel } from "@gooonzick/wizard-state";
+import type { SubscriptionChannel } from "@wizardkit/state";
 import type { Readable } from "svelte/store";
 
 type Subscriber<V> = (value: V) => void;

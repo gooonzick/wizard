@@ -4,7 +4,7 @@ import type {
 	ValidationSummary,
 	WizardData,
 	WizardSerializedState,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import type { WizardStateManager } from "./manager";
 
 /**

@@ -2,8 +2,8 @@ import type {
 	StepGuard,
 	SubmitHandler,
 	WizardDefinition,
-} from "@gooonzick/wizard-core";
-import { createWizard } from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
+import { createWizard } from "@wizardkit/core";
 
 /**
  * Shared registration-wizard fixture (same shape across all framework

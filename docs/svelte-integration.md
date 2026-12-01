@@ -1,12 +1,12 @@
 
 # Svelte Integration Guide
 
-This guide covers how to use `@gooonzick/wizard-svelte` to integrate wizards into your Svelte application, with either the classic store API or the Svelte 5 runes API.
+This guide covers how to use `@wizardkit/svelte` to integrate wizards into your Svelte application, with either the classic store API or the Svelte 5 runes API.
 
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-core @gooonzick/wizard-svelte
+npm install @wizardkit/core @wizardkit/svelte
 ```
 
 ### Which entry point?
@@ -15,8 +15,8 @@ The package ships **two layers**:
 
 | Import specifier | Primitive | Requires |
 | ---------------- | --------- | -------- |
-| `@gooonzick/wizard-svelte` | classic store contract (`subscribe`) | Svelte 4 **or** 5 |
-| `@gooonzick/wizard-svelte/runes` | Svelte 5 runes (`$state`) | Svelte 5 **only** |
+| `@wizardkit/svelte` | classic store contract (`subscribe`) | Svelte 4 **or** 5 |
+| `@wizardkit/svelte/runes` | Svelte 5 runes (`$state`) | Svelte 5 **only** |
 
 `package.json` declares a single peer range, `"svelte": "^4.0.0 || ^5.0.0"`, because export
 conditions cannot express a per-subpath peer. That range describes the **main entry**. The
@@ -35,8 +35,8 @@ object *is* a store (it has `subscribe`), so `$wizard` works in templates.
 
 ```svelte
 <script lang="ts">
-  import { createWizardStore } from "@gooonzick/wizard-svelte";
-  import { createLinearWizard } from "@gooonzick/wizard-core";
+  import { createWizardStore } from "@wizardkit/svelte";
+  import { createLinearWizard } from "@wizardkit/core";
 
   type SignupData = {
     name: string;
@@ -90,7 +90,7 @@ Svelte 4 users write `on:click={wizard.goNext}` instead of `onclick=`.
 
 ```svelte
 <script lang="ts">
-  import { createWizard } from "@gooonzick/wizard-svelte/runes";
+  import { createWizard } from "@wizardkit/svelte/runes";
   import { signupWizard, type SignupData } from "./wizard";
 
   const wizard = createWizard<SignupData>({
@@ -335,7 +335,7 @@ Plugin `destroy()` hooks are async and their rejections are isolated inside the 
 ```svelte
 <!-- WizardParent.svelte -->
 <script lang="ts">
-  import { createWizardStore, setWizardContext } from "@gooonzick/wizard-svelte";
+  import { createWizardStore, setWizardContext } from "@wizardkit/svelte";
   import { signupWizard, type SignupData } from "./wizard";
   import WizardChild from "./WizardChild.svelte";
 
@@ -353,7 +353,7 @@ Plugin `destroy()` hooks are async and their rejections are isolated inside the 
 ```svelte
 <!-- WizardChild.svelte -->
 <script lang="ts">
-  import { getWizardContext } from "@gooonzick/wizard-svelte";
+  import { getWizardContext } from "@wizardkit/svelte";
   import type { SignupData } from "./wizard";
 
   const wizard = getWizardContext<SignupData>();
@@ -370,7 +370,7 @@ Plugin `destroy()` hooks are async and their rejections are isolated inside the 
 - `hasWizardContext()` is a non-throwing probe — it returns `false` outside component
   initialisation instead of throwing (Svelte 5's `hasContext` throws there).
 
-The runes layer exports the same three helpers from `@gooonzick/wizard-svelte/runes`, keyed
+The runes layer exports the same three helpers from `@wizardkit/svelte/runes`, keyed
 on a **distinct symbol**.
 
 ## Plugins
@@ -380,8 +380,8 @@ Plugins are passed once at creation and follow the framework-agnostic
 
 ```svelte
 <script lang="ts">
-  import { createWizardStore } from "@gooonzick/wizard-svelte";
-  import { createLoggingPlugin } from "@gooonzick/wizard-core/plugins";
+  import { createWizardStore } from "@wizardkit/svelte";
+  import { createLoggingPlugin } from "@wizardkit/core/plugins";
 
   // Define plugins outside the component (or hoist them) — the array is read once.
   const plugins = [createLoggingPlugin({ level: "debug" })];
@@ -401,7 +401,7 @@ Two plugins sharing a `name` raise `WizardConfigurationError` from `createWizard
 Use `createPersistencePlugin` — it works identically in Svelte:
 
 ```typescript
-import { createPersistencePlugin, localStorageAdapter } from "@gooonzick/wizard-core/plugins";
+import { createPersistencePlugin, localStorageAdapter } from "@wizardkit/core/plugins";
 
 const plugins = [
   createPersistencePlugin({
@@ -466,7 +466,7 @@ field stores at the top level, or subscribe manually.
 
 | | Svelte 4 | Svelte 5 |
 | --- | --- | --- |
-| Store entry (`@gooonzick/wizard-svelte`) | ✅ | ✅ |
+| Store entry (`@wizardkit/svelte`) | ✅ | ✅ |
 | Runes entry (`/runes`) | ❌ | ✅ |
 | Event handlers | `on:click={wizard.goNext}` | `onclick={wizard.goNext}` |
 | Store → rune interop | — | `fromStore(wizard)` |
@@ -500,7 +500,7 @@ slip through. Exclude the package from dependency pre-bundling:
 // vite.config.ts
 export default defineConfig({
   plugins: [svelte()],
-  optimizeDeps: { exclude: ["@gooonzick/wizard-svelte"] },
+  optimizeDeps: { exclude: ["@wizardkit/svelte"] },
 });
 ```
 

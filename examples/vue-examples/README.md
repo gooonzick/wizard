@@ -1,6 +1,6 @@
 # Vue Examples
 
-Demo app for `@gooonzick/wizard-core` + `@gooonzick/wizard-vue`.
+Demo app for `@wizardkit/core` + `@wizardkit/vue`.
 
 ## Available Demos
 
@@ -24,13 +24,13 @@ Shared definition/helpers live under `src/wizard-example/` (`wizard-definition.t
 ## Run
 
 ```sh
-pnpm --filter @gooonzick/wizard-vue-examples dev
+pnpm --filter @wizardkit/vue-examples dev
 ```
 
 ## Build And Verify
 
 ```sh
-pnpm --filter @gooonzick/wizard-vue-examples typecheck
-pnpm --filter @gooonzick/wizard-vue-examples build-only
-pnpm --filter @gooonzick/wizard-vue-examples lint
+pnpm --filter @wizardkit/vue-examples typecheck
+pnpm --filter @wizardkit/vue-examples build-only
+pnpm --filter @wizardkit/vue-examples lint
 ```

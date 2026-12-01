@@ -11,13 +11,13 @@ import type {
 	WizardSerializedState,
 	WizardState,
 	WizardStepDefinition,
-} from "@gooonzick/wizard-core";
+} from "@wizardkit/core";
 import type {
 	LoadingState,
 	NavigationState,
 	StateSnapshot,
 	ValidationState,
-} from "@gooonzick/wizard-state";
+} from "@wizardkit/state";
 import type { ComputedRef } from "vue";
 
 // Re-export state package types for convenience

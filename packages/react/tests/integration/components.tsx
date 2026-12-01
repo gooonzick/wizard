@@ -1,4 +1,4 @@
-import type { WizardDefinition, WizardPlugin } from "@gooonzick/wizard-core";
+import type { WizardDefinition, WizardPlugin } from "@wizardkit/core";
 import {
 	createContext,
 	type ReactNode,

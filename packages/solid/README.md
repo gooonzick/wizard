@@ -1,4 +1,4 @@
-# @gooonzick/wizard-solid
+# @wizardkit/solid
 
 Solid.js integration for the Wizard framework — a signal-backed `createWizard()` with fine-grained reactive getters.
 
@@ -14,9 +14,9 @@ Solid.js integration for the Wizard framework — a signal-backed `createWizard(
 ## Installation
 
 ```bash
-npm install @gooonzick/wizard-solid @gooonzick/wizard-core
+npm install @wizardkit/solid @wizardkit/core
 # or
-pnpm add @gooonzick/wizard-solid @gooonzick/wizard-core
+pnpm add @wizardkit/solid @wizardkit/core
 ```
 
 Requires `solid-js` 1.8 or newer (Solid 1.x). Solid 2.0 is not supported yet.
@@ -24,8 +24,8 @@ Requires `solid-js` 1.8 or newer (Solid 1.x). Solid 2.0 is not supported yet.
 ## Quick Start
 
 ```tsx
-import { createLinearWizard } from "@gooonzick/wizard-core";
-import { createWizard } from "@gooonzick/wizard-solid";
+import { createLinearWizard } from "@wizardkit/core";
+import { createWizard } from "@wizardkit/solid";
 import { Match, Switch } from "solid-js";
 
 type Signup = { name: string; plan: string };
@@ -106,8 +106,8 @@ Machine errors go to `onError`. A `createEffect` that throws while the wizard up
 
 ## Documentation
 
-- [Solid Integration guide](https://gooonzick.github.io/wizard/guide/solid-integration)
-- [Solid API reference](https://gooonzick.github.io/wizard/guide/api/solid)
+- [Solid Integration guide](https://wizardkit.dev/guide/solid-integration)
+- [Solid API reference](https://wizardkit.dev/guide/api/solid)
 
 ## License
 

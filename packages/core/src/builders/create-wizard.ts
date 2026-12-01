@@ -1,6 +1,10 @@
-import type { StepId, WizardContext, WizardData } from "../types/base";
+import type { StepId, WizardData } from "../types/base";
 import type { CompleteHandler, WizardDefinition } from "../types/definition";
-import type { WizardStepDefinition } from "../types/step";
+import type {
+	SubmitHandler,
+	Validator,
+	WizardStepDefinition,
+} from "../types/step";
 import { StepBuilder } from "./create-step";
 
 /**
@@ -146,13 +150,10 @@ export function createLinearWizard<T extends WizardData>(config: {
 		id: StepId;
 		title?: string;
 		description?: string;
-		validate?: (
-			data: T,
-			ctx: WizardContext,
-		) => Promise<{ valid: boolean; errors?: Record<string, string> }>;
-		onSubmit?: (data: T, ctx: WizardContext) => Promise<void>;
+		validate?: Validator<T>;
+		onSubmit?: SubmitHandler<T>;
 	}>;
-	onComplete?: (data: T, ctx: WizardContext) => Promise<void>;
+	onComplete?: CompleteHandler<T>;
 }): WizardDefinition<T> {
 	const builder = createWizard<T>(config.id);
 

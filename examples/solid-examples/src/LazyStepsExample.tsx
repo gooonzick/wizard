@@ -1,5 +1,5 @@
-import { WizardStepLoadError } from "@gooonzick/wizard-core";
-import { createWizard } from "@gooonzick/wizard-solid";
+import { WizardStepLoadError } from "@wizardkit/core";
+import { createWizard } from "@wizardkit/solid";
 import { createSignal, For, Match, Show, Switch } from "solid-js";
 import { armLoadFailure, createLazyStepsWizard } from "./lazy-steps/definition";
 import { type LazyDemoData, lazyInitialData } from "./lazy-steps/types";

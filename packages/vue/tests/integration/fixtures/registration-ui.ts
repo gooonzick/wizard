@@ -1,13 +1,6 @@
-import type {
-	StepId,
-	WizardDefinition,
-	WizardPlugin,
-} from "@gooonzick/wizard-core";
-import {
-	WizardNavigationError,
-	WizardValidationError,
-} from "@gooonzick/wizard-core";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import type { StepId, WizardDefinition, WizardPlugin } from "@wizardkit/core";
+import { WizardNavigationError, WizardValidationError } from "@wizardkit/core";
 import {
 	defineComponent,
 	h,

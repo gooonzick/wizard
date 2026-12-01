@@ -1,4 +1,4 @@
-# @gooonzick/wizard-react-example
+# @wizardkit/react-example
 
 ## 0.0.19
 

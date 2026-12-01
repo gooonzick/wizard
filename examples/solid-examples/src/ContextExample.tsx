@@ -1,4 +1,4 @@
-import { createWizard, WizardProvider } from "@gooonzick/wizard-solid";
+import { createWizard, WizardProvider } from "@wizardkit/solid";
 import { ContextChild } from "./ContextChild";
 import { createSignupWizard } from "./wizard/definition";
 import { initialData } from "./wizard/initial-data";

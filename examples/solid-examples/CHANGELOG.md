@@ -1,4 +1,4 @@
-# @gooonzick/wizard-solid-example
+# @wizardkit/solid-example
 
 ## 0.0.5
 
