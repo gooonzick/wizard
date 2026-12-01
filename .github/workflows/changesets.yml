@@ -58,7 +58,7 @@ jobs:
       # an .npmrc and npm uses trusted publishing.
       #
       # Every package has a trusted publisher on npmjs.com pointing at THIS file
-      # (repository gooonzick/wizard, workflow changesets.yml); npm exchanges the
+      # (repository gooonzick/wizardkit, workflow changesets.yml); npm exchanges the
       # GitHub OIDC token for a short-lived publish token and attaches provenance
       # automatically. Renaming this file breaks publishing until the trusted
       # publisher settings on npmjs.com are updated.
