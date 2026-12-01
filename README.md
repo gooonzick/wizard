@@ -1,6 +1,6 @@
 # 🧙‍♂️ WizardKit
 
-**Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid.**
+**Headless, type-safe engine for complex multi-step forms and wizards. For React, Vue, Svelte and Solid.**
 
 [![CI](https://github.com/gooonzick/wizardkit/actions/workflows/ci.yml/badge.svg)](https://github.com/gooonzick/wizardkit/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/gooonzick/wizardkit/branch/main/graph/badge.svg)](https://codecov.io/gh/gooonzick/wizardkit)
@@ -21,6 +21,18 @@ WizardKit is a TypeScript library for building multi-step forms, onboarding flow
 | [`@wizardkit/state`](https://www.npmjs.com/package/@wizardkit/state) | State manager for building your own binding |
 
 > **Renamed:** WizardKit was previously published as `@gooonzick/wizard-*`. See [Migrating from `@gooonzick/wizard-*`](#migrating-from-gooonzickwizard-) below.
+
+## Why WizardKit
+
+Most stepper libraries track which step is active. WizardKit is for flows where that is not enough:
+
+- **Steps that turn on and off by rule.** Give a step an `enabled` guard and navigation skips it in both directions. Progress counts only the steps this user will actually see.
+- **Persistence, analytics and logging as plugins.** Save and restore progress by registering a plugin, or write your own plugin against the same lifecycle events.
+- **Lazy-loaded steps.** Load a step's validation and lifecycle code when the user reaches it, not up front.
+- **Hooks on every step.** `onEnter`, `onLeave` and `onSubmit`, plus six step statuses (pristine, active, visited, completed, error, skipped) for your UI.
+- **Back that follows the real path.** A history stack returns the user to the step they came from, even after the route branched.
+
+Not sure it is the right tool? See [WizardKit vs Stepperize, XState, react-use-wizard and react-hook-form](https://wizardkit.dev/compare/), including when to pick one of them instead.
 
 ## ✨ Features
 

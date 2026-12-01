@@ -4,7 +4,7 @@ import llmstxt from "vitepress-plugin-llms";
 const SITE_URL = "https://wizardkit.dev";
 const SITE_TITLE = "WizardKit";
 const SITE_DESCRIPTION =
-	"Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid. Declarative steps, conditional branching, validation and navigation history.";
+	"Headless engine for complex multi-step forms and wizards: steps that turn on and off by rule, plugins for persistence and analytics, lazy-loaded steps. For React, Vue, Svelte and Solid.";
 
 export default defineConfig({
 	title: SITE_TITLE,

@@ -1,7 +1,7 @@
 {
 	"name": "@wizardkit/core",
 	"version": "1.13.1",
-	"description": "Headless, type-safe multi-step form and wizard engine for TypeScript. Declarative steps, conditional branching, validation, history and lazy steps. Framework-agnostic core of WizardKit.",
+	"description": "Headless, type-safe engine for complex multi-step forms and wizards. Conditional steps and branching, validation, navigation history, lazy-loaded steps and plugins for persistence and analytics. Framework-agnostic core of WizardKit.",
 	"keywords": [
 		"wizard",
 		"multi-step-form",
@@ -15,7 +15,11 @@
 		"framework-agnostic",
 		"conditional-steps",
 		"standard-schema",
-		"validation"
+		"validation",
+		"plugins",
+		"persistence",
+		"lazy-loading",
+		"branching"
 	],
 	"homepage": "https://wizardkit.dev",
 	"bugs": {
