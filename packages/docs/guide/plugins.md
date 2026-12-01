@@ -98,7 +98,11 @@ await machine.removePlugin("analytics");
 await machine.destroy();
 ```
 
-### React
+### In Your Framework
+
+<FwTabs />
+
+<Fw name="react">
 
 Pass the `plugins` option to `useWizard` or `<WizardProvider>`. The array is read **once at machine creation** and is not reactive — define it outside the render function or wrap it in `useMemo`.
 
@@ -120,7 +124,7 @@ function MyWizard() {
 
 Plugins are automatically destroyed (`machine.destroy()`) when the component unmounts.
 
-#### With WizardProvider
+**With `WizardProvider`:**
 
 ```tsx
 const plugins = [createLoggingPlugin()];
@@ -134,7 +138,9 @@ function App() {
 }
 ```
 
-### Vue
+</Fw>
+
+<Fw name="vue">
 
 Pass the `plugins` option to `useWizard` or `<WizardProvider>`. Captured once at composable setup — not reactive.
 
@@ -157,6 +163,51 @@ export default defineComponent({
 ```
 
 Plugins are automatically destroyed via `onScopeDispose` when the component scope is disposed.
+
+</Fw>
+
+<Fw name="svelte">
+
+Pass the `plugins` option to `createWizardStore` (or `createWizard` from `@wizardkit/svelte/runes`). The array is read once at creation and is not reactive.
+
+```svelte
+<script lang="ts">
+  import { createLoggingPlugin } from "@wizardkit/core";
+  import { createWizardStore } from "@wizardkit/svelte";
+
+  const wizard = createWizardStore({
+    definition,
+    initialData,
+    plugins: [createLoggingPlugin({ level: "debug" })],
+  });
+</script>
+```
+
+See the [Svelte integration guide](./svelte-integration) for when the wizard, and with it the plugins, is destroyed.
+
+</Fw>
+
+<Fw name="solid">
+
+Pass the `plugins` option to `createWizard`. The array is read once at creation and is not reactive.
+
+```tsx
+import { createLoggingPlugin } from "@wizardkit/core";
+import { createWizard } from "@wizardkit/solid";
+
+function MyWizard() {
+  const wizard = createWizard({
+    definition,
+    initialData,
+    plugins: [createLoggingPlugin({ level: "debug" })],
+  });
+  // ...
+}
+```
+
+Created inside a component, the wizard is destroyed with its owner and the plugins' `destroy()` hooks run in reverse order.
+
+</Fw>
 
 ---
 
@@ -304,18 +355,13 @@ const logger = createLoggingPlugin({
 - `"info"` — logs via `logger.log`, suppresses verbose lines
 - `"warn"` — only logs errors via `logger.warn`, suppresses all verbose output
 
-**React example:**
+**Example:**
 
-```tsx
-const plugins = [
-  createLoggingPlugin<MyData>({ level: "info" }),
-];
-
-function MyWizard() {
-  const { state } = useWizard({ definition, initialData, plugins });
-  // ...
-}
+```ts
+const plugins = [createLoggingPlugin<MyData>({ level: "info" })];
 ```
+
+Pass `plugins` to your binding as shown in [In Your Framework](#in-your-framework).
 
 ---
 
@@ -401,28 +447,23 @@ interface BacktrackEntry {
   backtracks, and `completed` are cleared and the initial step's timer restarts). Reset
   does **not** re-emit `onStepView`.
 
-**React example:**
+**Example:**
 
-```tsx
-import { useMemo } from "react";
+```ts
 import { createAnalyticsPlugin } from "@wizardkit/core";
 
-function MyWizard() {
-  const analytics = useMemo(
-    () => createAnalyticsPlugin<MyData>({
-      onStepComplete: (stepId, ms) => console.log(stepId, "took", ms, "ms"),
-    }),
-    [],
-  );
-  const plugins = useMemo(() => [analytics], [analytics]);
+// Create it once per wizard instance: in React wrap it in useMemo; in Vue,
+// Svelte and Solid the component setup already runs only once.
+const analytics = createAnalyticsPlugin<MyData>({
+  onStepComplete: (stepId, ms) => console.log(stepId, "took", ms, "ms"),
+});
+const plugins = [analytics];
 
-  const { state } = useWizard({ definition, initialData, plugins });
-
-  // Read live aggregates whenever you need them:
-  const onShowReport = () => console.log(analytics.getReport());
-  // ...
-}
+// Read live aggregates whenever you need them:
+const onShowReport = () => console.log(analytics.getReport());
 ```
+
+Pass `plugins` to your binding as shown in [In Your Framework](#in-your-framework).
 
 ---
 
@@ -577,35 +618,30 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
   values disappear and a cycle throws. Normalise in `beforeSave` (which is also the right
   place to strip passwords and other PII before they reach `localStorage`).
 
-**React example:**
+**Example:**
 
-```tsx
-import { useMemo } from "react";
+```ts
 import {
   createPersistencePlugin,
   localStorageAdapter,
 } from "@wizardkit/core";
 
-function MyWizard() {
-  const plugins = useMemo(
-    () => [
-      createPersistencePlugin<MyData>({
-        adapter: localStorageAdapter<MyData>("wizard:signup"),
-        debounceMs: 300,
-        beforeSave: (state) => ({
-          ...state,
-          data: { ...state.data, password: "" }, // never persist secrets
-        }),
-        onRestoreError: (err) => console.warn("could not restore", err),
-      }),
-    ],
-    [],
-  );
-
-  const { state } = useWizard({ definition, initialData, plugins });
-  // ...
-}
+// Create it once per wizard instance: in React wrap it in useMemo; in Vue,
+// Svelte and Solid the component setup already runs only once.
+const plugins = [
+  createPersistencePlugin<MyData>({
+    adapter: localStorageAdapter<MyData>("wizard:signup"),
+    debounceMs: 300,
+    beforeSave: (state) => ({
+      ...state,
+      data: { ...state.data, password: "" }, // never persist secrets
+    }),
+    onRestoreError: (err) => console.warn("could not restore", err),
+  }),
+];
 ```
+
+Pass `plugins` to your binding as shown in [In Your Framework](#in-your-framework).
 
 ---
 
@@ -671,16 +707,7 @@ const machine = new WizardMachine(definition, context, initialData, events, [
 ]);
 ```
 
-Or with React:
-
-```tsx
-const plugins = useMemo(
-  () => [createTrackingPlugin({ track: myAnalyticsLib.track })],
-  [],
-);
-
-const { state } = useWizard({ definition, initialData, plugins });
-```
+Or through a framework binding: pass the same array as `plugins`, as shown in [In Your Framework](#in-your-framework).
 
 ### Plugin Checklist
 

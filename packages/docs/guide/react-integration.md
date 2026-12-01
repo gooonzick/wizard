@@ -661,7 +661,7 @@ function App() {
 
 function MyWizardForm() {
   // Only subscribes to data changes
-  const { data, currentStepId } = useWizardData();
+  const { data, currentStepId } = useWizardData<{ name: string }>();
 
   // Only subscribes to navigation changes
   const { isLastStep, goNext } = useWizardNavigation();

@@ -60,7 +60,7 @@ const checkoutWizard: WizardDefinition<CheckoutData> = {
         description: "Enter your card details",
       },
       validate: (data) => ({
-        valid: data.cardNumber?.length === 16 ?? false,
+        valid: data.cardNumber?.length === 16,
         errors:
           data.cardNumber?.length === 16
             ? undefined
@@ -157,7 +157,7 @@ const checkoutWizard = createWizard<CheckoutData>("checkout")
       .description("Enter your card details")
       .previous("email")
       .validate((data) => ({
-        valid: data.cardNumber?.length === 16 ?? false,
+        valid: data.cardNumber?.length === 16,
         errors:
           data.cardNumber?.length === 16
             ? undefined
@@ -324,14 +324,16 @@ import {
   createValidator,
 } from "@wizardkit/core";
 
+type AccountData = { email?: string; age?: number };
+
 const emailValidator = createValidator(
-  (data) => data.email?.includes("@"),
+  (data: AccountData) => Boolean(data.email?.includes("@")),
   "Invalid email format",
   "email",
 );
 
 const ageValidator = createValidator(
-  (data) => (data.age ?? 0) >= 18,
+  (data: AccountData) => (data.age ?? 0) >= 18,
   "Must be 18 or older",
   "age",
 );

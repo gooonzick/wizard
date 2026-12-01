@@ -18,10 +18,22 @@ export default defineConfig({
 	},
 
 	head: [
+		["link", { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }],
+		["meta", { name: "theme-color", content: "#0b0b0a" }],
+		// Restore the chosen framework before first paint, so framework-specific
+		// blocks don't flash. Key and values mirror `theme/framework.ts`.
+		[
+			"script",
+			{},
+			'try{var f=localStorage.getItem("wk-fw");if(f)document.documentElement.dataset.fw=f.toLowerCase()}catch(e){}',
+		],
 		["meta", { property: "og:type", content: "website" }],
 		["meta", { property: "og:site_name", content: SITE_TITLE }],
-		["meta", { property: "og:image", content: `${SITE_URL}/wizard-logo.png` }],
-		["meta", { name: "twitter:card", content: "summary" }],
+		["meta", { property: "og:image", content: `${SITE_URL}/og.png` }],
+		["meta", { property: "og:image:width", content: "1200" }],
+		["meta", { property: "og:image:height", content: "630" }],
+		["meta", { name: "twitter:card", content: "summary_large_image" }],
+		["meta", { name: "twitter:image", content: `${SITE_URL}/og.png` }],
 		[
 			"script",
 			{ type: "application/ld+json" },
@@ -64,22 +76,37 @@ export default defineConfig({
 
 	lastUpdated: true,
 	cleanUrls: true,
+	appearance: "dark",
+
+	markdown: {
+		theme: { light: "min-light", dark: "min-dark" },
+	},
 
 	vite: {
 		plugins: [llmstxt() as never],
 	},
 
 	themeConfig: {
-		logo: "🧙",
+		logo: { light: "/logo-light.svg", dark: "/logo-dark.svg", alt: "" },
 
 		nav: [
-			{ text: "Guide", link: "/guide/getting-started" },
-			{ text: "React Integration", link: "/guide/react-integration" },
-			{ text: "Vue Integration", link: "/guide/vue-integration" },
-			{ text: "Svelte Integration", link: "/guide/svelte-integration" },
-			{ text: "Solid Integration", link: "/guide/solid-integration" },
-			{ text: "API", link: "/guide/api/core" },
-			{ text: "CI/CD", link: "/guide/ci-cd" },
+			{
+				text: "Guide",
+				link: "/guide/getting-started",
+				activeMatch:
+					"^/guide/(getting-started|core-concepts|defining-wizards|plugins)",
+			},
+			{
+				text: "Frameworks",
+				activeMatch: "^/guide/(react|vue|svelte|solid)-integration",
+				items: [
+					{ text: "React", link: "/guide/react-integration" },
+					{ text: "Vue", link: "/guide/vue-integration" },
+					{ text: "Svelte", link: "/guide/svelte-integration" },
+					{ text: "Solid", link: "/guide/solid-integration" },
+				],
+			},
+			{ text: "API", link: "/guide/api/core", activeMatch: "^/guide/api/" },
 		],
 
 		sidebar: {

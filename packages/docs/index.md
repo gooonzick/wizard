@@ -1,41 +1,13 @@
 ---
 layout: home
-
-hero:
-  name: 🧙 WizardKit
-  text: Declarative, type-safe wizard framework for TypeScript
-  tagline: Build powerful multi-step forms with confidence
-  image:
-    src: /wizard-logo.png
-    alt: WizardKit Logo
-  actions:
-    - theme: brand
-      text: Get Started
-      link: /guide/getting-started
-    - theme: alt
-      text: View on GitHub
-      link: https://github.com/gooonzick/wizard
-
-features:
-  - icon: 🚀
-    title: Declarative Wizard Definitions
-    details: Define your wizards using simple, type-safe configurations. No imperative control flow to manage.
-  - icon: ⚡
-    title: Framework Agnostic Core
-    details: Use the core wizard engine with React, Vue, or any framework. State machine architecture ensures consistent behavior.
-  - icon: 🔒
-    title: Type Safety Throughout
-    details: Full TypeScript support from wizard definition to runtime. Catch errors before they reach production.
-  - icon: 🔄
-    title: Flexible Transitions
-    details: Static routes, conditional branching, or async resolvers - handle any navigation pattern with ease.
-  - icon: ✅
-    title: Built-in Validation
-    details: Sync or async validators, required fields, and integration with Standard Schema validators (Valibot, ArkType, etc.).
-  - icon: 🎯
-    title: Lifecycle Hooks
-    details: Run custom logic on step enter/leave, wizard completion, or state changes with full event system.
+markdownStyles: false
+title: Headless multi-step forms and wizards for TypeScript
+description: One type-safe wizard engine for React, Vue, Svelte and Solid. Declarative steps, conditional branching, validation and navigation history.
 ---
+
+<HomePage />
+
+<div class="wk-home-md vp-doc">
 
 ## Quick Start
 
@@ -87,6 +59,10 @@ const wizard = createWizard<FormData>("signup")
 
 ## Next Steps
 
-- 📖 [Getting Started Guide](/guide/getting-started) - Learn the basics
-- 🎨 [React Integration](/guide/react-integration) · [Vue Integration](/guide/vue-integration)
-- 📚 [API Reference](/guide/api/core) - Detailed API documentation
+- [Getting Started Guide](/guide/getting-started) - Learn the basics
+- [React](/guide/react-integration) · [Vue](/guide/vue-integration) · [Svelte](/guide/svelte-integration) · [Solid](/guide/solid-integration) integration
+- [API Reference](/guide/api/core) - Detailed API documentation
+
+</div>
+
+<HomeOutro />

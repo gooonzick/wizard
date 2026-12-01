@@ -172,8 +172,10 @@ import {
   createValidator,
 } from "@wizardkit/core";
 
+type SignupData = { name: string; email: string };
+
 const emailValidator = createValidator(
-  (data) => data.email?.includes("@"),
+  (data: SignupData) => data.email.includes("@"),
   "Invalid email format",
   "email",
 );
@@ -223,15 +225,65 @@ const summary = await machine.validateAll();
 await machine.validateAll({ updateStatuses: true });
 ```
 
-In React/Vue, `validateAll` lives on the `actions` slice:
+In the framework bindings, `validateAll` lives on `actions`:
+
+<FwTabs />
+
+<Fw name="react">
 
 ```ts
-const { actions, navigation } = useWizard({ ... });
+// React
+const { actions, navigation } = useWizard({ definition, initialData });
+
 const summary = await actions.validateAll();
 if (!summary.valid) {
   navigation.goTo(summary.firstInvalidStepId!, { skipValidation: true });
 }
 ```
+
+</Fw>
+
+<Fw name="vue">
+
+```ts
+// Vue
+const { actions, navigation } = useWizard({ definition, initialData });
+
+const summary = await actions.validateAll();
+if (!summary.valid) {
+  navigation.goTo(summary.firstInvalidStepId!, { skipValidation: true });
+}
+```
+
+</Fw>
+
+<Fw name="svelte">
+
+```ts
+// Svelte
+const wizard = createWizardStore({ definition, initialData });
+
+const summary = await wizard.actions.validateAll();
+if (!summary.valid) {
+  wizard.goTo(summary.firstInvalidStepId!, { skipValidation: true });
+}
+```
+
+</Fw>
+
+<Fw name="solid">
+
+```ts
+// Solid
+const wizard = createWizard({ definition, initialData });
+
+const summary = await wizard.actions.validateAll();
+if (!summary.valid) {
+  wizard.goTo(summary.firstInvalidStepId!, { skipValidation: true });
+}
+```
+
+</Fw>
 
 ## 6. Guards
 
@@ -258,8 +310,10 @@ Combine multiple guards:
 ```typescript
 import { andGuards, orGuards, notGuard } from "@wizardkit/core";
 
-const isPremium = (data) => data.plan === "premium";
-const hasInvoice = (data) => data.needsInvoice;
+type OrderData = { plan: string; needsInvoice: boolean; testMode: boolean };
+
+const isPremium = (data: OrderData) => data.plan === "premium";
+const hasInvoice = (data: OrderData) => data.needsInvoice;
 
 // Show step if premium AND needs invoice
 enabled: andGuards(isPremium, hasInvoice);
@@ -268,7 +322,7 @@ enabled: andGuards(isPremium, hasInvoice);
 enabled: orGuards(isPremium, (data) => data.plan === "enterprise");
 
 // Show step if NOT in test mode
-enabled: notGuard((data) => data.testMode);
+enabled: notGuard((data: OrderData) => data.testMode);
 ```
 
 ## 7. Lifecycle Hooks
@@ -342,7 +396,8 @@ const ctx: MyContext = {
 // Use with WizardMachine
 const machine = new WizardMachine(definition, ctx, initialData, events);
 
-// Or with useWizard hook
+// Or through a framework binding. The option is called `context` in
+// useWizard (React, Vue), createWizardStore (Svelte) and createWizard (Solid).
 useWizard({
   definition,
   initialData,
@@ -507,21 +562,59 @@ machine.clearHistory(); // history: ["plan"] (keeps current step)
 - **`clearHistory()`** resets the stack to just the current step
 - **`canGoBack`** is `true` when the history stack has more than one entry
 
-### React / Vue Integration
+### In Your Framework
 
-The history stack is exposed through the navigation slice:
+Every binding exposes the history stack:
 
-```typescript
+<FwTabs />
+
+<Fw name="react">
+
+```ts
 // React
 const { navigation } = useWizard({ definition, initialData });
+
 navigation.canGoBack; // boolean — can go back via history
 navigation.stepHistory; // StepId[] — the full history stack
+```
 
+</Fw>
+
+<Fw name="vue">
+
+```ts
 // Vue
 const { navigation } = useWizard({ definition, initialData });
-navigation.canGoBack.value; // boolean
-navigation.stepHistory.value; // StepId[]
+
+navigation.canGoBack.value; // boolean — can go back via history
+navigation.stepHistory.value; // StepId[] — the full history stack
 ```
+
+</Fw>
+
+<Fw name="svelte">
+
+```ts
+// Svelte
+const wizard = createWizardStore({ definition, initialData });
+
+$wizard.canGoBack; // boolean — can go back via history
+$wizard.stepHistory; // StepId[] — the full history stack
+```
+
+</Fw>
+
+<Fw name="solid">
+
+```ts
+// Solid
+const wizard = createWizard({ definition, initialData });
+
+wizard.canGoBack; // boolean — can go back via history
+wizard.stepHistory; // StepId[] — the full history stack
+```
+
+</Fw>
 
 ## 12. Step Status Tracking
 
@@ -597,7 +690,11 @@ For a precomputed snapshot, read [`state.progress`](./api/core.md#wizardprogress
 (also exposed as `progress: WizardProgress` on `WizardState`). Step statuses
 still make per-step indicators easy:
 
-```typescript
+<FwTabs />
+
+<Fw name="react">
+
+```tsx
 // React
 const { state } = useWizard({ definition, initialData });
 const { percentage, currentStepIndex, enabledSteps } = state.progress;
@@ -614,6 +711,74 @@ function StepIndicator({ stepId }: { stepId: string }) {
   );
 }
 ```
+
+</Fw>
+
+<Fw name="vue">
+
+```vue
+<script setup lang="ts">
+const { state } = useWizard({ definition, initialData });
+// state.progress.value → { percentage, currentStepIndex, enabledSteps, ... }
+</script>
+
+<template>
+  <div
+    v-for="(status, stepId) in state.stepStatuses.value"
+    :key="stepId"
+    :class="`step step-${status}`"
+  >
+    <CheckIcon v-if="status === 'completed'" />
+    <AlertIcon v-else-if="status === 'error'" />
+    <CurrentIcon v-else-if="status === 'active'" />
+  </div>
+</template>
+```
+
+</Fw>
+
+<Fw name="svelte">
+
+```svelte
+<script lang="ts">
+  const wizard = createWizardStore({ definition, initialData });
+  // $wizard.progress → { percentage, currentStepIndex, enabledSteps, ... }
+</script>
+
+{#each Object.entries($wizard.stepStatuses) as [stepId, status] (stepId)}
+  <div class={`step step-${status}`}>
+    {#if status === "completed"}<CheckIcon />
+    {:else if status === "error"}<AlertIcon />
+    {:else if status === "active"}<CurrentIcon />{/if}
+  </div>
+{/each}
+```
+
+</Fw>
+
+<Fw name="solid">
+
+```tsx
+// Solid
+const wizard = createWizard({ definition, initialData });
+// wizard.progress → { percentage, currentStepIndex, enabledSteps, ... }
+
+function StepIndicator(props: { stepId: string }) {
+  const status = () => wizard.stepStatuses[props.stepId];
+
+  return (
+    <div class={`step step-${status()}`}>
+      <Switch>
+        <Match when={status() === "completed"}><CheckIcon /></Match>
+        <Match when={status() === "error"}><AlertIcon /></Match>
+        <Match when={status() === "active"}><CurrentIcon /></Match>
+      </Switch>
+    </div>
+  );
+}
+```
+
+</Fw>
 
 ## Putting It Together
 
