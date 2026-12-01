@@ -1,7 +1,7 @@
 {
 	"$schema": "https://context7.com/schema/context7.json",
 	"projectTitle": "WizardKit",
-	"description": "Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid. Declarative steps, conditional branching, validation, navigation history, lazy steps and plugins.",
+	"description": "Headless engine for complex multi-step forms and wizards: steps that turn on and off by rule, plugins for persistence and analytics, lazy-loaded steps. For React, Vue, Svelte and Solid.",
 	"folders": ["packages/docs"],
 	"excludeFolders": [
 		"packages/docs/.vitepress",

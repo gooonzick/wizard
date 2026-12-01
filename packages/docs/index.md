@@ -1,8 +1,8 @@
 ---
 layout: home
 markdownStyles: false
-title: Headless multi-step forms and wizards for TypeScript
-description: One type-safe wizard engine for React, Vue, Svelte and Solid. Declarative steps, conditional branching, validation and navigation history.
+title: Headless engine for complex multi-step forms
+description: "Headless engine for complex multi-step forms and wizards: steps that turn on and off by rule, plugins for persistence and analytics, lazy-loaded steps. For React, Vue, Svelte and Solid."
 ---
 
 <HomePage />
@@ -62,6 +62,7 @@ const wizard = createWizard<FormData>("signup")
 - [Getting Started Guide](/guide/getting-started) - Learn the basics
 - [React](/guide/react-integration) · [Vue](/guide/vue-integration) · [Svelte](/guide/svelte-integration) · [Solid](/guide/solid-integration) integration
 - [API Reference](/guide/api/core) - Detailed API documentation
+- [WizardKit vs alternatives](/compare/) - How it compares with Stepperize, XState, react-use-wizard and react-hook-form
 
 </div>
 
