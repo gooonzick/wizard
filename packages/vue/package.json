@@ -1,6 +1,6 @@
 {
 	"name": "@wizardkit/vue",
-	"version": "1.13.0",
+	"version": "1.13.1",
 	"description": "Headless multi-step form and wizard composables for Vue 3. Type-safe useWizard with conditional steps, validation and navigation history, powered by WizardKit.",
 	"keywords": [
 		"wizard",

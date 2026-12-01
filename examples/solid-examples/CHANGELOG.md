@@ -1,5 +1,13 @@
 # @wizardkit/solid-example
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [b5712aa]
+  - @wizardkit/core@1.13.1
+  - @wizardkit/solid@1.13.1
+
 ## 0.0.6
 
 ### Patch Changes

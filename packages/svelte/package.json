@@ -1,6 +1,6 @@
 {
 	"name": "@wizardkit/svelte",
-	"version": "1.13.0",
+	"version": "1.13.1",
 	"description": "Headless multi-step form and wizard for Svelte 4 and 5: stores plus Svelte 5 runes. Type-safe conditional steps, validation and navigation history, powered by WizardKit.",
 	"keywords": [
 		"wizard",
