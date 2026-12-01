@@ -1,5 +1,13 @@
 # @wizardkit/react-example
 
+## 0.0.21
+
+### Patch Changes
+
+- Updated dependencies [b5712aa]
+  - @wizardkit/core@1.13.1
+  - @wizardkit/react@1.13.1
+
 ## 0.0.20
 
 ### Patch Changes

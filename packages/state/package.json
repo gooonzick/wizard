@@ -1,6 +1,6 @@
 {
 	"name": "@wizardkit/state",
-	"version": "1.13.0",
+	"version": "1.13.1",
 	"description": "Framework-agnostic state manager for WizardKit, the headless multi-step form and wizard engine. Shared by the React, Vue, Svelte and Solid bindings; use it to build your own binding.",
 	"keywords": [
 		"wizard",

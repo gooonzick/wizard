@@ -1,5 +1,11 @@
 # @wizardkit/core
 
+## 1.13.1
+
+### Patch Changes
+
+- b5712aa: Point the `repository` and `bugs` links at the renamed GitHub repository, `gooonzick/wizardkit`.
+
 ## 1.13.0
 
 ### Minor Changes
