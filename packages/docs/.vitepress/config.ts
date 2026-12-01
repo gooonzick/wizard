@@ -107,6 +107,7 @@ export default defineConfig({
 				],
 			},
 			{ text: "API", link: "/guide/api/core", activeMatch: "^/guide/api/" },
+			{ text: "Compare", link: "/compare/", activeMatch: "^/compare/" },
 		],
 
 		sidebar: {
@@ -148,6 +149,24 @@ export default defineConfig({
 				{
 					text: "Development",
 					items: [{ text: "CI/CD", link: "/guide/ci-cd" }],
+				},
+			],
+			"/compare/": [
+				{
+					text: "Compare",
+					items: [
+						{ text: "Overview", link: "/compare/" },
+						{ text: "vs Stepperize", link: "/compare/stepperize" },
+						{
+							text: "vs react-use-wizard",
+							link: "/compare/react-use-wizard",
+						},
+						{ text: "vs XState", link: "/compare/xstate" },
+						{
+							text: "vs react-hook-form",
+							link: "/compare/react-hook-form",
+						},
+					],
 				},
 			],
 		},
