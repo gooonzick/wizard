@@ -1,5 +1,12 @@
 # @wizardkit/state
 
+## 1.13.2
+
+### Patch Changes
+
+- Updated dependencies [a74fbff]
+  - @wizardkit/core@1.13.2
+
 ## 1.13.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @wizardkit/core
 
+## 1.13.2
+
+### Patch Changes
+
+- a74fbff: Update the package description and keywords to mention plugins, persistence and lazy-loaded steps. No code changes.
+
 ## 1.13.1
 
 ### Patch Changes
