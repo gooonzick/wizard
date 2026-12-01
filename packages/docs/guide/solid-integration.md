@@ -220,4 +220,4 @@ expect(wizard.currentStepId).toBe("summary");
 - [Solid API reference](/guide/api/solid)
 - [Core Concepts](/guide/core-concepts)
 - [Plugins](/guide/plugins)
-- [Example app](https://github.com/gooonzick/wizard/tree/main/examples/solid-examples)
+- [Example app](https://github.com/gooonzick/wizardkit/tree/main/examples/solid-examples)

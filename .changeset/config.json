@@ -3,7 +3,7 @@
     "changelog": [
         "@changesets/cli/changelog",
         {
-            "repo": "gooonzick/wizard"
+            "repo": "gooonzick/wizardkit"
         }
     ],
     "commit": false,

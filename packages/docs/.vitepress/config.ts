@@ -43,7 +43,7 @@ export default defineConfig({
 				name: SITE_TITLE,
 				description: SITE_DESCRIPTION,
 				url: SITE_URL,
-				codeRepository: "https://github.com/gooonzick/wizard",
+				codeRepository: "https://github.com/gooonzick/wizardkit",
 				programmingLanguage: "TypeScript",
 				license: "https://opensource.org/licenses/MIT",
 			}),
@@ -157,12 +157,12 @@ export default defineConfig({
 		},
 
 		socialLinks: [
-			{ icon: "github", link: "https://github.com/gooonzick/wizard" },
+			{ icon: "github", link: "https://github.com/gooonzick/wizardkit" },
 		],
 
 		editLink: {
 			pattern:
-				"https://github.com/gooonzick/wizard/edit/main/packages/docs/:path",
+				"https://github.com/gooonzick/wizardkit/edit/main/packages/docs/:path",
 			text: "Edit on GitHub",
 		},
 

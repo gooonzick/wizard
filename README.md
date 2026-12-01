@@ -2,8 +2,8 @@
 
 **Headless, type-safe multi-step form and wizard engine for React, Vue, Svelte and Solid.**
 
-[![CI](https://github.com/gooonzick/wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/gooonzick/wizard/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/gooonzick/wizard/branch/main/graph/badge.svg)](https://codecov.io/gh/gooonzick/wizard)
+[![CI](https://github.com/gooonzick/wizardkit/actions/workflows/ci.yml/badge.svg)](https://github.com/gooonzick/wizardkit/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/gooonzick/wizardkit/branch/main/graph/badge.svg)](https://codecov.io/gh/gooonzick/wizardkit)
 [![npm version](https://badge.fury.io/js/@wizardkit%2Fcore.svg)](https://www.npmjs.com/package/@wizardkit/core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 

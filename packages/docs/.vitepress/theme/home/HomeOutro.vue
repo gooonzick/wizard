@@ -14,7 +14,7 @@ import { withBase } from "vitepress";
 			<a class="alt" :href="withBase('/guide/core-concepts')">Core concepts</a>
 			<a
 				class="alt"
-				href="https://github.com/gooonzick/wizard"
+				href="https://github.com/gooonzick/wizardkit"
 				target="_blank"
 				rel="noopener"
 			>

@@ -32,7 +32,7 @@ Versions and publishes packages. Runs on every push to `main` and on manual disp
 
 The job has `contents: write`, `pull-requests: write` and `id-token: write`. `changesets/action@v2` would split versioning and publishing into separate jobs, so that only publishing gets `id-token`, but it requires `@changesets/cli` v3. The repo is on CLI v2.
 
-**Authentication: npm trusted publishing (OIDC).** There is no npm token. Each package has a trusted publisher on npmjs.com for repository `gooonzick/wizard` and workflow file `changesets.yml`. At publish time npm exchanges the GitHub OIDC token for a short-lived credential and attaches provenance automatically. This needs a GitHub-hosted runner and npm >= 11.5.1 (the job runs Node 24 and pins npm explicitly, because pnpm 10 delegates `pnpm publish` to the npm CLI).
+**Authentication: npm trusted publishing (OIDC).** There is no npm token. Each package has a trusted publisher on npmjs.com for repository `gooonzick/wizardkit` and workflow file `changesets.yml`. At publish time npm exchanges the GitHub OIDC token for a short-lived credential and attaches provenance automatically. This needs a GitHub-hosted runner and npm >= 11.5.1 (the job runs Node 24 and pins npm explicitly, because pnpm 10 delegates `pnpm publish` to the npm CLI).
 
 > **Do not rename `changesets.yml`.** The trusted publisher is bound to the file name; a rename breaks publishing until every package's trusted publisher is updated. npm allows one trusted publisher per package, so no other workflow can publish.
 
@@ -75,13 +75,13 @@ For each package (`@wizardkit/core`, `@wizardkit/react`, `@wizardkit/vue`, `@wiz
 
 1. On npmjs.com open the package → **Settings** → **Trusted Publisher** → **GitHub Actions**, and enter:
    - Organization or user: `gooonzick`
-   - Repository: `wizard`
+   - Repository: `wizardkit`
    - Workflow filename: `changesets.yml`
    - Environment: leave empty
 2. Or, with npm >= 11.15 and a logged-in account that has 2FA enabled:
 
    ```bash
-   npm trust github @wizardkit/core --repo gooonzick/wizard --file changesets.yml --allow-publish
+   npm trust github @wizardkit/core --repo gooonzick/wizardkit --file changesets.yml --allow-publish
    ```
 
 A brand-new package must exist on npm before a trusted publisher can be configured, so its first version has to be published once by other means.
@@ -134,7 +134,7 @@ Add to your README.md:
 
 ### Publish fails with E404 / E401 / "need auth"
 
-- Check the package's trusted publisher on npmjs.com: repository `gooonzick/wizard` and workflow `changesets.yml` must match exactly (case-sensitive, including `.yml`).
+- Check the package's trusted publisher on npmjs.com: repository `gooonzick/wizardkit` and workflow `changesets.yml` must match exactly (case-sensitive, including `.yml`).
 - Make sure the publish job still has `permissions: id-token: write` and runs on a GitHub-hosted runner.
 - Make sure npm on the runner is >= 11.5.1 (see the "Update npm" step).
 - A new package needs its first version published before a trusted publisher can be added.
