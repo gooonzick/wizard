@@ -1,0 +1,15 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "wizardkit-docs",
+	"compatibility_date": "2026-11-15",
+	// Static site: no Worker script, only the VitePress build output.
+	"assets": {
+		"directory": "./.vitepress/dist",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "404-page"
+	},
+	"routes": [{ "pattern": "wizardkit.dev", "custom_domain": true }],
+	// Each uploaded version gets its own URL; pull requests use it as a preview.
+	"preview_urls": true,
+	"workers_dev": true
+}

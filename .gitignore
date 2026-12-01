@@ -35,3 +35,6 @@ dist-ssr
 .pnpm-store
 .agent
 .devcontainer/
+
+# Wrangler local state
+.wrangler

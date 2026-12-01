@@ -19,6 +19,7 @@
 		"vitepress": "^1.6.4",
 		"vitepress-plugin-llms": "^1.13.3",
 		"vue": "^3.5.39",
-		"vue-tsc": "^3.3.7"
+		"vue-tsc": "^3.3.7",
+		"wrangler": "^4.170.0"
 	}
 }

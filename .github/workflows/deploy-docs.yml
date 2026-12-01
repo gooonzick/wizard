@@ -1,25 +1,42 @@
 name: Deploy Docs
 
+# Pushes to main publish https://wizardkit.dev.
+# Pull requests upload a preview version and print its URL in the job summary.
+
 on:
   push:
     branches:
       - main
     paths:
-      - 'packages/docs/**'
+      - "packages/docs/**"
+      - "packages/core/**"
+      - "packages/state/**"
+      - "packages/vue/**"
+      - ".github/workflows/deploy-docs.yml"
+  pull_request:
+    paths:
+      - "packages/docs/**"
+      - "packages/core/**"
+      - "packages/state/**"
+      - "packages/vue/**"
+      - ".github/workflows/deploy-docs.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Pull requests from forks have no access to the Cloudflare secrets.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,19 +50,27 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'pnpm'
+          cache: "pnpm"
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Build docs
         run: pnpm docs:build
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: packages/docs/.vitepress/dist
+      - name: Deploy to production
+        if: github.event_name != 'pull_request'
+        working-directory: packages/docs
+        run: pnpm exec wrangler deploy
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Upload preview
+        if: github.event_name == 'pull_request'
+        working-directory: packages/docs
+        run: |
+          pnpm exec wrangler versions upload \
+            --preview-alias "pr-${{ github.event.pull_request.number }}" \
+            --message "PR #${{ github.event.pull_request.number }}" | tee upload.log
+          {
+            echo "### Docs preview"
+            grep -Eo 'https://[^ ]+workers\.dev[^ ]*' upload.log | sort -u
+          } >> "$GITHUB_STEP_SUMMARY"
