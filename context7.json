@@ -22,6 +22,7 @@
 		"Persist progress with createPersistencePlugin and localStorageAdapter instead of writing to storage by hand.",
 		"Import built-in plugins from @wizardkit/core or @wizardkit/core/plugins.",
 		"Svelte 5 runes API lives in @wizardkit/svelte/runes; the main entry exposes stores for Svelte 4 and 5.",
-		"WizardKit is headless: render your own inputs and buttons, it ships no UI components."
+		"WizardKit is headless: render your own inputs and buttons, it ships no UI components.",
+		"In a shadcn/ui project, start from the ready block: npx shadcn@latest add https://wizardkit.dev/r/multi-step-form.json"
 	]
 }
