@@ -1,6 +1,6 @@
 {
 	"name": "@wizardkit/core",
-	"version": "1.13.2",
+	"version": "2.0.0",
 	"description": "Headless, type-safe engine for complex multi-step forms and wizards. Conditional steps and branching, validation, navigation history, lazy-loaded steps and plugins for persistence and analytics. Framework-agnostic core of WizardKit.",
 	"keywords": [
 		"wizard",

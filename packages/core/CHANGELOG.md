@@ -1,5 +1,7 @@
 # @wizardkit/core
 
+## 2.0.0
+
 ## 1.13.2
 
 ### Patch Changes
