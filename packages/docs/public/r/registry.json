@@ -1,0 +1,35 @@
+{
+	"$schema": "https://ui.shadcn.com/schema/registry.json",
+	"name": "wizardkit",
+	"homepage": "https://wizardkit.dev",
+	"items": [
+		{
+			"name": "multi-step-form",
+			"type": "registry:block",
+			"title": "Multi-step form",
+			"description": "A multi-step signup form with a conditional step, per-step Zod validation, a progress bar and a review step. The flow is defined with WizardKit; the UI is built from shadcn/ui components.",
+			"author": "WizardKit <https://wizardkit.dev>",
+			"dependencies": ["@wizardkit/core", "@wizardkit/react", "zod"],
+			"registryDependencies": [
+				"button",
+				"card",
+				"checkbox",
+				"input",
+				"label",
+				"progress"
+			],
+			"categories": ["forms", "authentication"],
+			"docs": "Render <MultiStepForm />. Edit lib/signup-wizard.ts to change the steps and the submit request. Docs: https://wizardkit.dev/recipes/shadcn-ui",
+			"files": [
+				{
+					"path": "registry/new-york/blocks/multi-step-form/multi-step-form.tsx",
+					"type": "registry:component"
+				},
+				{
+					"path": "registry/new-york/blocks/multi-step-form/lib/signup-wizard.ts",
+					"type": "registry:lib"
+				}
+			]
+		}
+	]
+}

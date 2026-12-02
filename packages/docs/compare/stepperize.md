@@ -16,7 +16,8 @@ Compared: WizardKit 1.13 and Stepperize 9.1, checked on 1 December 2026.
 - You want ready-made, accessible stepper components (roles, keyboard navigation, focus handling) that you only need to style.
 - Bundle size is critical. Stepperize reports 2.7 kB gzipped for its hooks; WizardKit's core plus React binding is about 19 kB gzipped before minification.
 - You want TypeScript to infer step ids, so a typo in a step name is a compile error.
-- You use Angular or Lit, or want a shadcn-compatible registry.
+- You use Angular or Lit.
+- You want a full set of shadcn-compatible stepper components. WizardKit offers one ready [shadcn/ui block](/recipes/shadcn-ui), not a component set.
 - You want the more widely used library: about 1.26 million npm downloads in November 2026.
 
 **Choose WizardKit if:**

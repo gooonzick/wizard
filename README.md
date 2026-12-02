@@ -11,6 +11,8 @@ WizardKit is a TypeScript library for building multi-step forms, onboarding flow
 
 📖 **Documentation: [wizardkit.dev](https://wizardkit.dev)** · LLM-friendly docs: [llms.txt](https://wizardkit.dev/llms.txt), [llms-full.txt](https://wizardkit.dev/llms-full.txt)
 
+Using shadcn/ui? Add a ready multi-step form block: `npx shadcn@latest add https://wizardkit.dev/r/multi-step-form.json` ([details](https://wizardkit.dev/recipes/shadcn-ui)).
+
 | Package | Use it for |
 | --- | --- |
 | [`@wizardkit/core`](https://www.npmjs.com/package/@wizardkit/core) | Framework-agnostic wizard state machine |

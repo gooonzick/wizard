@@ -169,6 +169,7 @@ export default defineConfig({
 							text: "Save and restore progress",
 							link: "/recipes/persist-progress",
 						},
+						{ text: "shadcn/ui block", link: "/recipes/shadcn-ui" },
 					],
 				},
 			],
