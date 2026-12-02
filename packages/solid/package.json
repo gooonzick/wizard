@@ -1,6 +1,6 @@
 {
 	"name": "@wizardkit/solid",
-	"version": "1.13.2",
+	"version": "2.0.0",
 	"description": "Headless multi-step form and wizard for Solid.js. Signal-backed createWizard with conditional steps, validation and navigation history, powered by WizardKit.",
 	"keywords": [
 		"wizard",

@@ -1,5 +1,13 @@
 # @wizardkit/vue-examples
 
+## 0.0.22
+
+### Patch Changes
+
+- Updated dependencies [3890741]
+  - @wizardkit/vue@2.0.0
+  - @wizardkit/core@2.0.0
+
 ## 0.0.21
 
 ### Patch Changes
