@@ -10,6 +10,8 @@
 		"ignoreUnknown": false,
 		"includes": [
 			"**/src/**/*",
+			"**/tests/**/*",
+			"**/vitest.config.ts",
 			"**/.vscode/**/*",
 			"**/index.html",
 			"**/vite.config.js",

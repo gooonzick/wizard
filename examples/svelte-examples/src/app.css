@@ -35,11 +35,14 @@ h1 {
 
 .tabs {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 0.5rem;
 	margin-bottom: 1.5rem;
 }
 
-.tabs button {
+.tabs button,
+.steps button,
+button.pill {
 	background: transparent;
 	border: 1px solid var(--border);
 	color: var(--muted);
@@ -101,7 +104,8 @@ label > span {
 }
 
 input,
-select {
+select,
+textarea {
 	width: 100%;
 	box-sizing: border-box;
 	background: var(--bg);
@@ -175,4 +179,214 @@ dl.debug dd {
 	border-top: 1px solid var(--border);
 	font-size: 0.9rem;
 	color: var(--muted);
+}
+
+/* ---- Scenarios tab: the catalog and the generic runner ---- */
+
+.panel + .panel {
+	margin-top: 1rem;
+}
+
+.panel h3 {
+	margin: 1.25rem 0 0.5rem;
+	font-size: 0.75rem;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+.scenario-groups {
+	max-height: 60vh;
+	overflow-y: auto;
+	padding-right: 0.25rem;
+}
+
+.scenario-groups h3:first-child {
+	margin-top: 0;
+}
+
+.scenario-list {
+	display: grid;
+	gap: 0.5rem;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.scenario-list button {
+	width: 100%;
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 0.5rem;
+	color: inherit;
+	padding: 0.75rem 1rem;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.scenario-list button[aria-pressed="true"] {
+	border-color: var(--accent);
+}
+
+.scenario-list .summary {
+	display: block;
+	color: var(--muted);
+	font-size: 0.85rem;
+	margin: 0.25rem 0 0.5rem;
+}
+
+.features {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+}
+
+.features code {
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	color: var(--muted);
+	font-size: 0.75rem;
+	padding: 0.05rem 0.5rem;
+}
+
+.toolbar {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin-top: 1.25rem;
+}
+
+.toolbar .tabs {
+	margin-bottom: 0;
+}
+
+.toolbar .spacer {
+	flex: 1;
+}
+
+.steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+	list-style: none;
+	margin: 0 0 1rem;
+	padding: 0;
+}
+
+.steps small {
+	margin-left: 0.35rem;
+	opacity: 0.7;
+}
+
+.steps button[data-status="completed"] {
+	color: var(--text);
+}
+
+.steps button[data-status="error"] {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+.steps button[data-status="skipped"] {
+	border-style: dashed;
+	opacity: 0.55;
+}
+
+.steps button[aria-current="step"] {
+	border-color: var(--accent);
+	color: var(--text);
+}
+
+fieldset {
+	border: 1px solid var(--border);
+	border-radius: 0.5rem;
+	margin: 0 0 1rem;
+	padding: 0.6rem 1rem 0.75rem;
+}
+
+fieldset.inline {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1.25rem;
+}
+
+legend {
+	color: var(--muted);
+	font-size: 0.85rem;
+	padding: 0 0.35rem;
+}
+
+label.choice {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+fieldset label.choice {
+	margin-bottom: 0.25rem;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+	width: auto;
+	margin: 0;
+	accent-color: var(--accent);
+}
+
+textarea {
+	resize: vertical;
+}
+
+/* An error sits right under its field, inside the gap the label leaves. */
+.error.field-error {
+	margin: -0.65rem 0 1rem;
+}
+
+.banner,
+.notice {
+	border: 1px solid var(--danger);
+	border-radius: 0.5rem;
+	color: var(--danger);
+	margin: 1rem 0 0;
+	padding: 0.6rem 0.8rem;
+}
+
+.notice {
+	border-color: var(--accent);
+	color: var(--text);
+}
+
+pre.data {
+	border-top: 1px solid var(--border);
+	color: var(--muted);
+	font-size: 0.8rem;
+	margin: 1.5rem 0 0;
+	padding-top: 1rem;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* Scenario runner: a step button with its "Preload" button, and the log of
+   the actions the runner's buttons started. */
+.steps li {
+	display: flex;
+	align-items: stretch;
+	gap: 0.25rem;
+}
+
+.controls + .controls {
+	margin-top: 0.5rem;
+}
+
+.actions {
+	margin: 0.5rem 0 0;
+	padding-left: 1.25rem;
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+
+.actions [data-action-state="refused"],
+.actions [data-action-state="error"] {
+	color: var(--danger);
 }

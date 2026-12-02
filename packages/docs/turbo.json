@@ -1,0 +1,20 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"extends": ["//"],
+	"tasks": {
+		"build": {
+			"inputs": [
+				"src/**",
+				"tsconfig.json",
+				"vite.config.ts",
+				"package.json",
+				"**/*.md",
+				".vitepress/config.ts",
+				".vitepress/examples-sidebar.ts",
+				".vitepress/theme/**",
+				"public/**",
+				"$TURBO_ROOT$/examples/scenarios/src/scenarios/**/definition.ts"
+			]
+		}
+	}
+}

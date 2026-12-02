@@ -846,3 +846,5 @@ This wizard demonstrates:
 - **Resolver transitions** (previous goes back to company if wantsTraining)
 - **Async operations** (onSubmit sends data, onComplete redirects)
 - **Type safety** (all steps know about OnboardingData fields)
+
+For complete wizards that combine these concepts, see the [Examples](/examples/). Each scenario there has a table of its steps and transitions next to its definition, and the [feature index](/examples/#find-an-example-by-feature) says which scenario shows which part of the API.

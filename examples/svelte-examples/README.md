@@ -15,8 +15,19 @@ pnpm --filter @wizardkit/svelte-example build
 | **Store API** | `src/StoreExample.svelte` | `createWizardStore`, `$wizard` auto-subscription, per-channel sub-stores (`navigation`, `loading`), `field()` two-way binding, progress, validation errors, `isNavigating`, `submit()`, `reset()` |
 | **Runes API** | `src/RunesExample.svelte` | `createWizard` from `@wizardkit/svelte/runes`, flat rune getters, `bind:value={field.value}`, the same navigation/validation/submit/reset surface |
 | **Context** | `src/ContextParent.svelte` + `src/ContextChild.svelte` | `setWizardContext` / `getWizardContext` — the child binds a field without receiving a single prop |
+| **Scenarios** | `src/scenarios/` | Every wizard of the shared catalog ([`examples/scenarios`](../scenarios)), rendered by one generic runner. `ScenarioRunner.svelte` uses the runes API, `ScenarioRunnerStore.svelte` the store API |
 
 The wizard definition itself is framework-agnostic and lives in `src/wizard/`.
+
+## Tests
+
+```bash
+pnpm --filter @wizardkit/svelte-example test
+```
+
+`tests/scenario-runner.test.ts` runs every walkthrough of the catalog and the runner
+probes through both runners in jsdom. The tests use the built `@wizardkit/*` packages, so build those first
+(`pnpm build` at the repo root).
 
 ## Notes
 

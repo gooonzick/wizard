@@ -8,20 +8,27 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"typecheck": "svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest --run",
+		"test:watch": "vitest --watch",
 		"lint": "biome check .",
 		"lint:fix": "biome check . --write"
 	},
 	"dependencies": {
 		"@wizardkit/core": "workspace:*",
+		"@wizardkit/example-scenarios": "workspace:*",
 		"@wizardkit/svelte": "workspace:*"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.3",
 		"@sveltejs/vite-plugin-svelte": "^7.2.0",
+		"@testing-library/svelte": "^5.4.2",
 		"@types/node": "^26.1.1",
+		"@vitest/coverage-v8": "^4.1.10",
+		"jsdom": "^29.1.1",
 		"svelte": "^5.56.8",
 		"svelte-check": "^4.7.3",
 		"typescript": "^6.0.3",
-		"vite": "^8.1.4"
+		"vite": "^8.1.4",
+		"vitest": "^4.1.10"
 	}
 }

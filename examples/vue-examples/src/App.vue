@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
 import ApproachToggle from "./components/approach-toggle.vue";
+import ScenariosExample from "./scenarios/scenarios-example.vue";
 import AnalyticsExample from "./wizard-example/analytics-example.vue";
 import DataChangeExample from "./wizard-example/data-change-example.vue";
 import FieldBindingExample from "./wizard-example/field-binding-example.vue";
@@ -24,7 +25,8 @@ type Approach =
 	| "plugins"
 	| "analytics"
 	| "data-change"
-	| "lazy-steps";
+	| "lazy-steps"
+	| "scenarios";
 
 const approaches: Approach[] = [
 	"use-wizard",
@@ -38,6 +40,7 @@ const approaches: Approach[] = [
 	"analytics",
 	"data-change",
 	"lazy-steps",
+	"scenarios",
 ];
 
 const approach = ref<Approach>("use-wizard");
@@ -77,6 +80,7 @@ watch(approach, (newVal) => {
 			<AnalyticsExample v-else-if="approach === 'analytics'" />
 			<DataChangeExample v-else-if="approach === 'data-change'" />
 			<LazyStepsExample v-else-if="approach === 'lazy-steps'" />
+			<ScenariosExample v-else-if="approach === 'scenarios'" />
 		</div>
 	</div>
 </template>

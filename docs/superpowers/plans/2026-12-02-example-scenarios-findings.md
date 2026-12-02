@@ -1,0 +1,4362 @@
+# Example Scenarios: Library Findings
+
+Problems in the WizardKit packages found while writing the scenario catalog (`examples/scenarios`): 24 scenarios, 295 walkthroughs, run headless on `WizardMachine` and through eight runners (the vanilla reference runner, React plain and under StrictMode, Vue, Svelte runes and store, Solid). Each entry says what was done, what happened, what was expected and how to reproduce it. A fix goes into a separate PR with a test in `packages/*/tests`. Nothing under `packages/{core,state,react,vue,svelte,solid}` was changed for this log.
+
+This is one log of 36 findings. Findings 1 to 5 are from stage 1. Findings 6 to 34 were reported by the eight authors of stages 2 to 4 (keys A to H) in separate files, merged here: duplicates folded into one entry, every reproduction run again, the ids renumbered. The table at the end maps the old ids to the new ones. Findings 35 and 36 were added in the closing pass, after an independent review of the log and of the harness: 35 is the second half of what FINDING-3 used to say, and 36 was found by the author of the hand-written React examples. What that pass changed is listed under "Revision of the closing pass", right below.
+
+**How a finding is pinned.** A walkthrough step affected by a finding is written as it should be and carries a `knownIssue` marker. The marker names the finding, where the bug shows and the exact mismatch it causes:
+
+```ts
+knownIssue: {
+	finding: "FINDING-24: isNavigating turns off while cancel() is still waiting for its handler",
+	runners: ["bindings"], // not the machine, not the vanilla reference runner
+	observed: { "loading.isNavigating": false },
+}
+```
+
+The step must then fail in exactly that way: on those assertions, with those observations, and on nothing else. Every other assertion of the step still has to hold, and a step the driver could not perform never counts. The announced values must also be what the wizard settles in: they are read again over a short window before the step counts as failed as announced, so a value the wizard only passes through certifies nothing. Where the marker does not apply, the step must pass. When the bug is fixed the step passes, the run fails and asks for the marker to be removed. Nothing else in the walkthrough needs to change, with the exceptions listed under "Decisions needed".
+
+A bug no walkthrough can show is pinned by a dedicated test: an ordinary `it` whose title starts with `FINDING-<n>:`, which checks its set-up with plain assertions and then hands the one value the bug gets wrong to `expectKnownMismatch("FINDING-<n>: …", { expected, observed, actual })`. That call passes only while the value is **the exact wrong value recorded here**; the expected value fails it with "no longer reproduces" and what to change, and any third value fails it too. (Until the closing pass these tests were declared with `it.fails`, which also passed when the call threw, when the wizard was on the wrong step or when the set-up was broken.) The rules are in `examples/scenarios/README.md`, "Library bugs".
+
+**What "verified" means here.** Every reproduction below was run again on 2026-12-02, from the directory named with it, against the packages built from this branch (`pnpm build`; the library sources are those of commit 3890741). Where an entry says "the output above is what it printed", the output was compared with what the author had pasted and was identical. Two things did not hold up and are corrected in their entries: the stage 1.3 script of FINDING-5, which did not print what its comments promised, and three sentences of stage 1.3 that later authors disproved (FINDING-5 on guards, the observation on the plugin lifecycle under StrictMode, and the observation that the machine alone never reports a throwing resolver). No two authors' reproductions contradict each other. Where two authors read the same behaviour differently (a defect for one, documented behaviour for the other), the entry says so and the question is under "Decisions needed".
+
+## Revision of the closing pass
+
+An independent reviewer audited this log and the harness on 2026-12-02. Their conclusions were checked against the code and the reproductions before anything was changed; where a re-run added to an entry or disagreed with it, the entry says so in a paragraph that starts with "**Revised.**".
+
+- **FINDING-3 is split.** It keeps the binding's wrong `true` after a superseded move. The lock that stays with the abandoned operation is **FINDING-35**, a defect of the core with its own fix. All 19 markers named the result and stay with FINDING-3; the assertions of the lock were unmarked and are now named for FINDING-35.
+- **FINDING-34 is wider than it said.** No race is needed: `await machine.destroy(); await machine.submit()` completes a one-step wizard and calls `onSubmit` and `onComplete`. After `destroy()` every method of the machine goes on working; only the plugins are gone. Pinned on the machine and through actions that a React component kept.
+- **FINDING-36 is new**: a wizard that replaces another in the same task starts without the draft its predecessor still had pending, and overwrites it.
+- **Reclassified as contract gaps** that need a decision before they can be called defects: 4, 9, 12, 13 and 32. What their entries call "expected" is the choice of the scenario's author, not something the documentation promises. The evidence stays; the judgement is under "Decisions needed", and their markers encode option (a) of the decision named there.
+- **Raised to Medium**: 16 (the JSDoc of `WizardProgress` and the API reference promise 100% on completion; the third text the review counted is a comment in the source) and 20 (the documented Solid quick-start UI cannot finish an async ending).
+- **Corrected**: 5 (the trigger), 8 (which data reaches `onComplete`), 10 (the flag is cleared by overlapping calls as well as set), 21 (what a rollback cannot undo), 27 (the validation is deliberate; the defect is the contract), 28 (two orders, two events, four acceptance tests). The entries of 28 and 31 had lost their output, their effect on the catalog and their suggested fix in the merge: both reproductions were run again and the entries are complete.
+- **New sections**: the reviewer's recommendation under each decision and six decisions that were missing; "Proposed fix order"; a complete index of what is asserted as it is, per finding; "API friction".
+- **Every `it.fails` is gone.** The 11 of them are ordinary tests with `expectKnownMismatch`, and eight pins were added: the guard half of 5, five for 34 (three on the machine and two in React; two of the five were plain tests of today's behaviour before) and two for 36. 19 pins for 10 findings.
+
+## Triage
+
+One row per finding, most severe first. **Severity** is what a user of the library suffers: *High* for data that is lost, submitted twice or submitted when it should not be, for a wizard that ends up in a state its application is told it is not in, and for unhandled rejections; *Medium* for a wrong state that is shown or returned without anybody being told; *Low* for cosmetic, documentation and type issues. **Affected**: "all" means `WizardMachine` and with it every binding. **Confidence**: "verified" means I ran the reproduction myself and the walkthroughs or tests named in the last column fail as announced on every run; anything narrower is said.
+
+| # | Package(s) | Kind | Affected | Severity and user impact | Confidence | Pinned by |
+|---|---|---|---|---|---|---|
+| 34 | core, bindings | Defect | all | **High.** `destroy()` stops nothing but the plugins. A wizard that is unmounted while it validates goes on to run `onSubmit` and `onComplete`: the order is placed after the user left the page. An action that outlives its component (a ref, a toast) still submits. | verified on the machine, through the actions of `@wizardkit/state`, and in React plain and StrictMode; Vue, Svelte and Solid destroy the same way and were not tried | 3 pins in `scenarios/tests/nested-wizard.test.ts`, 2 in `react-examples/tests/nested-wizard.test.tsx` |
+| 23 | core | Defect | all | **High.** A wizard that is being cancelled still submits: `onComplete` runs for a user who cancelled. A second click on Cancel sends the cleanup request twice. | verified | `workspace-onboarding / finish-while-cancelling`, `cancel-twice` |
+| 8 | core | Defect or docs (decision 4) | all | **High.** What is typed while Next or Finish is working is committed and reaches `onSubmit` and `onComplete` without ever having been validated. | verified; whether it is a defect is a decision | `schema-registration / *-typing-during-next` (three other walkthroughs assert it as it is) |
+| 36 | core (persistence plugin), bindings | Defect | any binding on a remount in one task (a new `key`, a route change); bare machines built back to back | **High.** What was typed inside the debounce window (300 ms by default) is not in the wizard that replaces the first one, and that wizard's first save overwrites it in the storage. | verified on bare machines and in React plain and StrictMode; Vue, Svelte and Solid not tried | 1 pin in `scenarios/tests/job-application.test.ts`, 1 in `react-examples/tests/job-application-remount.test.tsx` |
+| 29 | core, react | Defect | React under StrictMode; any binding on a synchronous remount with shared plugin objects | **High.** The persistence plugin silently stops saving and the draft is lost on reload; the analytics plugin reports a drop-off for a wizard that is open. | verified on bare machines and in the React runner; the keyed-remount route with shared plugin objects is reported, not tried | `onboarding-funnel / resumed-session` (`react-strict`, stops); 1 pin in `scenarios/tests/onboarding-funnel.test.ts`, 1 in `react-examples/tests/paywall-step.test.tsx` |
+| 21 | core, state, bindings | Defect or docs (decisions 2 and 20) | all | **High.** A move that fails in the `onEnter` of its target is reported as not made, and the wizard has moved: the user can finish from a half-entered step, and `onLeave` runs for a step that never finished entering. | verified | `appointment-booking / times-fail-to-load`, `time-taken-meanwhile` |
+| 5 | core | Defect | all | **High.** An `async` resolver or guard that rejects is an unhandled rejection whenever the snapshot is read after a change: a Node process exits, an error tracker fills up. Everything built with `andGuards` / `orGuards` / `notGuard` is affected. | verified, resolver and guard, with the trigger corrected | 1 pin in `scenarios/tests/payment-confirmation.test.ts` (resolver), 1 in `scenarios/tests/insurance-quote.test.ts` (guard). The harness hides it from every walkthrough. |
+| 35 | core | Defect (decision 6) | all | **High.** After a reset, a cancel or a restore superseded a navigation, the wizard refuses every move as "busy" with no flag on and nothing in `onError`, until the abandoned call returns, and for good if it never does. | verified | no marker: asserted as it is in 5 walkthrough steps and one dedicated test, see the entry |
+| 17 | core, bindings | Defect (decision 1) | all | **High.** Back on a finished wizard walks it backwards, runs the hooks of its steps again (a draft is saved, the URL changes) and leaves the user on a step whose Next can never work. | verified (six independent reports) | 7 walkthroughs, see the entry |
+| 3 | state, bindings | Defect (decision 12) | bindings | **Medium.** After a reset or a cancel during Next or Finish the application is told `true` for a move that was dropped: `if (await submit())` takes an abandoned submit for a completed one. | verified | 19 steps in 19 walkthroughs, see the entry |
+| 2 | state, bindings | Defect or docs (decision 12) | bindings | **Medium.** `if (await goNext())` takes a vetoed move for a move that was made. | verified | `paywall-step` (10 steps in 7 walkthroughs), probe `plugin-veto` |
+| 22 | core | Defect (decision 15) | all | **Medium.** An error of the session before a reset (a 401) is shown in the new session and reported to plugins against the new session's step and data. | verified | `flight-check-in / expired-session-hooks` (4 steps, a marker per environment) |
+| 7 | core | Defect | all | **Medium.** The errors of the step the user left are shown on the step they are on, or a late "valid" wipes the errors and the "error" mark of the current step. | verified (three independent reports) | `fifty-steps / leave-while-validating`, `flight-check-in / validate-then-back`, `schema-registration / *-stale-answer-on-next-step` |
+| 6 | core | Defect | all | **Medium.** A field shows "taken" for a name it no longer holds, or a late "valid" for another name clears the error of a name that is taken. | verified | `schema-registration / *-stale-answer-overwrites-newer`, `*-stale-pass-hides-an-error` |
+| 9 | core | Contract gap (decision 5) | all | **Medium.** After a check that failed with an exception the validation slice still says "valid": `await validate(); if (isValid) …` takes a failed check for a passed one. | verified; the expected state is the author's choice | `schema-registration / *-service-error-on-next`, `*-service-error-on-validate`, encoding option (a) (`flight-check-in / lookup-timeout` asserts it as it is) |
+| 30 | core | Defect (decision 19) | all | **Medium.** A plugin or a field watcher that keeps what it was last told ends up with data the wizard never settled in (a total of 2100 while the data holds 2160). | verified | `price-calculator / plugin-hears-every-change`; 2 pins in `scenarios/tests/price-calculator.test.ts` |
+| 28 | core | Defect (decision 21) | all | **Medium.** After a resumed session the analytics report is on the wrong step and books the time to the wrong step, in either order of the two plugins. | verified, both orders | `onboarding-funnel / resumed-session` (2 steps, persistence first) |
+| 18 | state, bindings | Defect | bindings, not the machine | **Medium.** A Back button that is enabled on the first step and a step list with a closed step, for as long as a slow resolver of another step takes. | verified, by the script and in all six binding runners | `loan-application / stale-navigation-after-reset` (`bindings`) |
+| 27 | core, docs | Defect or docs (decision 9) | all | **Medium.** After a reload the user is shown "required" errors on a step they have only just arrived on; `serialize()` → `restore()` → `serialize()` is not a round trip. The validation is deliberate code; the API reference and the recipe promise the opposite. | verified | `job-application / reload-mid-flow`; 1 pin in `scenarios/tests/server-draft.test.ts` |
+| 26 | core | Defect or docs (decision 14) | all | **Medium.** A draft whose write was cut off fails on every page load until the first save of the new wizard overwrites it. | verified | `job-application / corrupt-draft`; 1 pin in `scenarios/tests/job-application.test.ts` |
+| 24 | state, bindings | Defect | bindings, not the machine | **Medium.** The UI looks idle while a cancel is still waiting for its handler. | verified, by the script and in all six binding runners | `workspace-onboarding / busy-while-cancelling` (`bindings`) |
+| 4 | core, state, bindings | Contract gap (decision 16) | all | **Medium.** No spinner can be shown while the first step is entered, and a "loading" state built on `onStepEnter` never ends after a restored draft. Nothing documents what "ready" is. | verified | probe `gated-entry`, `server-draft / draft-arrives-late` (the state of things, no marker) |
+| 10 | core | Defect | all | **Medium.** A refused move is missing from `onError` when another validation threw meanwhile, and one thrown validator can be reported twice: an application that counts refusals there miscounts. | verified, both directions | `schema-registration / *-refusal-reported-next-to-a-failed-check` (`machine`, the lost report) |
+| 15 | core | Defect | all | **Medium.** A finished survey shows 91% and "pristine" steps that its last answer closed. | verified | `skip-logic-survey / solo-user-no-follow-up`, `early-finish` |
+| 16 | core, docs | Defect or docs (decision 8) | all | **Medium** (raised from Low). A progress bar below 100% on a finished wizard, whenever a step was jumped over, left by Back or `goTo`, or never reached. The JSDoc of `WizardProgress` and the API reference promise 100 without a condition (a third text, in the source, says the same). | verified (three independent reports) | 6 walkthroughs, see the entry |
+| 20 | docs | Docs | whoever copied the Solid quick start | **Medium** (raised from Low). The documented buttons leave no way to finish a wizard whose end is found asynchronously: the quick start of a binding ships a dead end. | verified | nothing can pin a docs example |
+| 32 | core | Contract gap (decision 11) | all | **Medium.** A review page shows red steps under a summary that says everything is valid. The documentation says nothing about a second call. | verified; the expected status is the author's choice | `product-configurator / review-finds-untouched-steps`, encoding option (a) |
+| 12 | core | Contract gap (decision 3) | all | **Medium.** Of two form-level errors the user is shown one, and learns of the other after fixing the first. No text says what two errors under one key become. | verified; the expected message is the author's choice | `feedback-form / two-form-level-errors`, encoding option (a) |
+| 13 | core | Contract gap (decisions 3 and 17) | all | **Medium.** Of two broken rules of one field the user is shown the last; issues of a nested object collapse into one key. | verified; the expected message is the author's choice | `schema-registration / *-schema-messages`, encoding option (a); plain tests in `scenarios/tests/schema-registration.test.ts` |
+| 25 | core, docs | Defect or docs (decision 10) | machine only | **Medium.** `if ((await machine.validate()).valid)` goes on with a wizard that was reset meanwhile, against the guide. | verified | 1 pin in `scenarios/tests/flight-check-in.test.ts` |
+| 19 | core | Defect | machine only (no binding exposes `clearHistory()`) | **Low.** After `clearHistory()` the progress counts steps that a guard has closed, until the next navigation. | verified (two independent reports) | 1 pin in `scenarios/tests/support-triage.test.ts`, 1 in `scenarios/tests/review-and-edit.test.ts` |
+| 11 | docs | Docs | Valibot users | **Low.** The documented `mapIssueToField` puts every issue under `"[object Object]"`; `formatMessage` is documented nowhere. | verified | nothing |
+| 31 | core | Defect or docs | all | **Low.** An error tracker registered as a plugin never learns that a teardown failed. | verified | 1 pin in `scenarios/tests/paywall-step.test.ts` |
+| 33 | core, docs | Types and docs | TypeScript users | **Low.** `RouterContext`, `LoggerContext` and `ApiContext` do not compile as a wizard context, and the reference lists other members than the source. | verified with `tsc` | nothing |
+| 14 | core | Defect | all | **Low.** A second `{field}` in a message template is shown as it stands. | verified | nothing |
+| 1 | core | Docs | TypeScript users | **Low.** The JSDoc of `WizardData` shows an `interface` as wizard data; it does not compile. | verified with `tsc` | nothing |
+
+`*` in a walkthrough id stands for `zod` and `valibot`: every walkthrough of `schema-registration` exists once per schema library. A "pin" is a dedicated test with `expectKnownMismatch`.
+
+**Kinds.** *Defect*: the behaviour contradicts what the library documents, or cannot be defended. *Defect or docs*: the code and a text contradict each other, and the decision named says which of them gives way. *Contract gap*: nothing documents the behaviour, the entry's "expected" is its author's choice, and a decision has to come before a fix. *Docs*, *Types and docs*: the code is right and a text, an example or a type is not.
+
+**Numbers.** 36 findings: 9 High, 21 Medium, 6 Low. By kind: 19 defects, 8 defect-or-docs, 5 contract gaps, 3 docs, 1 types-and-docs. 83 walkthrough steps carry a marker (80 in the catalog, 3 in the probes), for 23 findings. 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36); three of them are in React test files and run in both modes. Seven findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 35 is asserted as it is until its decision is taken.
+
+**Status.** All 36 are open. The order to fix them in, by root cause, is under "Proposed fix order".
+
+## Decisions needed
+
+Places where an author had to guess the intended behaviour and wrote the walkthrough for one answer. For each: the options, what the catalog encodes today, and what changes if the other is chosen. Where "the marker goes" is the whole change, the item says so; everything else is a rewrite of the steps named.
+
+Items 1 to 15 are the ones the authors named. Each ends with the recommendation of the independent reviewer of this log, labelled as such: it is an input to the decision, not the decision. Items 16 to 21 are decisions the reviewer found missing; for those the reviewer named the question and gave no answer.
+
+Five findings are contract gaps, not defects, until their item here is decided: 4 (item 16), 9 (item 5), 12 and 13 (items 3 and 17) and 32 (item 11). Their markers encode option (a).
+
+### 1. What Back means on a completed wizard (FINDING-17)
+
+- **(a) Refused**, like `goNext()`, `goTo()` and `submit()`: "Wizard is already completed".
+- **(b) Back reopens the wizard**: `isCompleted` becomes `false` with the move, so the user can correct an answer and finish again.
+- **(c) A finished wizard can be reviewed in both directions**: Back and Next both move, nothing completes twice.
+
+**Encoded: (a)**, in seven steps (`{ do: "previous", refused: true }`, the wizard stays on its last step; four of them also expect the banner). With (a) the markers go and nothing else changes; the three steps without a banner expectation may get one. With (b) or (c) the seven steps are rewritten, not only unmarked: the move goes through, and `completed`, the step and (for `url-synced`) the path have other expected values. Five of the seven are the last step of their walkthrough; the `reset` of `payment-confirmation / paid-is-final` and the `cancel` of `workspace-onboarding / after-completion` hold under every option. Under (b) the hooks question returns: should `onLeave` of the last step run again?
+
+**Reviewer's recommendation (not a decision):** (a). Refuse Back while the wizard is completed, and update the navigation slice with it: `canGoPrevious` must be `false` on a completed wizard, or a button bound to it stays enabled for a move that is refused.
+
+### 2. A move whose target fails in its `onEnter` (FINDING-21)
+
+- **(a) Refused and rolled back**: history, statuses and `currentStepId` as before, so `false` and the rejection mean what the guides say, and a retry is the same click.
+- **(b) The move stands and is reported as made**: a binding resolves `true`, the error goes to `onError` only, and the guides say what a failed `onEnter` leaves behind.
+
+**Encoded: (a)**, in `appointment-booking / times-fail-to-load` and `time-taken-meanwhile` (`refused: true`, the wizard on the step it came from). With (a) the markers go. With (b) the two steps lose `refused` and their expectation is turned round (`step: "slot"`, `statuses.date: "completed"`); the rest of both walkthroughs stays, because the steps after them return with a `goTo` that is a no-op when the wizard is already there.
+
+**Reviewer's recommendation (not a decision):** (a), with two additions. A refusal must leave a source state from which the same click is a real retry, and the contract must say which hooks of the source have already run by then and will run again: the validator, `onSubmit`, the plugins' `beforeTransition` and `onLeave` all run before the target's `onEnter` (verified, see the entry). A rollback restores the wizard's state and cannot take back what those hooks did outside it. See also item 20.
+
+### 3. Several errors under one key (FINDING-12, FINDING-13)
+
+- **(a) Joined with `"; "`**, which is what `createStandardSchemaValidator` already does for form-level issues.
+- **(b) The first one wins.**
+- **(c) The last one wins, as today, and the docs say so**, with the advice to give form-level validators distinct keys.
+
+**Encoded: (a)**, in `feedback-form / two-form-level-errors` (`combineValidators`) and `schema-registration / *-schema-messages` (two issues of one field). The form is the author's choice, taken from the library's own precedent. With (a) the markers go. With (b) or (c) the expected message of those three steps changes, and with (c) the markers go too. The rest of `two-form-level-errors` holds either way: the user fixes what was asked for and is refused again with the message that was withheld. For nested issue paths (FINDING-13) there is nothing to rewrite: only plain tests state today's mapping.
+
+**Reviewer's recommendation (not a decision):** keep the string API (`Record<string, string>`) and preserve every message under a key, in a deterministic order: the order of the validators for `combineValidators`, the order of the issues for a schema. That is (a) with the order spelt out. Decide the identity of a nested field separately (item 17).
+
+### 4. Data that changes while a validator, a resolver or a plugin is deciding (FINDING-8)
+
+- **(a) The move must not go on with data nobody validated**: it is refused, or dropped, or the validation runs again.
+- **(b) As today, documented**: a navigation is decided on the data it started with, and an application disables its inputs while `isNavigating` / `isSubmitting` is on.
+
+**The catalog encodes both.** `schema-registration / *-typing-during-next` is written for (a) (`refused: true`, `step: "account"`, marker `{ result: "ok", step: "password" }`). `flight-check-in / edit-during-lookup`, `eligibility-screener / answer-changed-while-rules-load` and `paywall-step / untick-during-licence-check` assert (b) as it is, without a marker. I did not make them agree: which of them is wrong is this decision. With (a) the three as-is walkthroughs are rewritten (and `eligibility-screener / rules-arrive-for-an-old-answer` checked), and if the fix drops the move silently the schema step needs `dropped: true` instead of `refused: true`. With (b) the schema walkthrough is rewritten as it is and loses its marker.
+
+**Reviewer's recommendation (not a decision):** (a), in this form: capture a revision of the data when the operation starts, and drop the operation before its next irreversible effect (`onSubmit`, `onLeave`, `onComplete`) if the data has changed since. Do not retry automatically: a retry could replay work that was already paid for (a validator that charges, an `onSubmit` that reserves). Note what the entry now records: today even "the move is decided on the data it started with" is not what happens, because `onSubmit` and `onComplete` receive the later data.
+
+### 5. The validation slice after a validator threw (FINDING-9)
+
+- **(a) The state gets what `validate()` returns**: `isValid: false`, `errors: { general: "Validation error occurred" }`.
+- **(b) As today, documented**: the slice keeps the verdict of the validation before, and an application listens to `onError`.
+
+**The catalog encodes both.** `schema-registration / *-service-error-on-next` and `*-service-error-on-validate` are written for (a), with markers. `flight-check-in / lookup-timeout` and `scenarios/tests/flight-check-in.test.ts` assert (b): the step is `"error"`, `isValid` is `true`, there are no errors. With (a) the flight walkthrough and test change; with (b) the four schema steps are rewritten and lose their markers.
+
+**Reviewer's recommendation (not a decision):** (a). Publish the failed verdict in the state, `isValid: false` with the general error that `validate()` already returns, and keep the exception itself in `onError`. The state and the return value of one call should not disagree.
+
+### 6. A machine that stays busy after `reset()` (FINDING-35)
+
+After a `reset()`, `cancel()` or `restore()` superseded a navigation, the machine refuses every move as "busy" until the abandoned call's own code returns, while a binding shows no busy flag and `onError` hears nothing.
+
+- **(a) The reset frees the machine** (`isTransitioning` is released; the generation check already keeps the abandoned call from writing).
+- **(b) The machine stays busy and says so**: a flag stays on until the abandoned call has returned.
+
+**Encoded: neither; today's behaviour is asserted as it is**, without a marker, in `flight-check-in / session-timeout-during-lookup` (after the reset a `next` is `refused` with no banner and `loading.isNavigating: false`) and in the dedicated test of the scenario (`reason: "busy"`, `machine.isBusy === true`). With (a) that step fails on the day of the fix and becomes a plain `next` to the passenger step. With (b) every expectation `loading: { isNavigating: false }` right after a reset during a pending action changes: the probe `superseded-navigation`, `loan-application / reset-while-scoring`, the `reset-while-…` walkthroughs of `flight-check-in`, and the headless `isBusy: true` next to them stays.
+
+**Reviewer's recommendation (not a decision):** (a). Release the lock of the old generation at once, and let each operation own its own lock, so that an abandoned call that returns late cannot release, or keep, the lock of the session after it. With (a) the five steps and the dedicated test listed under FINDING-35 change on the day of the fix.
+
+### 7. A second `cancel()`, and a `reset()`, while a cancel is pending (FINDING-23)
+
+- A second `cancel()`: **(a) joins the first** (returns its promise), or **(b) is refused**.
+- A `reset()` during a pending cancel: today it resets at once, and whatever is typed afterwards is wiped when the cancel finishes. This follows the documented order ("awaits the handler, then resets") and **may be intended**.
+
+**Encoded: (a)** for the second cancel: `workspace-onboarding / cancel-twice` awaits both as "went through" and marks only the number of discard requests. With (b) that `await` needs `refused: true`. The `reset` case is asserted as it is in `reset-while-cancelling`; if a fix makes the cancel hold the busy lock, that walkthrough changes with it. `finish-while-cancelling` expects the Finish during a pending cancel to be `refused`; a fix that queues it instead needs another expectation.
+
+**Reviewer's recommendation (not a decision):** a repeated `cancel()` joins the first (a). An explicit `reset()` supersedes the pending clean-up of a cancel, so that nothing typed after the reset is wiped when the cancel finishes; that changes `reset-while-cancelling`, which asserts today's wipe. Finish is refused while a cancel owns the session, which is what `finish-while-cancelling` expects.
+
+### 8. 100% on a finished wizard (FINDING-16, and FINDING-15)
+
+- **(a) Behaviour**: a completed wizard reports 100, as three texts promise.
+- **(b) Docs**: the percentage counts steps left by `goNext()`, and a wizard that ended early or after a jump keeps what it had reached.
+
+**Encoded: (a)**, in six steps that assert `progress: 100`. With (a) the markers go. With (b) each of the six expectations becomes the number its marker announces today (25, 50, 40, 50, 75, 25) and the markers go. FINDING-15 is separate: its two steps also expect the closed steps to be `"skipped"`, which (a) alone does not give.
+
+**Reviewer's recommendation (not a decision):** (a): `percentage` is 100 on a completed wizard, as documented. Keep the raw counts meaningful (`completedSteps` stays the number of steps that were completed, it is not forced up to `enabledSteps`), and refresh the guards on completion as a separate change (FINDING-15).
+
+### 9. What `restore()` does to the validation state (FINDING-27)
+
+- **(a) The snapshot's `isValid` and `validationErrors` come back as they were stored.**
+- **(b) The restored step is validated, as today, and the API reference and the persistence recipe say so** (with the event count corrected to two).
+
+**Encoded: (a)**, in `job-application / reload-mid-flow` (`isValid: true`, `errors: []` after the reload) and in a pin of `server-draft` (`expectKnownMismatch`). With (b) that step expects the two errors and `isValid: false`, and the test is rewritten. The other reloads of the catalog happen on valid steps or do not assert `errors`.
+
+**Reviewer's recommendation (not a decision):** (a): `restore()` preserves the serialized validation state, and revalidation is something an application asks for, with `validate()` after the restore or an option of `restore()`. The validation in `restore()` is deliberate code ("FIX 11" in its source, against a stale `isValid: true` on invalid data), so (a) removes a behaviour somebody wanted: the option keeps it available.
+
+### 10. The result of a superseded `validate()` (FINDING-25)
+
+**(a)** the documented `{ valid: false, errors: { general: "Validation error occurred" } }`, or **(b)** the validator's own result, unwritten, with the sentence in `defining-wizards.md` changed. **Encoded: (a)**, in one pin (`expectKnownMismatch` in `scenarios/tests/flight-check-in.test.ts`). With (b) the test is rewritten.
+
+**Reviewer's recommendation (not a decision):** (a): return the documented superseded result, and return it consistently for a reset, a cancel and a restore.
+
+### 11. What a second `validateAll({ updateStatuses: true })` does to an `"error"` mark (FINDING-32)
+
+**(a)** it takes the mark off every step it found valid or disabled, or **(b)** the option only ever adds marks, documented. **Encoded: (a), narrowly**: one step expects the *current* step to be `"active"` again, the one case with an exact expectation. What status another step gets back (`"visited"`, `"pristine"`, `"skipped"`) is not encoded anywhere, and `product-configurator / trade-in-joins-the-review` asserts the disabled-step form as it is.
+
+**Reviewer's recommendation (not a decision):** (a), narrowed to what the option owns: clear an `"error"` mark that a validation put there when the step now passes or has become disabled, and give the step back the status it had underneath (`"completed"`, `"visited"`, `"pristine"`, `"skipped"`), not a fixed one. A mark that `setStepStatus()` put there is the application's.
+
+### 12. Vetoed and superseded moves in a binding (FINDING-2, FINDING-3)
+
+**(a)** a binding resolves `false` for a move that was vetoed or superseded, or **(b)** `true` stays and the guides add both to the documented cases. **Encoded: (a)**, as `dropped: true` on 31 steps with markers for the `dom` environment. With (b) `dropped` loses its meaning for the runners: the interpreter's rule for it changes in one place (`judge()` in `run-walkthrough.ts`) and the markers go. The vanilla runner's `moved()` helper follows whichever is chosen.
+
+**Reviewer's recommendation (not a decision):** (a): `false` for a veto and for a supersession, and by way of an explicit outcome that the core returns to the wrapper (moved, vetoed, superseded, refused), not by comparing `currentStepId` before and after.
+
+### 13. A wizard that is destroyed while it submits (FINDING-34)
+
+**(a)** every await of a navigation, a submit and a validation treats "destroyed" like "superseded", or **(b)** a submit that has reached `definition.onComplete` is allowed to finish and is stopped only before it (after the validator, after `onSubmit`). The author leaves this open. **Encoded: (a)**, since the closing pass: five pins expect a destroyed machine to do nothing more (no `onComplete`, not completed, no move, no data), one of them through actions a React component kept. With (b) the pin for the race (`destroy()` while `submit()` validates) keeps its expectation, because (b) still stops after the validator; a submit that had already reached `onComplete` is not pinned by anything.
+
+**Reviewer's recommendation (not a decision):** destruction is terminal: for every call made after it, and for the continuations of calls that were in flight (after each await, as the lazy-load sites already do). Document that a request the wizard had already dispatched may still complete on the server: the wizard can stop itself, not the network.
+
+### 14. Which failed loads clear a stored draft (FINDING-26)
+
+The suggested fix clears the record when `load()` throws a `WizardRestoreError` and for no other error. **Encoded: exactly that**: `job-application / corrupt-draft` expects the non-JSON record to be gone, and `server-draft / load-fails` expects a draft on a server to survive a failed GET. A fix that clears on every load error breaks the second.
+
+**Reviewer's recommendation (not a decision):** exactly that. Clear only bytes that are known to be corrupt; keep a draft through an offline, an authorization or any other transient failure of the load.
+
+### 15. A late error of a superseded operation (FINDING-22)
+
+**(a)** silent: the promise resolves, nobody is told, as for a superseded validator; or **(b)** reported, but against the session it belongs to. **Encoded: (a)** (`dropped: true`, `banner: null`). With (b) the four steps need a new expectation and a way to see the report.
+
+**Reviewer's recommendation (not a decision):** both, by audience. The current UI state hears nothing of a stale session (a), and diagnostics may still get the error, with the context it came from: the step, the data and the session of the operation that failed, not those of the session that replaced it.
+
+### 16. When a wizard is ready (FINDING-4)
+
+Nothing says when the first step has been entered: after the constructor, after a `reset()`, after a `cancel()`, after a `restore()`. The library has no flag and no promise for it, and the bindings report nothing when the entry ends.
+
+- **(a) A flag**: `isEntering`, or `isNavigating` turned on for the entry of the initial step, in the machine and in the loading slice.
+- **(b) A promise**: `machine.ready`, as the persistence plugin has one for its restore.
+- **(c) Documented as it is**: the first step is shown before its `onEnter` has ended, and an application that needs to know tracks it in its own `onEnter`.
+
+**Encoded: nothing.** No step asserts a flag that does not exist. The harness works around the gap for every scenario (`trackWork()`), and two rules for scenario authors follow from it: the options of the first step must not depend on its own `onEnter`, and nothing is asserted about a wizard while it is built. With (a) or (b) the probe `gated-entry` and `server-draft / draft-arrives-late` get a real expectation in place of `busy: ["onEnter:…"]` alone. The reviewer named this decision as missing and gave no recommendation.
+
+### 17. Where a nested schema issue goes (FINDING-13)
+
+`createStandardSchemaValidator` files an issue under the first segment of its path, so `address.city` and `address.zip` share the key `address`. What the default should be, and what `mapIssueToField` may override:
+
+- **(a) The first segment**, as today, documented, with the messages of one key preserved (item 3).
+- **(b) The dotted path** (`"address.city"`), which a form library can map onto its fields.
+- Either way: does a `mapIssueToField` that returns `undefined` drop the issue, or fall back to the default?
+
+**Encoded: nothing to rewrite.** Plain tests in `scenarios/tests/schema-registration.test.ts` state today's mapping (seven issues under four keys) and change with (b). The harness cannot fill a nested property, so no walkthrough has a nested object. The reviewer named this decision as missing and gave no recommendation.
+
+### 18. A plugin object across an overlapping teardown and start (FINDING-29, FINDING-36)
+
+A binding cannot await `destroy()` in the cleanup of an effect, so the next wizard is built while the teardown of the last one is still under way. What the library promises there:
+
+- **Shared plugin objects** (FINDING-29): is a plugin object allowed to serve two machines in a row, as the plugin guide's module-level `const plugins = [...]` suggests? If yes, in which order does it see `destroy` and the next `onInit`, and does that hold for a `destroy()` that returns a promise?
+- **One plugin per wizard over a shared resource** (FINDING-36): must a teardown have reached the resource (the storage) before the next wizard reads it? Either `destroy()` does its last write synchronously where the adapter is synchronous, or the next load waits for the write that is pending for the same key.
+
+**Encoded:** for FINDING-29 the documented `onInit`, `destroy`, `onInit` for every plugin (two pins and one marked step). For FINDING-36 that the second wizard finds the draft (two pins). A decision that a plugin object belongs to one wizard only turns FINDING-29 into a documentation fix and leaves FINDING-36 as it is. The reviewer named this decision as missing and gave no recommendation.
+
+### 19. The order of data notifications when a listener writes (FINDING-30)
+
+`onDataChange` may write data, which is how a dependent field is kept. The machine then notifies depth-first: the plugins and the watchers hear the inner write before the outer one, and the last notification carries data that is already out of date.
+
+- **(a) In the order of the writes**: a write made inside a notification is queued and delivered after the notification that is under way, so every listener hears the changes in the order they were made and the last one carries the settled data.
+- **(b) One notification per settled change**: the chain is coalesced, and listeners hear the first "before" and the last "after" once.
+- **(c) As today, documented**: a listener reads `machine.snapshot` and ignores the arguments.
+
+**Encoded: (a)**, in `price-calculator / plugin-hears-every-change` (two marked steps) and two pins for the field watchers. With (b) the expected lists shrink to one entry per edit and both are rewritten. The reviewer named this decision as missing and gave no recommendation.
+
+### 20. A step whose `onEnter` failed, before the retry (FINDING-21)
+
+Whatever item 2 decides, there is a moment after the failure in which the user can act. May they fill the target step, press Next on it, go Back from it?
+
+- With a **rollback** (item 2 (a)) the question is about the source step: the wizard is back there, `onLeave` of the source has run, and a second Next runs the validator, `onSubmit` and `onLeave` again.
+- With **the move standing** (item 2 (b)) the question is about the target: it is shown without what its `onEnter` was to load. Is it interactive, is Next refused until a retry of the entry succeeded, and how does an application ask for that retry (there is no `reenter()`)?
+
+**Encoded:** the rollback, and nothing about the interval: after the two marked steps the walkthroughs return with a `goTo` that is a no-op wherever the wizard is. The hand-written React example had to invent the rest (it keeps "the step that failed to enter" in a ref and offers its own retry). The reviewer named this decision as missing and gave no recommendation.
+
+### 21. How a plugin learns of a restore (FINDING-28)
+
+`restore()` dispatches no plugin hook, and `onReset` carries no argument, so the analytics plugin cannot tell where the wizard is after either, and what it reports depends on whether it was registered before or after the persistence plugin.
+
+- **(a) A hook**: `onRestore(state)` for every plugin, dispatched by `restore()` whoever called it.
+- **(b) The plugin reads the machine**: on every hook it gets, the analytics plugin takes `snapshot.currentStepId` for the truth and corrects itself.
+- **(c) An order**: documented, "persistence first", with the reset case fixed separately.
+
+**Encoded:** the result, not the mechanism: `onboarding-funnel / resumed-session` expects the report to be on the wizard's step after the reload and after the reset, with the persistence plugin registered first. No walkthrough has the other order. The acceptance tests a fix needs are four: each order, after a restore and after a reset. The reviewer named this decision as missing and gave no recommendation.
+
+## Proposed fix order
+
+The reviewer's order, grouped by root cause, so that one change to the core does not have to be made three times. It was checked against the code; where that check added something, the item says so in a note.
+
+1. **Destruction, cancellation and supersession around side effects**: 34, 23, 35, 22. One mechanism decides whether a continuation may still act: the generation counter, the `isTransitioning` lock and `isDestroyed`. Today `destroy()` does not bump the generation and is checked at the load sites only (34), `cancel()` takes no lock (23), `reset()` does not release the one it supersedes (35), and the error of an abandoned operation is reported into the session after it (22). Decisions 6, 7, 13 and 15 first.
+2. **Coherent validation and submission**: 8, 6, 7, 10, 25, then 9 after decision 5. All of them are in `runValidation()` and its callers. The fix tracks four things separately that one generation number stands for today: the operation, the step it was started on, the session, and a revision of the data. *Note:* 10 is the same shape in miniature, one field of the machine (`validateAlreadyReported`) written by every validation in flight; it should become part of the result of the call in this change, not a patch of its own.
+3. **Speculative promise handling**: 5. `resolveNextStepSync()` and `evaluateGuardSync()` drop the promise of a resolver or a guard they only wanted to peek at. *Note:* the two pins on bare machines are the only tests that can see the fix; no walkthrough changes, because the harness handles those promises itself.
+4. **Plugin ownership across teardown and remount**: 29, 31, 36. `PluginHost.destroyAll()` empties its list first and then awaits one `destroy()` after the other. *Note:* 36 belongs to this group by its cause (a teardown that overlaps the next start, which a binding cannot await) and not by its fix: calling every `destroy()` synchronously repairs 29 and leaves 36, because the persistence plugin's own flush is asynchronous even over a synchronous adapter (`plugin.flush()` writes a microtask later). 36 needs a change in `plugins/persistence.ts` as well. Decision 18 first.
+5. **Navigation outcome and availability**: 2, 3, 21, 17, 18, 24. The bindings need the outcome of a navigation from the core (decision 12), not the mere fact that a promise fulfilled; 21 and 17 are about what the core commits and refuses; 18 and 24 are the slices of `WizardStateManager`. *Note:* what the loading slice should show during a cancel (24) follows from whether a cancel owns the session, which is group 1 (23): fix 24 after 23, not before.
+6. **Persistence and observer semantics**: 26, 28, 30, then 27 after decision 9. Decisions 14, 19 and 21 first.
+7. **Status and progress derivation**: 15, 19, 16, then 32 after decision 11. One function recalculates the skipped statuses and one computes the progress; 15 and 19 are two callers that do not ask the guards again (completion, `clearHistory()`).
+8. **Examples, types and small validator behaviour**: 20 first (a documented quick start that cannot finish), then 11, 33, 1, 14, and 12, 13 and 4 once decisions 3, 17 and 16 have given them a contract.
+
+Every fix removes the markers and replaces the pins of its findings. What else changes with it is in the next section.
+
+## Asserted as it is
+
+Assertions that state today's behaviour **without** a marker or a pin, in walkthroughs, dedicated tests, the probes and the tests of the React showcase. They are green today and turn red when the finding named is fixed (or when its decision goes the other way), so each fix has to visit them. One list per finding; a finding that is not listed has none. The workarounds of the hand-written React examples (`examples/react-examples/src/showcase`) are listed with them, because they are removed with the fix.
+
+| Finding | Asserted as it is, without a marker | Workarounds in the React showcase |
+|---|---|---|
+| 2, 3 | Nothing in a walkthrough. The `moved()` helper of the vanilla reference runner (`scenarios/tests/fixtures/vanilla-runner.ts`) copies the bindings' `true` on purpose and changes with them, or its own marked steps start to pass. | none |
+| 4 | Probe `gated-entry` (`busy: ["onEnter:intro"]` with every flag off) and `server-draft / draft-arrives-late`: the state of things. They get a real expectation with decision 16 (a) or (b). | none |
+| 8 | `flight-check-in / edit-during-lookup`, `eligibility-screener / answer-changed-while-rules-load`, `paywall-step / untick-during-licence-check` assert that the later data is committed; `eligibility-screener / rules-arrive-for-an-old-answer` is to be checked with them. Showcase tests: "nothing can be changed while … is on its way" in `showcase-appointment-booking.test.tsx`, `showcase-checkout.test.tsx` and `showcase-job-application.test.tsx`. | `shared/use-field.ts` (two places): every input is disabled while `isNavigating` or `isSubmitting` is on. |
+| 9 | `flight-check-in / lookup-timeout` (the step is `"error"`, `isValid: true`, no errors) and `scenarios/tests/flight-check-in.test.ts`, "rejects with a validation error and leaves isValid as it was". | none |
+| 13 | `scenarios/tests/schema-registration.test.ts`: the default mapping of nested issue paths (seven issues under four keys). | none |
+| 17 | Nothing unmarked in the catalog. | `checkout/index.tsx`, `appointment-booking/index.tsx`, `job-application/index.tsx`, `product-configurator/index.tsx`: each takes Back away on a completed wizard. |
+| 19 | `scenarios/tests/review-and-edit.test.ts`, "what clearHistory() leaves of the skipped step is put right by the next navigation" (`"pristine"`, all five steps enabled). | none |
+| 21 | Nothing unmarked in the catalog. Showcase test `showcase-appointment-booking.test.tsx` covers the example's own retry. | `appointment-booking/use-booking-navigation.ts` (the step that failed to enter is kept in a ref, a move that failed there is retried by hand), `appointment-booking/index.tsx`, `appointment-booking/navigation-bar.tsx` (no Next on a step that failed to load). |
+| 23 | `workspace-onboarding / reset-while-cancelling`: a `reset()` during a pending cancel resets at once, and what is typed afterwards is wiped when the cancel finishes. `finish-while-cancelling` expects `refused`, which a fix that queues the Finish does not give. | none |
+| 26 | `scenarios/tests/job-application.test.ts`, "fails again on every page load while the record stays (FINDING-26)". Showcase test "starts clean over a draft that cannot be read, and removes it". | `job-application/draft-tracker.ts`: the example removes the unreadable record itself. |
+| 27 | Showcase test "asks before it continues a draft after a reload" (`showcase-job-application.test.tsx`): "the restored step was validated behind the user's back". | `job-application/wizard.ts` and `job-application/index.tsx` (`ErrorsShown`): the errors of a restored step are hidden until the user has tried to leave it. |
+| 29 | `scenarios/tests/onboarding-funnel.test.ts`, "destroys the plugins of the first machine after the second one initialised them (FINDING-29)": the whole order of the calls. In the catalog itself, two scenarios register their persistence plugin last because of it (`paywall-step/plugins.ts`, `price-calculator/index.ts`); the README rule that says so goes with the fix. | none |
+| 32 | `product-configurator / trade-in-joins-the-review`: a step that has become disabled keeps the `"error"` mark of the review before, until the wizard navigates. | `product-configurator/index.tsx`: the review does not let `validateAll()` mark the steps; the stepper draws its marks from the summary. |
+| 34 | `scenarios/tests/nested-wizard.test.ts`: `expect(outcome).toBe("resolved")` after `submit()` on a destroyed machine (a fix that rejects changes that line), and the host's own guard `machine !== inner`, which every application needs today and none after the fix. | none |
+| 35 | Headless `isBusy: true` right after a reset or a cancel that superseded a pending action: `flight-check-in / session-timeout-during-lookup` (step 3, and the `next` after it that is `refused` with no banner and no request), `reset-while-storing-document` (step 6), `reset-while-issuing` (step 11), `cancel-outruns-seat-check` (step 7), `workspace-onboarding / reset-during-save` (step 3). `scenarios/tests/flight-check-in.test.ts`, "resolves the abandoned goNext() and keeps the machine busy until then": `isBusy` is `true`, the next `goNext()` rejects with reason `"busy"`. Under decision 6 (b) instead: every `loading: { isNavigating: false }` right after such a reset. | none |
+
+### Documented or undocumented behaviour that is no finding
+
+Each of these walkthroughs states behaviour without a marker, so it turns red if the behaviour is changed for another reason:
+
+| Behaviour | Asserted by |
+|---|---|
+| `goPrevious()` can land on the step it started from, firing `leave` and `enter` for the same step | `support-triage / back-to-the-same-step`, `skip-logic-survey / answer-changed-mid-survey` |
+| `events.onCancel` is not fired when `definition.onCancel` threw | `workspace-onboarding / cancel-fails` (headless `events`) |
+| The `onSubmit` event is fired only for a step that has an `onSubmit` handler | the `events` of `eligibility-screener` and `support-triage` |
+| `goTo()` validates the step it leaves and never submits it; the step becomes `"visited"` | `identity-verification / step-list-skips-the-checks`, `payment-confirmation / amount-changed-after-confirmation`, `feedback-form / two-form-level-errors` |
+| An aborted signal refuses every navigation without `onError`; `validate()` and `validateAll()` reject | `identity-verification / session-expires` |
+| A draft that arrives late is dropped and then overwritten by what was typed | `server-draft / typing-before-the-draft-arrives` |
+| A reload during `onComplete` leads to a second submission | `job-application / reload-during-submit` |
+| 100% on a wizard that is not finished | `loan-application` (five walkthroughs), `appointment-booking / new-date-new-times` |
+
+## API friction
+
+Not bugs. Things the author of the four hand-written React examples (`examples/react-examples/src/showcase`) had to work around, reported by that author. "Verified" means checked for this log on 2026-12-02 against the built packages or the sources; the rest is as reported.
+
+| What is missing or awkward | What an application does today | Checked |
+|---|---|---|
+| **`isLastStep` and `canGoNext` on a step whose next step is guarded by the current answer.** With the answer still empty the guarded step is closed, so the slice says `isLastStep: true` and `canGoNext: false`. The button of the docs then reads "Finish", and its `disabled={!canGoNext}` blocks the very click that would show "required". | Never disables Next; decides the label itself. | Verified with `createMachineAndManager`: a two-step wizard whose second step is `enabled: (d) => d.plan === "pro"` gives `{ canGoNext: false, isLastStep: true }` with `plan: ""`. The slice is also a task behind the machine: right after `updateField("plan", "pro")` it still says `isLastStep: true` while `snapshot.progress.isLastStep` is already `false`. |
+| **Nothing says "entering the next step", or where the wizard is going.** `isNavigating` is on for the validation, the `onLeave` and the `onEnter` alike. A `pendingStepId` would let a UI show the target with a spinner. | Shows one spinner for everything, or tracks the target in the application. | Verified: the loading slice has `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep` and nothing else. |
+| **No current step to read after `await goNext()`.** The action resolves a boolean; the step it arrived on is in the next render. | Reads the step in an effect, or compares in the next render. | Verified: `goNext()` resolves `true` / `false`, and no action of a binding returns or exposes the state (`getMachine()` exists on the manager only). |
+| **The persistence plugin has no `onSaved` and no `onCleared`**, so "saved" cannot be shown, and **no way to decline a restore** short of `restoreOnInit: false`. | Wraps the storage to see the writes; restores always and asks afterwards, resetting on "discard". | Verified: the configuration has `beforeSave`, `onRestored`, `onRestoreSkipped`, `onRestoreError`, `onSaveError` and no other callback. |
+| **`WizardProvider.onDataChange` cannot reach the actions.** It is a prop of the provider, so it is defined above it, where `useWizardActions()` does not work; a dependent field needs `updateData`. | Does without the provider where a field depends on another: one `useWizard()` at the top, passed down as a prop (`appointment-booking/index.tsx`, `product-configurator/index.tsx`). | Verified by the signature `(prevData, nextData, changedFields)`: no actions, no machine. |
+| **The provider hooks expose neither the definition nor the context.** `useWizardData()` gives the current step's definition (`currentStep`) and nothing else of either. | Imports the definition and builds the context in the module that renders the provider, and hands on what a child needs. | As reported; that `useWizardData()` returns `currentStep` is checked in use (`job-application/index.tsx`). |
+| **`availableSteps` is `[]` on the first render and `canGoPrevious` is stale for a tick.** | Renders the step list from the definition until the slice has arrived. | Verified: the first navigation snapshot of a new manager has `availableSteps: []`; on a wizard restored onto its second step it also has `canGoPrevious: false`, and `true` a task later. Related to FINDING-18. |
+| **Validation errors cannot be cleared, and a single field cannot be validated on change.** An error stays next to a field that has been corrected until the next Next. | Hides an error itself once its field has changed (`shared/use-field.ts`). | Verified: the actions are `updateData`, `setData`, `updateField`, `validate`, `validateAll`, `canSubmit`, `submit`, `reset`, `cancel`, `serialize`, `restore`, `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `preloadStep`. |
+| **`useWizardField(wizard, field)` returns a new setter whenever the wizard changes.** | Wraps it, or uses the provider form of the hook. | Verified in the source (`packages/react/src/use-wizard-granular.tsx`), not by a test: the setter is `useCallback(…, [wizard, field])`, and `useWizard()` returns a new object whenever any slice changes, so on every keystroke. It is not "every render": a render with an unchanged wizard keeps the setter. The provider form depends on `updateField` and is stable. |
+
+## Findings
+
+In the order of their ids. The triage table above is the order of importance.
+
+---
+
+## FINDING-1: `WizardData` JSDoc promises that an interface works
+
+**Found in:** stage 1.1, while typing the scenario contract. No walkthrough is affected.
+
+**What I did.** Declared scenario data as an `interface` and passed it to the library, as the JSDoc of `WizardData` in `packages/core/src/types/base.ts` shows:
+
+```ts
+/**
+ * Any object type with string keys is allowed - no need to extend Record<string, unknown>.
+ *
+ * @example
+ * // Just define a regular interface - it works!
+ * interface MyFormData {
+ *   name: string;
+ *   email: string;
+ * }
+ */
+export type WizardData = { [key: string]: unknown };
+```
+
+**What happened.** The code does not compile:
+
+```
+error TS2344: Type 'MyFormData' does not satisfy the constraint 'WizardData'.
+  Index signature for type 'string' is missing in type 'MyFormData'.
+```
+
+**What I expected.** Either the example compiles, or the comment tells the reader to use a `type` alias or `extends Record<string, unknown>`.
+
+TypeScript gives an implicit index signature to a type alias of an object literal type, and not to an interface. The repository already works around this in two ways: `examples/solid-examples/src/wizard/types.ts` uses a type alias and explains why, and `examples/react-examples/src/state-persistence-example.tsx` uses `interface CheckoutData extends Record<string, unknown>`. `AGENTS.md` says wizard data must extend `Record<string, unknown>`. Only the JSDoc says otherwise.
+
+**Reproduction.**
+
+```ts
+import { createWizard } from "@wizardkit/core";
+
+interface MyFormData {
+	name: string;
+	email: string;
+}
+
+createWizard<MyFormData>("signup"); // TS2344
+```
+
+Replacing `interface MyFormData { … }` with `type MyFormData = { … }` compiles.
+
+**Effect on the catalog.** Scenario data types are type aliases. The README of `examples/scenarios` states the rule.
+
+**Suggested fix.** Correct the JSDoc example to a type alias and name the `extends Record<string, unknown>` alternative for interfaces.
+
+**Verified.** Re-checked on 2026-12-02 with `tsc --noEmit` in `examples/scenarios`: `error TS2344: Type 'MyFormData' does not satisfy the constraint 'WizardData'. Index signature for type 'string' is missing in type 'MyFormData'.` The context helper types have the same defect, see FINDING-33.
+
+---
+
+## FINDING-2: a binding's navigation resolves `true` after a plugin veto
+
+**Found in:** stage 1.2, while writing the runner probe (`examples/scenarios/src/testing/probe-scenario.ts`). The two vetoed moves of the probe walkthrough `plugin-veto` carry the `knownIssue` marker.
+
+**What I did.** Registered a plugin whose `beforeTransition` returns `false` and called the binding's `goNext()`.
+
+**What happened.** The promise resolved `true`. The wizard stayed on its step. `onError` was not called.
+
+**What I expected.** `false`. The JSDoc of `WizardBindingActions.goNext` in `packages/state/src/actions.ts` says:
+
+> It resolves `true` when the wizard moved (or completed) and `false` when it did not
+
+The React, Vue, Svelte and Solid integration guides and `migrating-to-v2.md` repeat that sentence. None of them lists a veto among the cases. An app that follows the guide (`if (await goNext()) { /* the wizard moved */ }`) takes a vetoed move for a completed one.
+
+The plugin guide (`packages/docs/guide/plugins.md`, "Veto Semantics") says that a vetoed navigation "resolves rather than rejects". That sentence describes `WizardMachine`, whose methods return `Promise<void>`, and it is correct there. The two texts do not contradict each other: a veto can be silent (no error) and still be reported as a move that was not made. The binding wrapper loses the difference, because it maps "the machine's promise resolved" to `true`:
+
+```ts
+// packages/state/src/actions.ts
+const settled = (operation: Promise<void>): Promise<boolean> =>
+	operation.then(
+		() => true,
+		() => false,
+	);
+```
+
+**Reproduction.** Against the built packages, from `packages/react`:
+
+```ts
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const definition = createWizard("veto")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) => step)
+	.build();
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: {},
+	getCallbacks: () => ({}),
+	plugins: [{ name: "veto", beforeTransition: () => false }],
+});
+const actions = createWizardActions(manager, () => {});
+
+console.log(await actions.goNext()); // true
+console.log(manager.getMachine().snapshot.currentStepId); // "a"
+```
+
+The same holds for `goPrevious()`, `goTo()`, `goBack()` and `goToStep()`: they share `settled()`.
+
+**Effect on the catalog.** A walkthrough states a vetoed move with `dropped: true`:
+
+```ts
+{ do: "next", dropped: true, expect: { step: "form", banner: null } }
+```
+
+`dropped` is the one ending that differs between the environments. On `WizardMachine` the call must resolve, as the plugin guide says. In a runner the binding must report a move that was not made, which is `false`. The step also asserts what is true everywhere: the wizard stays, and no banner and no validation error appear.
+
+The probe walkthrough `plugin-veto` does this for `goNext()` and for `goTo()`. Both steps carry the marker shown at the top of this document, limited to the runners. They fail as announced in all five runners and in the vanilla reference runner, which adapts `WizardMachine` the way the bindings do. Headless the marker does nothing and the steps pass.
+
+Scenario 18 (`paywall-step`) confirms it for a real plugin: ten vetoed moves in seven walkthroughs carry the marker (`paywall-blocks-next`, `paywall-blocks-back`, `paywall-blocks-goto`, `licence-check-double-click`, `downgrade-during-licence-check`, `reload-destroys-the-plugins`, `crm-fails-on-init`), for `goNext()`, `goPrevious()` and `goTo()`, with a synchronous veto and with one that comes after an asynchronous licence check. `paywall-blocks-next` also shows what a veto does not undo: each vetoed Next has validated the step and run its `onSubmit` (the draft is saved once per click).
+
+The workaround for the missing sub-wizard (`nested-wizard`) meets it from another side: an outer wizard cannot hold back a move while the inner one submits by vetoing it, because the binding would report the vetoed move as made.
+
+**Suggested fix.** Either make the bindings resolve `false` when the move was vetoed (the machine has to tell the wrapper, for example by returning whether the navigation was committed), or keep the behaviour and add the veto to the documented cases, with the advice to compare `currentStepId` when a plugin can veto. If the bindings change, remove the two markers. The vanilla runner in `examples/scenarios/tests/fixtures/vanilla-runner.ts` needs the same rule in its `moved()` helper, or its own two steps start to fail.
+
+**Verified.** Re-run on 2026-12-02 against the built packages: `true`, then `a`.
+
+---
+
+## FINDING-3: a binding's navigation resolves `true` after a reset superseded it
+
+**Found in:** stage 1.3, by the reviewer of the pilot. The probe walkthrough `superseded-navigation` (`examples/scenarios/src/testing/probe-async-scenario.ts`) carries the `knownIssue` marker.
+
+**What I did.** A two-step wizard whose first step has a validator that answers when the test says so. Called the binding's `goNext()`, waited until the validator was running, called `reset()`, then let the validator answer `{ valid: true }`.
+
+**Revised.** This entry used to hold two things. It keeps the first, the binding's result. The second, a machine that stays busy after the reset and refuses every move without a reason, has another cause and another fix and is **FINDING-35** now. Every marker that named FINDING-3 announces the result (`observed: { result: "ok" }`) and stays here; the unmarked assertions of the lock are listed under FINDING-35. The reproduction below shows both and was run again for the split: the output is unchanged.
+
+**What happened.** The promise of the superseded `goNext()` resolved `true`. The wizard was on its first step and not completed.
+
+**What I expected.** `false` from the superseded call, by the sentence quoted under finding 2: "`true` when the wizard moved (or completed) and `false` when it did not".
+
+The cause is the one of finding 2. `reset()` bumps the machine's generation, the abandoned transition notices it and returns without committing, so the promise of `machine.goNext()` fulfils. That is the documented behaviour of the machine: a superseded operation resumes as a silent no-op. `settled()` in `packages/state/src/actions.ts` maps "fulfilled" to `true`. No plugin is involved.
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`:
+
+```ts
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+let validationStarted;
+const started = new Promise((resolve) => (validationStarted = resolve));
+let answer;
+const definition = createWizard("superseded")
+	.step("a", (step) =>
+		step.next("b").validate(() => {
+			validationStarted();
+			return new Promise((resolve) => (answer = resolve));
+		}),
+	)
+	.step("b", (step) => step)
+	.build();
+const errors = [];
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: {},
+	getCallbacks: () => ({ onError: (error) => errors.push(error.message) }),
+});
+const actions = createWizardActions(manager, () => {});
+const machine = manager.getMachine();
+
+const moved = actions.goNext();
+await started;
+actions.reset();
+console.log(manager.getLoadingSnapshot().isNavigating, machine.isBusy); // false true (FINDING-35)
+console.log(await actions.goNext()); // false: "busy", and nobody is told (FINDING-35)
+answer({ valid: true });
+console.log(await moved); // true (this finding)
+console.log(machine.snapshot.currentStepId, machine.snapshot.isCompleted); // "a" false
+console.log(errors); // []
+```
+
+`cancel()` supersedes a navigation the same way. `goPrevious()`, `goTo()`, `goBack()`, `goToStep()` and `submit()` share `settled()`.
+
+**Effect on the catalog.** The probe walkthrough `superseded-navigation` starts `next` and leaves it pending, resets, opens the gate of the validator and collects the action with `{ do: "await", pending: "moving", dropped: true }`. The step is marked for the runners with `observed: { result: "ok" }`. Headless the call resolves, which is what `dropped` asks of the machine. The walkthrough also asserts `loading.isNavigating: false` after the reset, which is documented.
+
+It does not assert the silent refusal that follows the reset: that is FINDING-35.
+
+**Confirmed in many more places.** Nineteen steps in nineteen walkthroughs (eighteen of the catalog and one of the probe) carry the marker now, each for the runners with `observed: { result: "ok" }`. Between them they cover a `reset()` and a `cancel()` during every awaited part of a navigation and of `submit()`:
+
+| Superseded during | By `reset()` | By `cancel()` |
+|---|---|---|
+| a validator | `flight-check-in / session-timeout-during-lookup`, `stale-answers-do-not-leak`, `expired-session-lookup`; probe `superseded-navigation` | `flight-check-in / cancel-during-seat-check`, `cancel-outruns-seat-check` |
+| `onSubmit` | `flight-check-in / reset-while-holding-seat` | `flight-check-in / cancel-while-holding-seat` |
+| an async resolver | `loan-application / reset-while-scoring` | |
+| a plugin's async `beforeTransition` | `paywall-step / reset-during-licence-check` | |
+| `onLeave` | `flight-check-in / reset-while-storing-document`, `workspace-onboarding / reset-during-save` | |
+| the load of a lazy target | `fifty-steps / reset-while-loading` | |
+| the target's `onEnter` | `flight-check-in / reset-while-loading-seats` | `appointment-booking / cancel-while-reserving` |
+| `onComplete` inside `submit()` / `goNext()` | `flight-check-in / reset-while-issuing`, `payment-confirmation / reset-while-paying`, `eligibility-screener / reset-while-the-decision-is-saved` | `workspace-onboarding / cancel-during-create` |
+
+What the session after the reset is not told, in every one of them: no validation error, no "error" status, no banner (unless the abandoned hook rejects, which is FINDING-22), and no `onStepLeave` / `onSubmit` / `onStepEnter` / `onComplete` event of the abandoned navigation.
+
+**The request of the abandoned operation still goes out.** `reset()` and `cancel()` drop the wizard's interest in a request, not the request: the airline stores a travel document, holds a seat and issues a boarding pass for sessions that are over, and in `payment-confirmation / reset-while-paying` the capture goes through after the reset, so the wizard that paid is an empty form whose `submit()` said `true`. See "Requests that outlive the operation that sent them" under Observations.
+
+**Suggested fix.** The same as for finding 2, in the same place (`settled()` in `packages/state/src/actions.ts`): let the machine tell its caller whether a navigation was committed, and resolve `false` when it was vetoed or superseded. See decision 12.
+
+**Verified.** Re-run on 2026-12-02 against the built packages, and once more for the split: `false true`, `false`, `true`, `a false`, `[]`.
+
+---
+
+## FINDING-4: nothing says that the wizard is still entering its first step
+
+**Found in:** stage 1.3, while deciding when a walkthrough may look at a wizard. No step carries a marker: there is nothing to assert against, only something missing. The probe walkthrough `gated-entry` records the state of things.
+
+**Revised: a contract gap, not a defect.** Nothing in the documentation says what an application may know about the entry of the first step, so there is no promise this behaviour breaks. What is missing is a decision: decision 16 ("When a wizard is ready") lists the options. The evidence below stands as it was.
+
+**What I did.** Gave the first step an `onEnter` that takes time (it loads something) and looked at the wizard while it ran: right after the wizard was built, and again after `reset()`.
+
+**What happened.** Nothing told the two moments apart from a wizard at rest. `loading.isValidating`, `isSubmitting`, `isNavigating` and `isLoadingStep` were `false`, and so was `machine.isBusy`. The only sign is that `onStepEnter` has not fired yet.
+
+**What I expected.** A flag a UI can show a spinner from, as `isNavigating` is for the `onEnter` of every other step. The first step is entered by `initializeFirstStep()`, which is fire-and-forget and holds no flag. The same is true of two more pieces of background work:
+
+- `restore()` validates the restored step with `void this.validate()`. `isValidating` is only raised by the binding's own `validate()` action.
+- The bindings derive `canGoNext`, `canGoPrevious`, `isLastStep` and `availableSteps` asynchronously (`WizardStateManager.computeNavigationStateAsync()`), and nothing says whether the values on screen are the settled ones.
+
+A UI can build the missing flag for the entry from `onStepEnter`, `onReset` and `onError`. That breaks with `restore()`, which supersedes a pending entry silently: `onEnter` has been called, `onStepEnter` never fires, and no other event takes its place. The persistence plugin restores in `onInit`, that is, exactly while the first step is being entered. A "loading" indicator built on `onStepEnter` would spin forever after a page reload with a stored draft.
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`:
+
+```ts
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager } from "@wizardkit/state";
+
+let finishEntering;
+const definition = createWizard("entering")
+	.step("a", (step) =>
+		step.next("b").onEnter(() => new Promise((resolve) => (finishEntering = resolve))),
+	)
+	.step("b", (step) => step)
+	.build();
+const events = [];
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: {},
+	getCallbacks: () => ({ onStepEnter: (stepId) => events.push(`enter:${stepId}`) }),
+});
+const machine = manager.getMachine();
+const look = () =>
+	console.log(JSON.stringify(manager.getLoadingSnapshot()), machine.isBusy, events);
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+await tick();
+look(); // every flag false, isBusy false, [] : onEnter is still running
+finishEntering();
+await tick();
+look(); // the same flags, ["enter:a"]
+
+machine.reset();
+await tick();
+look(); // the same flags again while onEnter runs for the second time
+```
+
+And the entry that `restore()` drops:
+
+```ts
+// …the same wizard, built with initialData: { name: "" }…
+
+// What the persistence plugin does in onInit when a draft is stored.
+machine.restore({ ...machine.serialize(), data: { name: "Ada" } });
+finishEntering();
+await tick();
+console.log(events); // []: onEnter ran, and onStepEnter never fires
+```
+
+**Effect on the catalog.** A walkthrough may only look at a wizard that has stopped working, and the library cannot say when that is. The harness therefore does not ask the library alone. It wraps every function of a scenario's definition (`examples/scenarios/src/work.ts`) and counts a function as running from the moment it returns a promise until that promise settles. A wizard is idle when no action is unsettled, none of the scenario's code is running and the library's own flags are off. This covers the entry, the validation after `restore()` and the navigation slice, and it does not depend on `onStepEnter`.
+
+The wrapper observes: it returns what the function returned, the promise itself and not a copy, so a synchronous guard stays synchronous and the library's timing is unchanged. The one exception is the loader of a lazy step, whose result has to be wrapped as well.
+
+The rule has a blind spot, which is why this is a finding and not only a harness detail: work the library waits for that is not code of the definition. The asynchronous `load()` of a persistence adapter is the case in the catalog. A walkthrough has to state such a condition itself, with `expect.fixture`.
+
+The probe walkthrough `gated-entry` asserts the state of things: with the entry pending, `busy` is `["onEnter:intro"]`, the four loading flags are `false` in every runner and `isBusy` is `false` headless. If the library gains a flag, that step fails and says which one.
+
+**Suggested fix.** Hold a flag while `initializeFirstStep()` runs: `isNavigating` would do, or a new `isEntering`. Raise `isValidating` for the validation `restore()` starts. For the dropped entry, either enter the restored step, or document that `restore()` cancels the pending entry and fire an event a UI can react to.
+
+**More of the same gap.** `server-draft / draft-arrives-late` asserts that `isBusy` and the four loading flags are off while the asynchronous `load()` of a persistence adapter is pending. With such an adapter a draft that arrives after the user has typed is dropped as `"stale"`, and the save that was held back during the load then overwrites the stored draft with the few characters typed (`server-draft / typing-before-the-draft-arrives`). The guide's advice (`await plugin.ready` before enabling interaction) is the only protection, and nothing in a binding's state says that a draft is on its way.
+
+**Verified.** Re-run on 2026-12-02 against the built packages: all four flags `false` and `isBusy` `false` on every look; `[]` for the entry that `restore()` drops.
+
+---
+
+## FINDING-5: a rejecting async resolver or guard is an unhandled rejection on every state change
+
+**Found in:** stage 1.3, while walking the catalog for scenario 12 (`payment-confirmation`, "throwing resolver"). Extended to guards by author B (`insurance-quote`). No walkthrough step can carry a marker: an unhandled rejection is not a mismatch of a step.
+
+**Revised: the trigger, stated precisely.** The rejection is dropped **when the synchronous progress calculation inspects a rejecting async transition or guard**, and that calculation runs when `machine.snapshot` is read for a state it has not been computed for yet. It is not "every state change":
+
+- a bare machine whose snapshot nobody reads has no unhandled rejection at all, whatever changes (`0` in the check below, and in `scenarios/tests/insurance-quote.test.ts`, "leaves nothing unhandled on a machine whose snapshot nobody reads");
+- one read of the snapshot after a change gives one; two more reads of the same state give none; a change and another read give one more;
+- the navigation that needs the answer (`goNext()`) awaits it and reports the failure, with nothing left unhandled.
+
+A binding reads the snapshot on every ordinary update, which is why an application sees one per keystroke. Checked on 2026-12-02 from `packages/state` with a three-step wizard whose second step has `nextResolver(async () => { throw … })`: no read `0`, one read `1`, two more reads of the same state `0`, a change and a read `1`, `goNext()` itself `0`.
+
+**What I did.** Gave a step an `async` `nextResolver` that throws, and changed a field while the wizard was on that step. Later the same with an `enabled` guard that rejects, on the step the current step leads to.
+
+**What happened.** Node reported an unhandled promise rejection with the resolver's error for every state change that is followed by a read of the snapshot. `onError` was not called. Vitest fails a run that has one, and Node exits with code 1 outside a test runner. A binding reads the snapshot itself on every state change, so there typing one character is enough.
+
+**What I expected.** Nothing at all until the wizard navigates. `goNext()` then reports the error through `onError` and rejects, which it does.
+
+`WizardMachine.snapshot` computes `progress`, and for `progress.isLastStep` it tries to resolve the next step synchronously (`resolveNextStepSync()` in `packages/core/src/machine/wizard-machine.ts`). It calls the resolver, sees a promise, answers "unknown" and lets the promise go. A resolver that throws synchronously is caught there and recorded; one that returns a rejected promise is not. The guard of the step the resolver leads to is called by the same code (`evaluateGuardSync()`) and dropped in the same way.
+
+**The original reproduction did not reproduce as written.** The script logged in stage 1.3 changed a field and never read `machine.snapshot`; its comment promised `1 []` after `updateField`. Re-run on 2026-12-02 it printed `0 []`, `0 []`, `0 ["The payment provider is down"]`: the progress is computed when the snapshot is read, and that script read nothing. The defect is real, the script was wrong about when it shows. The corrected script reads the snapshot, as any UI does, and also goes through the manager every binding wraps.
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`:
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const unhandled = [];
+process.on("unhandledRejection", (reason) => unhandled.push(reason.message));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const build = () =>
+	createWizard("resolver")
+		.step("a", (step) =>
+			step.nextResolver(async () => {
+				throw new Error("The payment provider is down");
+			}),
+		)
+		.step("b", (step) => step)
+		.build();
+
+// 1. The machine alone, as an application without a binding uses it.
+{
+	const errors = [];
+	const machine = new WizardMachine(build(), {}, { amount: 0 }, {
+		onError: (error) => errors.push(error.message),
+	});
+	await tick();
+	console.log("machine, built, nobody looked:   ", unhandled.length, errors);
+	machine.updateField("amount", 1);
+	await tick();
+	console.log("machine, a change, nobody looked:", unhandled.length, errors);
+	machine.snapshot; // what any UI does to render
+	await tick();
+	console.log("machine, one snapshot read:      ", unhandled.length, errors);
+	machine.updateField("amount", 2);
+	machine.snapshot;
+	await tick();
+	console.log("machine, a change and a read:    ", unhandled.length, errors);
+	await machine.goNext().catch(() => {});
+	await tick();
+	console.log("machine, goNext() refused:       ", unhandled.length, errors);
+}
+
+// 2. Through the manager every binding wraps: it reads the snapshot itself.
+{
+	unhandled.length = 0;
+	const errors = [];
+	const { manager } = createMachineAndManager({
+		definition: build(),
+		context: {},
+		initialData: { amount: 0 },
+		getCallbacks: () => ({ onError: (error) => errors.push(error.message) }),
+	});
+	const actions = createWizardActions(manager, () => {});
+	await tick();
+	console.log("binding, mounted:                ", unhandled.length, errors.length);
+	actions.updateField("amount", 1);
+	await tick();
+	console.log("binding, typed one character:    ", unhandled.length, errors.length);
+	actions.updateField("amount", 2);
+	actions.updateField("amount", 3);
+	await tick();
+	console.log("binding, typed two more:         ", unhandled.length, errors.length);
+}
+```
+
+```
+machine, built, nobody looked:    0 []
+machine, a change, nobody looked: 0 []
+machine, one snapshot read:       1 []
+machine, a change and a read:     2 []
+machine, goNext() refused:        2 [ 'The payment provider is down' ]
+binding, mounted:                 1 1
+binding, typed one character:     2 2
+binding, typed two more:          4 4
+```
+
+Without the `unhandledRejection` listener the script ends at the first snapshot read with the resolver's stack trace.
+
+**Guards.** The stage 1.3 entry said: "An `enabled` guard that rejects was tried, as a plain `async` function and built with `andGuards`: it is reported through `onError` and leaves no unhandled rejection." That holds while the guard is evaluated by a navigation or by `refreshGuardStatuses()`. It does not hold for the guard of the step the current step leads to, which `resolveNextStepSync()` calls too. And `andGuards`, `orGuards` and `notGuard` return an `async` function whatever their parts are, so a guard that throws synchronously inside a combinator rejects: the advice "throw synchronously" cannot be followed for it.
+
+```ts
+import { andGuards, createWizard, WizardMachine } from "@wizardkit/core";
+
+const unhandled = [];
+process.on("unhandledRejection", (reason) => unhandled.push(reason.message));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const rulesMissing = () => {
+	throw new Error("Underwriting rules are unavailable");
+};
+const run = async (label, guard) => {
+	unhandled.length = 0;
+	const errors = [];
+	const definition = createWizard("guard")
+		.step("a", (step) => step.next("b"))
+		.step("b", (step) => step.enabled(guard).next("c"))
+		.step("c", (step) => step)
+		.build();
+	const machine = new WizardMachine(definition, {}, { n: 0 }, {
+		onError: (error) => errors.push(error.message),
+	});
+	await tick();
+	console.log(label, "built:              unhandled", unhandled.length, "onError", errors.length);
+	machine.snapshot;
+	await tick();
+	console.log(label, "snapshot read:      unhandled", unhandled.length, "onError", errors.length);
+	machine.updateField("n", 1);
+	machine.snapshot;
+	await tick();
+	console.log(label, "change + snapshot:  unhandled", unhandled.length, "onError", errors.length);
+};
+await run("sync guard that throws |", rulesMissing);
+await run("andGuards(ok, throws)  |", andGuards(() => true, rulesMissing));
+await run("async guard that throws|", async () => rulesMissing());
+```
+
+```
+sync guard that throws | built:              unhandled 0 onError 1
+sync guard that throws | snapshot read:      unhandled 0 onError 2
+sync guard that throws | change + snapshot:  unhandled 0 onError 3
+andGuards(ok, throws)  | built:              unhandled 0 onError 1
+andGuards(ok, throws)  | snapshot read:      unhandled 1 onError 1
+andGuards(ok, throws)  | change + snapshot:  unhandled 2 onError 1
+async guard that throws| built:              unhandled 0 onError 1
+async guard that throws| snapshot read:      unhandled 1 onError 1
+async guard that throws| change + snapshot:  unhandled 2 onError 1
+```
+
+A binding reads the snapshot on every state change, so there every change on the step before the guarded one leaves one. The same wizard through `createMachineAndManager()`, with `andGuards(ok, throws)`, as author B measured it (not re-run by me in this form):
+
+```
+mounted:      unhandled 1 onError 2
+three changes: unhandled 4 onError 5
+```
+
+**The harness hides this finding from every walkthrough.** `trackWork()` (`examples/scenarios/src/work.ts`) observes every promise a function of the definition returns with `result.then(onDone, onDone)`, which is a rejection handler. The promise the machine drops is therefore handled, headless and in every runner, and the console stays quiet. Two walkthroughs have such code and pass everywhere: `payment-confirmation / no-acquirer-async-routing` (an `async` resolver that rejects) and `insurance-quote / rules-unavailable` (a guard that throws inside `andGuards(…, orGuards(…))`). An application has no such wrapper and gets the unhandled rejections of the scripts above from the same definitions. The stage 1.3 sentence "a scenario cannot have an `async` resolver that rejects: its walkthroughs would fail in every environment" was wrong for this reason.
+
+**Pinned by.** Two pins on bare machines built from the scenarios, each with the reasons of the rejections as the recorded value, so that a different count is a different result:
+
+- the resolver half, `examples/scenarios/tests/payment-confirmation.test.ts`, "FINDING-5: the rejections of the resolver that the progress calculation drops are unhandled": expected `[]`, observed two rejections with the resolver's message (one edit and one refused Next, two reads of a new state);
+- the guard half, new in the closing pass, `examples/scenarios/tests/insurance-quote.test.ts`, "FINDING-5: the rejections of the guard that the progress calculation drops are unhandled": the guard `andGuards(insuresLife, orGuards(reachesExamAge, smokes))` of `insurance-quote` with the underwriting rules unavailable, on a machine whose snapshot is read after every change, as a page does. Expected `[]`, observed three rejections with "The underwriting rules for life insurance are unavailable".
+
+Next to each: the same run through `trackWork()` leaves none, and for the guard the same run without a read of the snapshot leaves none either.
+
+**Suggested fix.** In `resolveNextStepSync()` and in `evaluateGuardSync()`, attach a no-op rejection handler to a promise that is dropped (`void promise.catch(() => {})`): the navigation that needs the answer calls the resolver or the guard again and reports the failure.
+
+**Verified.** Both scripts re-run on 2026-12-02 against the built packages; the outputs above are what they printed.
+
+---
+
+## FINDING-6: a validation overtaken by a newer one of the same step still writes its result
+
+**Reported as:** FINDING-A1, variations 1 and 2 (author A, `schema-registration`). Variation 3 of that report is FINDING-7.
+
+**What I did.** A step whose validator asks a service whether a username is free, one gate per name.
+
+1. `validate()` for "ada" (taken), then the name changed to "grace", then `validate()` again. The second answer arrives first.
+2. `validate()` for "grace", the name changed to "ada", `goNext()` (refused: "ada" is taken). Then the answer for "grace" arrives.
+
+**What happened.**
+
+1. The older answer replaced the newer one: `isValid: false` and "ada is already taken" for a field that holds "grace".
+2. The older answer replaced the refusal: `isValid: true`, no errors, and the step's status went from `"error"` back to `"active"`, for a name that is taken.
+
+**What I expected.** The answer to a question nobody is asking any more is dropped. The library already does that for `reset()`, `cancel()` and `restore()`: "that call is superseded and still resolves, without writing its result into state" (`packages/docs/guide/solid-integration.md`, "Error handling"). `isValid` is documented as "Is current step valid?" (`react-integration.md`), and the status table of `core-concepts.md` says `error ──(validate() passes)──▶ active`, which presumes the validation was about the step's data.
+
+`runValidation()` in `packages/core/src/machine/wizard-machine.ts` captures `this.generation` before it awaits the validator and writes unless the generation changed. Only `reset()`, `cancel()` and `restore()` change it. A second `runValidation()` does not.
+
+**One defect or two?** FINDING-6 and FINDING-7 are the same missing check at the same place, the lines after `await validator(...)` in `runValidation()`, for two conditions that need two different tests:
+
+| Condition | Needs | Closes |
+|---|---|---|
+| a newer validation of the same step has started (this finding) | a sequence number per `runValidation()` | `*-stale-answer-overwrites-newer`, `*-stale-pass-hides-an-error`, and `*-stale-answer-on-next-step` (there the `goNext()` that left the step validated after the stale call) |
+| the wizard is on another step (FINDING-7) | the step id the validation started for, compared after the `await` (the variable exists: `currentStepId`) | `*-stale-answer-on-next-step`, `flight-check-in / validate-then-back`, `fifty-steps / leave-while-validating` |
+
+Neither check alone closes all six walkthroughs: a Back does not validate, so no newer validation exists in `validate-then-back`, and two validations of one step never change the step. They are logged as two findings so that each marker can go when its condition is handled. One fix that does both ("write only when this is still the latest validation of the step the wizard is on") closes both.
+
+**Reproduction.** From `packages/state`. The script runs all three variations of the original report; the third is FINDING-7.
+
+```ts
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function build() {
+	const waiting = new Map();
+	const answer = (name) => waiting.get(name)();
+	const definition = createWizard("stale")
+		.step("account", (step) =>
+			step.next("password").validate(async (data) => {
+				const name = data.username;
+				await new Promise((resolve) => waiting.set(name, resolve));
+				return name === "ada"
+					? { valid: false, errors: { username: '"ada" is already taken' } }
+					: { valid: true };
+			}),
+		)
+		.step("password", (step) => step)
+		.build();
+	const { manager } = createMachineAndManager({
+		definition,
+		context: {},
+		initialData: { username: "" },
+		getCallbacks: () => ({}),
+	});
+	const actions = createWizardActions(manager, () => {});
+	const look = (label) => {
+		const state = manager.getStateSnapshot();
+		console.log(
+			`${label}:`,
+			JSON.stringify({
+				step: state.currentStepId,
+				username: state.data.username,
+				...manager.getValidationSnapshot(),
+				status: state.stepStatuses.account,
+			}),
+		);
+	};
+	return { actions, answer, look };
+}
+
+console.log("1. Two validations of one step, answered out of order");
+{
+	const { actions, answer, look } = build();
+	await tick();
+	actions.updateField("username", "ada");
+	const first = actions.validate();
+	actions.updateField("username", "grace");
+	const second = actions.validate();
+	await tick();
+	answer("grace");
+	await second;
+	look("   the newer answer");
+	answer("ada");
+	await first;
+	look("   the older answer");
+}
+
+console.log('2. A late "valid" for another name clears the error and the mark');
+{
+	const { actions, answer, look } = build();
+	await tick();
+	actions.updateField("username", "grace");
+	const first = actions.validate();
+	actions.updateField("username", "ada");
+	const refused = actions.goNext();
+	await tick();
+	answer("ada");
+	console.log("   goNext() resolved", await refused);
+	look("   after the refused move");
+	answer("grace");
+	await first;
+	look("   the older answer");
+}
+
+console.log("3. A validation answered after the step was left");
+{
+	const { actions, answer, look } = build();
+	await tick();
+	actions.updateField("username", "ada");
+	const stale = actions.validate();
+	actions.updateField("username", "grace");
+	const moved = actions.goNext();
+	await tick();
+	answer("grace");
+	console.log("   goNext() resolved", await moved);
+	look("   on the next step");
+	answer("ada");
+	await stale;
+	look("   the older answer");
+}
+```
+
+```
+1. Two validations of one step, answered out of order
+   the newer answer: {"step":"account","username":"grace","isValid":true,"status":"active"}
+   the older answer: {"step":"account","username":"grace","isValid":false,"validationErrors":{"username":"\"ada\" is already taken"},"status":"active"}
+2. A late "valid" for another name clears the error and the mark
+   goNext() resolved false
+   after the refused move: {"step":"account","username":"ada","isValid":false,"validationErrors":{"username":"\"ada\" is already taken"},"status":"error"}
+   the older answer: {"step":"account","username":"ada","isValid":true,"status":"active"}
+3. A validation answered after the step was left
+   goNext() resolved true
+   on the next step: {"step":"password","username":"grace","isValid":true,"status":"completed"}
+   the older answer: {"step":"password","username":"grace","isValid":false,"validationErrors":{"username":"\"ada\" is already taken"},"status":"completed"}
+```
+
+**Affected.** `WizardMachine`, the vanilla reference runner and all five runners (React also under StrictMode), identically: the markers have no scope.
+
+**Pinned by.** `schema-registration / zod-stale-answer-overwrites-newer`, `valibot-stale-answer-overwrites-newer` (`observed: { isValid: false, errors: { username: '"ada" is already taken' } }`) and `zod-stale-pass-hides-an-error`, `valibot-stale-pass-hides-an-error` (`observed: { isValid: true, errors: {}, "statuses.account": "active" }`). Each walkthrough then goes on with steps that hold with and without the bug: a `next` validates again, so the wrong verdict lasts until then.
+
+**Suggested fix.** Give every `runValidation()` a sequence number and write only when it is still the latest.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-7: a validation that ends after the wizard has moved on writes its result onto the new step
+
+**Reported as:** FINDING-H1 (author H, `fifty-steps`), FINDING-E4 (author E, `flight-check-in`) and variation 3 of FINDING-A1 (author A, `schema-registration`), independently. The text and the reproductions are author H's, who has both directions of the damage and a form that needs no slow validator.
+
+**What I did.** Called `validate()` on a step whose validator takes time, and moved to another step with `goPrevious()` before the validator answered. `validate()` is not a navigation: it does not take the busy lock, so the wizard lets the user leave. In the scenario nothing is slow on purpose: the step is lazy, `validate()` and `goPrevious()` both wait for its chunk, and when the chunk arrives the composed validator (`combineValidators`, which is `async`) needs a few microtasks more than the navigation.
+
+**What happened.** The wizard was on the step it had moved to and showed the validation result of the step it had left:
+
+- an invalid result put `isValid: false` and the other step's `validationErrors` onto the new step;
+- a valid result did the opposite damage: it set `isValid: true`, removed the `validationErrors` of the new step and turned its `"error"` status back into `"active"`, although that step had just failed its own validation.
+
+`onValidation` fired with the result as well.
+
+**What I expected.** The result of a validation belongs to the step that was validated. Once the wizard is on another step, a late answer must not be written to the state (the promise may still resolve with it). That is what the machine already does in the two neighbouring cases:
+
+- `reset()` / `cancel()` / `restore()` during the awaited validator: "Return the computed result but do NOT clobber the fresh state or emit against it" (`runValidation()` in `packages/core/src/machine/wizard-machine.ts`, FIX F6);
+- a move during the *load* of a lazy step, in the JSDoc of `validate()`: "If the user moves to another step while that load is pending, the step they left is not validated: the result is the validation of the NEW current step."
+
+`runValidation()` compares only the generation after `await validator(...)`. A navigation does not bump the generation, and the code then reads `this.state.currentStepId` again for the `"error"` → `"active"` reset, so it works on whatever step is current by then.
+
+A realistic way to get there without lazy steps: a field-level check on blur (`validate()` with a validator that asks a server, as in scenario 3), and a user who presses Back while it is running.
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`. The validator of `b` answers when the script says so:
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+let answer;
+const definition = createWizard("stale-validation")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) =>
+		step.validate(() => new Promise((resolve) => (answer = resolve))),
+	)
+	.build();
+const machine = new WizardMachine(definition, {}, { name: "" });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+await machine.goNext(); // on "b"
+const checking = machine.validate(); // b's validator is running
+await tick();
+await machine.goPrevious(); // the user goes back to "a" meanwhile
+console.log(machine.snapshot.currentStepId, machine.snapshot.isValid, machine.snapshot.validationErrors);
+answer({ valid: false, errors: { name: "Name is required on step b" } });
+await checking;
+await tick();
+const { currentStepId, isValid, validationErrors, stepStatuses } = machine.snapshot;
+console.log(currentStepId, isValid, validationErrors, stepStatuses);
+```
+
+Output:
+
+```
+a true undefined
+a false { name: 'Name is required on step b' } { a: 'completed', b: 'visited' }
+```
+
+The second effect, a late *valid* answer that wipes the errors of the step the wizard is on:
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+let answer;
+const definition = createWizard("stale-validation")
+	.step("a", (step) => step.next("b").required("name"))
+	.step("b", (step) =>
+		step.validate(() => new Promise((resolve) => (answer = resolve))),
+	)
+	.build();
+const machine = new WizardMachine(definition, {}, { name: "Ada" });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const look = () => {
+	const { currentStepId, isValid, validationErrors, stepStatuses } = machine.snapshot;
+	console.log(currentStepId, isValid, validationErrors, stepStatuses);
+};
+
+await machine.goNext(); // on "b"
+const checking = machine.validate(); // the validator of "b" is running
+await tick();
+await machine.goPrevious(); // back on "a" meanwhile
+machine.updateField("name", "");
+await machine.goNext().catch(() => {}); // refused: "a" is invalid now
+look();
+answer({ valid: true }); // "b" was fine
+await checking;
+await tick();
+look();
+```
+
+Output:
+
+```
+a false { name: 'name is required' } { a: 'error', b: 'visited' }
+a true undefined { a: 'active', b: 'visited' }
+```
+
+And the form the scenario meets, with no slow validator at all: a lazy step, `validate()` and `goPrevious()` waiting for the same chunk.
+
+```ts
+import { combineValidators, createValidator, createWizard, requiredFields, WizardMachine } from "@wizardkit/core";
+
+let arrive;
+const definition = createWizard("leave-while-validating")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) =>
+		step.lazy(
+			() =>
+				new Promise((resolve) => {
+					arrive = () =>
+						resolve({
+							validate: combineValidators(
+								requiredFields("name"),
+								createValidator((data) => data.name !== "x", "not x", "name"),
+							),
+						});
+				}),
+		),
+	)
+	.build();
+const machine = new WizardMachine(definition, {}, { name: "" });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+await machine.goTo("b", { skipLifecycle: true }); // on "b", its chunk not loaded
+const checking = machine.validate(); // waits for the chunk of "b"
+const leaving = machine.goPrevious(); // waits for the same chunk
+await tick();
+arrive();
+await leaving;
+console.log("validate() resolved", await checking);
+await tick();
+const { currentStepId, isValid, validationErrors } = machine.snapshot;
+console.log({ currentStepId, isValid, validationErrors });
+```
+
+Output:
+
+```
+validate() resolved { valid: false, errors: { name: 'name is required' } }
+{
+  currentStepId: 'a',
+  isValid: false,
+  validationErrors: { name: 'name is required' }
+}
+```
+
+With a plain synchronous validator (`requiredFields("name")` alone) the same script ends clean (`isValid: true`, no errors), because the validation then writes before the navigation commits and the commit clears it. So the outcome depends on how many microtasks the validator takes.
+
+Author A's variation (a `validate()` answered after a `goNext()` left the step) is the third block of the reproduction under FINDING-6: the password step shows `isValid: false` and an error with the key `username`. Author E's (a seat check answered after Back) prints:
+
+```
+back on the passenger step: step passengers, isValid true, errors undefined
+the seat check answered: step passengers, isValid false, errors {"seat":"Seat 14C has just been taken"}
+```
+
+**Where it shows.** `WizardMachine` headless, the vanilla reference runner and all five runners (React plain and StrictMode, Vue, Svelte runes, Svelte store, Solid): the marked steps fail identically everywhere. A runner renders the stray error outside the fields (contract rule 12).
+
+**Pinned by.** Each step expects the step the wizard is on to be as valid as it was, and the marker announces both the errors and `isValid`:
+
+- `fifty-steps / leave-while-validating`: `observed: { isValid: false, errors: ["q30"] }`;
+- `flight-check-in / validate-then-back`: `observed: { isValid: false, errors: { seat: "Seat 14C has just been taken. Choose another one." } }`;
+- `schema-registration / zod-stale-answer-on-next-step`, `valibot-stale-answer-on-next-step`: `observed: { isValid: false, errors: { username: '"ada" is already taken' } }`.
+
+The second direction (a late *valid* answer that wipes the errors and the `"error"` status of the step the wizard is on) has no walkthrough; the second script above is its only record.
+
+**Relation to FINDING-6.** The same place in `runValidation()`, another condition: see the table there.
+
+**Suggested fix.** In `runValidation()`, remember the step id the validator was started for and, after the `await`, treat "the wizard is on another step" like "superseded": return the result, write nothing, emit nothing. (Re-targeting to the new step, as the load path does, is the other option, but a validation nobody asked for on the new step would show errors on a step the user has only just entered.)
+
+**Verified.** All three scripts of author H and the script of author E re-run on 2026-12-02 against the built packages: the outputs above are what they printed, character for character.
+
+---
+
+## FINDING-8: navigation and `submit()` go on with data that was never validated
+
+**Reported as:** FINDING-A2 (author A, `schema-registration`), as a defect. Authors E, C and G met the same behaviour, did not call it a defect and wrote it down as an observation, with walkthroughs that assert it **as it is**. Kind: behaviour or docs; see "Decisions needed", where this is the clearest case of the catalog encoding two answers.
+
+**What I did.** Pressed Next with a free name, changed the name to a taken one while the service was thinking, then let the service answer.
+
+**What happened.** `goNext()` resolved `true` (the machine: fulfilled). The wizard was on the next step with the taken name in its data and the step marked `"completed"`. The same on a last step: `submit()` completed the wizard, and `onComplete` received the name that was never validated.
+
+**What I expected.** The step is not left with data nobody validated: the move is refused, or the validation runs again. `recipes/react-hook-form-zod.md` puts the contract in one sentence: "`validateWithSchema` blocks `goNext()` until the step's data passes its schema." `core-concepts.md` calls `completed` "Successfully submitted via `goNext()`".
+
+An app can avoid this by disabling its inputs while `isNavigating` or `isSubmitting` is on. Nothing in the guides says it must, and the generic runner of the catalog never disables a control.
+
+`goNext()`, `goTo()` and `submit()` call `runValidation()`, which reads `this.state.data` once, and then continue with `this.state.data` as it is afterwards.
+
+**Reproduction.** From `packages/state`:
+
+```js
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function build(steps) {
+	const waiting = new Map();
+	const completed = [];
+	const validate = async (data) => {
+		const name = data.username;
+		await new Promise((resolve) => waiting.set(name, resolve));
+		return name === "ada"
+			? { valid: false, errors: { username: '"ada" is already taken' } }
+			: { valid: true };
+	};
+	const builder = createWizard("typing");
+	if (steps === 2) {
+		builder
+			.step("account", (step) => step.next("password").validate(validate))
+			.step("password", (step) => step);
+	} else {
+		builder.step("account", (step) => step.validate(validate));
+	}
+	const definition = builder
+		.onComplete((data) => {
+			completed.push(data.username);
+		})
+		.build();
+	const { manager } = createMachineAndManager({
+		definition,
+		context: {},
+		initialData: { username: "" },
+		getCallbacks: () => ({}),
+	});
+	return {
+		actions: createWizardActions(manager, () => {}),
+		answer: (name) => waiting.get(name)(),
+		manager,
+		completed,
+	};
+}
+
+console.log("1. goNext() while the user keeps typing");
+{
+	const { actions, answer, manager } = build(2);
+	await tick();
+	actions.updateField("username", "grace");
+	const moved = actions.goNext(); // validates "grace"
+	await tick();
+	actions.updateField("username", "ada"); // taken, and never validated
+	answer("grace");
+	console.log("   goNext() resolved", await moved);
+	const state = manager.getStateSnapshot();
+	console.log("  ", JSON.stringify({ step: state.currentStepId, username: state.data.username, status: state.stepStatuses.account }));
+}
+
+console.log("2. submit() on the last step while the user keeps typing");
+{
+	const { actions, answer, manager, completed } = build(1);
+	await tick();
+	actions.updateField("username", "grace");
+	const submitted = actions.submit();
+	await tick();
+	actions.updateField("username", "ada");
+	answer("grace");
+	console.log("   submit() resolved", await submitted);
+	console.log("  ", JSON.stringify({ isCompleted: manager.getStateSnapshot().isCompleted, onCompleteGot: completed }));
+}
+```
+
+```
+1. goNext() while the user keeps typing
+   goNext() resolved true
+   {"step":"password","username":"ada","status":"completed"}
+2. submit() on the last step while the user keeps typing
+   submit() resolved true
+   {"isCompleted":true,"onCompleteGot":["ada"]}
+```
+
+**Effect on the catalog.** `schema-registration`, walkthrough `*-typing-during-next`: `next` is left pending behind the gate of the name, the name is changed with `fill`, the gate is released, and the action is collected with `refused: true` and `step: "account"`. The walkthrough ends there, because nothing after that step holds in both worlds. If the fix drops the move silently instead of refusing it, the step needs `dropped: true`.
+
+**The same in other places.** Not only a validator opens the window. Every awaited part of a navigation does, and the three other reports show a different consequence each:
+
+- *A validator* (author E, `flight-check-in / edit-during-lookup`): the booking `QK7M2P` is looked up, the reference is changed to one that does not exist, the lookup answers "found", and the wizard is on the passenger step with the unknown reference and the booking step "completed".
+- *An async resolver* (author C, `eligibility-screener / answer-changed-while-rules-load`): the resolver decides on the data of the moment it was called, `onComplete` gets the data as it is when it runs. The wizard ends early because 2000 was above the limit and reports an income of 1500, which is below it. From `packages/state`, re-run on 2026-12-02:
+
+  ```ts
+  import { createWizard, WizardMachine } from "@wizardkit/core";
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  let answer;
+  const completedWith = [];
+  const definition = createWizard("race")
+  	.step("household", (s) => s.nextResolver(async (data) => {
+  		const limit = await new Promise((resolve) => (answer = resolve));
+  		return data.income > limit ? null : "contact";
+  	}))
+  	.step("contact", (s) => s)
+  	.onComplete((data) => { completedWith.push(data.income); })
+  	.build();
+  const machine = new WizardMachine(definition, {}, { income: 2000 });
+  await tick();
+  const moving = machine.goNext();
+  await tick();
+  machine.updateField("income", 1500); // corrected while the limit is looked up
+  answer(1800);
+  await moving;
+  console.log("O4", machine.snapshot.currentStepId, machine.snapshot.isCompleted, "onComplete saw income", completedWith);
+  ```
+
+  ```
+  O4 household true onComplete saw income [ 1500 ]
+  ```
+- *A plugin's async `beforeTransition`* (author G, `paywall-step / untick-during-licence-check`): the target of a navigation and its `enabled` guard are resolved before the plugins are asked. The data changes while the licence check runs, and the wizard still lands on the resolved target, although its guard is false by then: status `"active"` on a step the binding's `availableSteps` does not list. A related trap for plugin authors: `event.data` of a transition is the data the move started with, so a plugin that decides after an `await` has to read `machine.snapshot.data` (`downgrade-during-licence-check`).
+
+`updateField()` is accepted while a navigation is in flight, and nothing in the guides says an application must disable its inputs while `isNavigating` or `isSubmitting` is on. The generic runner never disables a control (contract rule 4), which is how the walkthroughs get there.
+
+**Pinned by.** `schema-registration / zod-typing-during-next`, `valibot-typing-during-next`: the awaited `next` is expected `refused` with `step: "account"`; the marker announces `{ result: "ok", step: "password" }`. The three walkthroughs named above assert today's behaviour without a marker and would have to be rewritten if this is fixed.
+
+**Suggested fix.** Remember the `data` reference the validation started with. When it has changed by the time the validator returns, validate again or refuse the move.
+
+**Revised: which data reaches the hooks.** Option (b) of decision 4 reads "a navigation is decided on the data it started with". That is not what happens today either. The validator judges the data the operation started with; everything after it reads the data again. Checked on 2026-12-02 on a one-step wizard whose validator waits, with the name changed from `"valid"` to `""` during the wait:
+
+```
+validated "valid" | onSubmit got "" | onComplete got "" | completed true | data {"name":""}
+```
+
+So the choice is not between "validated data" and "the data it started with": today the hooks and `onComplete` receive **the later data**, which no validator has seen. A fix that only documents (b) would have to say that, and one that implements "decided on the initial data" has to hand the hooks the data that was validated. This is why the reviewer's recommendation is a revision check before each irreversible effect.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character. The resolver script is quoted from author C's notes and was re-run the same day.
+
+---
+
+## FINDING-9: a validator that throws leaves the old verdict in the state
+
+**Reported as:** FINDING-A3 (author A, `schema-registration`), as "behaviour or docs". Author E met the same in `flight-check-in`, took it for intended (the code says so) and asserted it as it is. See "Decisions needed".
+
+**Revised: a contract gap, not a defect.** No text says what the validation slice holds after a validator threw. `validate()` documents its return value, and the code keeps the old verdict on purpose. "The state gets what `validate()` returns" is the choice of this entry's author, option (a) of decision 5; another author asserted the opposite as it is. The four markers encode option (a).
+
+**What I did.** Let the username service fail (the validator throws), once during `validate()` and once during `goNext()`.
+
+**What happened.** `machine.validate()` resolved `{ valid: false, errors: { general: "Validation error occurred" } }`, and the error went to `onError`. The state was not touched:
+
+- after a failed check on a step that had been valid, `isValid` was still `true` and there were no errors, also after the refused `goNext()`, with the step's status at `"error"`;
+- after a failed check that followed an invalid one, the page still said "ada is already taken" next to the field that held "grace".
+
+A binding's `validate()` returns nothing, so the validation slice is the only place an app can read the outcome, and the slice says the opposite of what happened.
+
+**What I expected.** `isValid: false` and the errors `validate()` returned. `solid-integration.md`, "Error handling": "`validate` resolves even on an invalid step — the result is reported through `isValid` / `validationErrors`, not through rejection." The guides recommend `await actions.validate(); if (validation.isValid) { await navigation.goNext(); }` (`react-integration.md`, "Validate Before Navigation"), which takes a failed check for a passed one.
+
+The comment in `runValidation()` shows that skipping the write is deliberate ("yields an invalid result WITHOUT a state write or onValidation — mirroring the thrown-validator path"). No guide documents it. `defining-wizards.md` documents the same result object only for a validation superseded by `reset()`.
+
+**Reproduction.** From `packages/state`:
+
+```js
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let serviceIsDown = false;
+const definition = createWizard("thrown")
+	.step("account", (step) =>
+		step.next("password").validate(async (data) => {
+			if (serviceIsDown) {
+				throw new Error("The username service is unavailable");
+			}
+			return data.username === "ada"
+				? { valid: false, errors: { username: '"ada" is already taken' } }
+				: { valid: true };
+		}),
+	)
+	.step("password", (step) => step)
+	.build();
+const errors = [];
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: { username: "grace" },
+	getCallbacks: () => ({ onError: (error) => errors.push(`${error.name}: ${error.message}`) }),
+});
+const actions = createWizardActions(manager, () => {});
+const machine = manager.getMachine();
+const look = (label) =>
+	console.log(
+		`${label}:`,
+		JSON.stringify({ ...manager.getValidationSnapshot(), status: manager.getStateSnapshot().stepStatuses.account }),
+	);
+await tick();
+
+serviceIsDown = true;
+console.log("machine.validate() resolves", JSON.stringify(await machine.validate()));
+look("after validate()");
+console.log("goNext() resolved", await actions.goNext());
+look("after the refused goNext()");
+
+serviceIsDown = false;
+actions.updateField("username", "ada");
+await actions.validate();
+look('after validating "ada"');
+actions.updateField("username", "grace");
+serviceIsDown = true;
+await actions.validate();
+look('after the failed check of "grace"');
+console.log(errors);
+```
+
+```
+machine.validate() resolves {"valid":false,"errors":{"general":"Validation error occurred"}}
+after validate(): {"isValid":true,"status":"active"}
+goNext() resolved false
+after the refused goNext(): {"isValid":true,"status":"error"}
+after validating "ada": {"isValid":false,"validationErrors":{"username":"\"ada\" is already taken"},"status":"error"}
+after the failed check of "grace": {"isValid":false,"validationErrors":{"username":"\"ada\" is already taken"},"status":"error"}
+[
+  'Error: The username service is unavailable',
+  'Error: The username service is unavailable',
+  'Error: The username service is unavailable'
+]
+```
+
+**Effect on the catalog.** `schema-registration`, walkthroughs `*-service-error-on-next` and `*-service-error-on-validate` (option `failChecks`). The failing step expects the banner with the service's message, `isValid: false` and `errors: { general: "Validation error occurred" }`. Both walkthroughs end with an attempt that goes through.
+
+**Asserted as it is elsewhere.** `flight-check-in / lookup-timeout` and `examples/scenarios/tests/flight-check-in.test.ts` state today's result: `goNext()` rejects with `WizardValidationError({ general: "Validation error occurred" })`, the step is marked `"error"`, the validator's own error goes to `onError` once, and the state keeps `isValid: true` and no validation errors, so a binding shows a banner and no field error. A step that is `"error"` with `isValid: true` is what a user of the validation slice trips over.
+
+**Pinned by.** `schema-registration / zod-service-error-on-next`, `valibot-service-error-on-next` (`observed: { isValid: true, errors: {} }`) and `zod-service-error-on-validate`, `valibot-service-error-on-validate` (`observed: { errors: { username: '"ada" is already taken' } }`; `isValid` is `false` there before and after, so it is not part of the mismatch).
+
+**Suggested fix.** Write the result `validate()` returns into the state in the catch branch as well, or document that a thrown validator leaves the validation slice as it was and tell apps to listen to `onError`.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-10: a refused move is not reported when another validation threw meanwhile
+
+**Reported as:** FINDING-A4 (author A, `schema-registration`).
+
+**What I did.** Started `goNext()` on a step whose validator was waiting for the service (the answer will be "taken"). While it waited, called `validate()`, and that call's validator threw. Then let the first answer arrive.
+
+**What happened.** `goNext()` rejected with `WizardValidationError`, and `onError` never received it. It had received only the error of the other call.
+
+**What I expected.** `onError` receives the validation failure of the move. `react-integration.md`: "`onError` also receives validation failures, as a `WizardValidationError`." An app that counts refused moves in `onError` misses this one.
+
+`validateAlreadyReported` is one field of the machine. `runValidation()` of the `validate()` call sets it when its validator throws, and the `goNext()` that resumes later reads `true` and skips its own report. The flag belongs to one validation and is shared by all that are in flight.
+
+**Reproduction.** From `packages/state`:
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let calls = 0;
+let answer;
+const definition = createWizard("reported")
+	.step("account", (step) =>
+		step.next("password").validate(async () => {
+			calls += 1;
+			if (calls === 2) {
+				throw new Error("The username service is unavailable");
+			}
+			await new Promise((resolve) => (answer = resolve));
+			return { valid: false, errors: { username: '"ada" is already taken' } };
+		}),
+	)
+	.step("password", (step) => step)
+	.build();
+
+async function run(overlap) {
+	calls = overlap ? 0 : 2;
+	const reported = [];
+	const machine = new WizardMachine(definition, {}, { username: "ada" }, {
+		onError: (error) => reported.push(error.name),
+	});
+	await tick();
+	const moved = machine.goNext().catch((error) => error.name);
+	await tick();
+	if (overlap) {
+		await machine.validate(); // the second call: it throws
+	}
+	answer();
+	console.log(overlap ? "with a failed validate() meanwhile:" : "alone:", "goNext() rejected with", await moved, "- onError got", JSON.stringify(reported));
+}
+
+await run(false);
+await run(true);
+```
+
+```
+alone: goNext() rejected with WizardValidationError - onError got ["WizardValidationError"]
+with a failed validate() meanwhile: goNext() rejected with WizardValidationError - onError got ["Error"]
+```
+
+**Effect on the catalog.** `schema-registration`, walkthrough `*-refusal-reported-next-to-a-failed-check`. The last step expects `events: ["error:Error", "error:WizardValidationError"]` and is marked for the headless environment with `{ events: ["error:Error"] }`. A runner has no element that shows what `onError` received besides the banner, and a validation failure is not a banner error, so in the runners the step asserts only what the page shows. The bindings pass the machine's `onError` through, so they are affected in the same way.
+
+**Suggested fix.** Return "already reported" from `runValidation()` together with its result instead of keeping it in a field.
+
+**Pinned by.** `schema-registration / zod-refusal-reported-next-to-a-failed-check`, `valibot-refusal-reported-next-to-a-failed-check`, last step, `environments: ["machine"]`, `observed: { events: ["error:Error"] }`. A runner has no element for what `onError` received besides the banner, so the bindings are affected and not pinned.
+
+**Revised: the flag is machine-wide, and overlapping calls write it both ways.** `validateAlreadyReported` is cleared at the start of every `runValidation()` and set when that call's validator throws or its step fails to load; the navigations read it after their own awaited validation. The reproduction above is one direction: a later call **sets** it, and the move that resumes skips its report. The other direction is real too: a later call **clears** it between the moment a thrown validator was reported and the moment its navigation looks, and the same failure is reported twice. Checked on 2026-12-02 from `packages/state`, a `validate()` started right after the validator of a pending `goNext()` threw:
+
+```
+validate() started 0 microtasks after the validator threw: goNext() WizardValidationError - onError got ["Error","WizardValidationError"]
+validate() started 1 microtasks after the validator threw: goNext() WizardValidationError - onError got ["Error"]
+```
+
+One report is right; the first line has two for one failure. Nothing pins this direction: it depends on the microtask in which the second call starts. A fix that returns "already reported" with the result of the call, as suggested, removes both.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-11: the documented `mapIssueToField` breaks with Valibot, and `formatMessage` is not documented
+
+**Reported as:** FINDING-A5 (author A, `schema-registration`). Docs only.
+
+**What I did.** Copied the example for `createStandardSchemaValidator` from `packages/docs/guide/api/core.md` and used it with a Valibot schema. The section is headed "Wrap Standard Schema validators (Valibot, ArkType, etc.)".
+
+```ts
+const custom = createStandardSchemaValidator(mySchema, {
+  mapIssueToField: (issue) => issue.path?.[0]?.toString(),
+});
+```
+
+**What happened.** Every issue landed under the key `"[object Object]"`, so one message was left for the whole step. With Zod the example works.
+
+**What I expected.** The example works with the library the section names first. A segment of a Standard Schema path is a property key or an object `{ key }`. Zod reports keys, Valibot reports objects. The library's own default handles both (`extractFieldFromIssue()` in `validators.ts`), the example does not, and a user who needs `mapIssueToField` (for nested paths, see FINDING-13) has to write the normalisation by hand. `schema-registration/definition.ts` has it as `requestPath()`.
+
+The same section lists `StandardSchemaValidatorOptions` with `mapIssueToField` only. The option `formatMessage` exists and is documented nowhere.
+
+**Reproduction.** From `examples/scenarios` (Zod 4.6.7, Valibot 1.5.0):
+
+```js
+import { createStandardSchemaValidator } from "@wizardkit/core";
+import * as v from "valibot";
+import { z } from "zod";
+
+const zodSchema = z.object({
+	email: z.email("Enter a valid email address"),
+	password: z.string().min(8, "Use at least 8 characters"),
+});
+const valibotSchema = v.object({
+	email: v.pipe(v.string(), v.email("Enter a valid email address")),
+	password: v.pipe(v.string(), v.minLength(8, "Use at least 8 characters")),
+});
+const data = { email: "grace@", password: "short" };
+
+for (const [name, schema] of [["zod", zodSchema], ["valibot", valibotSchema]]) {
+	// The example of packages/docs/guide/api/core.md.
+	const custom = createStandardSchemaValidator(schema, {
+		mapIssueToField: (issue) => issue.path?.[0]?.toString(),
+	});
+	console.log(name, "with the documented mapIssueToField:", JSON.stringify(await custom(data, {})));
+	console.log(name, "without options:", JSON.stringify(await createStandardSchemaValidator(schema)(data, {})));
+}
+```
+
+```
+zod with the documented mapIssueToField: {"valid":false,"errors":{"email":"Enter a valid email address","password":"Use at least 8 characters"}}
+zod without options: {"valid":false,"errors":{"email":"Enter a valid email address","password":"Use at least 8 characters"}}
+valibot with the documented mapIssueToField: {"valid":false,"errors":{"[object Object]":"Use at least 8 characters"}}
+valibot without options: {"valid":false,"errors":{"email":"Enter a valid email address","password":"Use at least 8 characters"}}
+```
+
+**Effect on the catalog.** None: the scenario normalises the segments itself, and its walkthroughs run with both libraries.
+
+**Suggested fix.** Correct the example, document `formatMessage`, and consider exporting a helper that returns the path of an issue as plain keys.
+
+**Pinned by.** Nothing. `examples/scenarios/tests/schema-registration.test.ts` covers the default path mapping (FINDING-13), not the documented example.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-12: `combineValidators` loses one of two errors with the same key
+
+**Reported as:** FINDING-A6 (author A, `feedback-form`), as "behaviour or docs". The expected form of the fix is the author's choice, see "Decisions needed".
+
+**Revised: a contract gap, not a defect.** No text says what becomes of two errors under one key, or of two issues of one field. Joining them is what this entry's author chose, from the library's own precedent for form-level schema issues: option (a) of decision 3. The marker encodes that option.
+
+**What I did.** Combined two validators made with `createValidator(predicate, message)`, without a field name. Each reports its error under the key `"general"`.
+
+**What happened.** When both fail, the result holds one message, the last. The first is gone, and the user learns of it only after fixing the other and being refused again.
+
+**What I expected.** No message is dropped without a word. The API reference says of `combineValidators` only "Combine multiple validators (all must pass)", and `defining-wizards.md` says of the same function "their errors are merged". `createStandardSchemaValidator`, in the same file, joins several form-level messages with `"; "`.
+
+`combineValidators` merges with `Object.assign`, so the same happens for two errors on one field. A scenario author can keep two rules for one field from failing together. Two form-level rules cannot be told apart unless each is given a key of its own, and the default key is the one `createValidator` chooses.
+
+**Reproduction.** From `examples/scenarios`:
+
+```js
+import { combineValidators, createStandardSchemaValidator, createValidator } from "@wizardkit/core";
+import { z } from "zod";
+
+const needsRatingOrComment = createValidator(
+	(data) => data.rating !== null || data.comment !== "",
+	"Give a rating or write a comment",
+);
+const needsReplyForBlocker = createValidator(
+	(data) => data.severity !== "blocker" || data.wantsReply,
+	"We need to reach you about a blocker: allow a reply",
+);
+const data = { rating: null, comment: "", severity: "blocker", wantsReply: false };
+
+console.log("each alone:", JSON.stringify(needsRatingOrComment(data, {})), JSON.stringify(needsReplyForBlocker(data, {})));
+console.log("combineValidators:", JSON.stringify(await combineValidators(needsRatingOrComment, needsReplyForBlocker)(data, {})));
+
+// The same two rules as form-level issues of a schema.
+const schema = z
+	.object({ rating: z.number().nullable(), comment: z.string(), severity: z.string(), wantsReply: z.boolean() })
+	.refine((d) => d.rating !== null || d.comment !== "", "Give a rating or write a comment")
+	.refine((d) => d.severity !== "blocker" || d.wantsReply, "We need to reach you about a blocker: allow a reply");
+console.log("createStandardSchemaValidator:", JSON.stringify(await createStandardSchemaValidator(schema)(data, {})));
+```
+
+```
+each alone: {"valid":false,"errors":{"general":"Give a rating or write a comment"}} {"valid":false,"errors":{"general":"We need to reach you about a blocker: allow a reply"}}
+combineValidators: {"valid":false,"errors":{"general":"We need to reach you about a blocker: allow a reply"}}
+createStandardSchemaValidator: {"valid":false,"errors":{"general":"Give a rating or write a comment; We need to reach you about a blocker: allow a reply"}}
+```
+
+**Effect on the catalog.** `feedback-form` has two form-level rules, on two steps: "a rating or a comment" and "a blocker needs a way to reply". The review step combines the validators of all steps. In the walkthrough `two-form-level-errors` both rules are broken on the review step. The step expects both messages in the form the schema validator would give them, joined with `"; "`, and the marker announces the one that is left. The walkthrough goes on to show the consequence, which holds with and without the bug: the user fixes what was asked for and is refused again with the message that was withheld.
+
+The expected form is my choice, taken from the library's own precedent. If the fix reports the messages in another way, the expectation of that one step changes with it.
+
+**Suggested fix.** Join messages that meet under one key, as the schema validator does for `"general"`, or document that the last validator wins and that form-level validators need distinct keys.
+
+**Pinned by.** `feedback-form / two-form-level-errors`: the step expects both messages joined with `"; "`, the marker announces the one that is left.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-13: the schema validator keeps the last issue of a field and the first segment of a path
+
+**Reported as:** FINDING-A7 (author A, `schema-registration`), as "behaviour or docs". The expected form of the fix is the author's choice, see "Decisions needed".
+
+**Revised: a contract gap, not a defect.** No text says what becomes of two errors under one key, or of two issues of one field. Joining them is what this entry's author chose, from the library's own precedent for form-level schema issues: option (a) of decisions 3 and 17. The marker encodes that option.
+
+**What I did.** Validated an empty password against `string().min(8, …).regex(/\d/, …)` with Zod and with Valibot, and a nested object with two invalid properties.
+
+**What happened.** Both libraries report every broken rule. Of two issues on one field the wizard shows the second ("Include at least one digit" for an empty field). Of the two issues inside `address` it shows one, under the key `"address"`. Four issues, two messages.
+
+**What I expected.** The same care the function takes of form-level issues, which it joins with `"; "`. For nested paths: a key that tells the properties apart, or a sentence in the docs that says the first segment is the key and `mapIssueToField` is needed for anything deeper. Neither behaviour is documented.
+
+A `mapIssueToField` that returns `undefined` falls back to the default key, so it cannot make an issue form-level either.
+
+**Reproduction.** From `examples/scenarios`:
+
+```js
+import { createStandardSchemaValidator } from "@wizardkit/core";
+import * as v from "valibot";
+import { z } from "zod";
+
+const zodSchema = z.object({
+	password: z.string().min(8, "Use at least 8 characters").regex(/\d/, "Include at least one digit"),
+	address: z.object({
+		city: z.string().min(1, "Enter the city"),
+		postalCode: z.string().min(1, "Enter the postal code"),
+	}),
+});
+const valibotSchema = v.object({
+	password: v.pipe(v.string(), v.minLength(8, "Use at least 8 characters"), v.regex(/\d/, "Include at least one digit")),
+	address: v.object({
+		city: v.pipe(v.string(), v.minLength(1, "Enter the city")),
+		postalCode: v.pipe(v.string(), v.minLength(1, "Enter the postal code")),
+	}),
+});
+const data = { password: "", address: { city: "", postalCode: "" } };
+
+for (const [name, schema] of [["zod", zodSchema], ["valibot", valibotSchema]]) {
+	const raw = await schema["~standard"].validate(data);
+	console.log(name, "issues:", raw.issues.length, "->", JSON.stringify(await createStandardSchemaValidator(schema)(data, {})));
+}
+```
+
+```
+zod issues: 4 -> {"valid":false,"errors":{"password":"Include at least one digit","address":"Enter the postal code"}}
+valibot issues: 4 -> {"valid":false,"errors":{"password":"Include at least one digit","address":"Enter the postal code"}}
+```
+
+**Effect on the catalog.** `schema-registration`, walkthrough `*-schema-messages`: one step submits an empty password and expects both messages joined with `"; "`, the form the function uses for `"general"`. The marker announces the one that is left. Every other step of the scenario breaks one rule per field at a time. As in FINDING-12, the expected form is my choice.
+
+The nested paths are covered by `examples/scenarios/tests/schema-registration.test.ts`, which states what happens today (seven issues of the nested request under four keys). No field of the generic renderer can write a nested property, so no walkthrough can.
+
+**Suggested fix.** Decide and document: the first issue of a field, or all of them joined. For nested paths, document the rule, and let `mapIssueToField` return something that means "form-level".
+
+**Pinned by.** `schema-registration / zod-schema-messages`, `valibot-schema-messages` (`observed: { errors: { password: "Include at least one digit" } }`). The nested paths: `examples/scenarios/tests/schema-registration.test.ts`, which states what happens today (seven issues under four keys), in plain tests.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-14: `requiredFields` fills in only the first `{field}`
+
+**Reported as:** FINDING-A8 (author A, `feedback-form`).
+
+**What I did.** `requiredFields("email", { defaultMessage: "{field} is required. Enter your {field}." })`.
+
+**What happened.** `"email is required. Enter your {field}."`
+
+**What I expected.** Both placeholders replaced. `RequiredFieldsOptions.defaultMessage` is documented as "Default message template. Use {field} as placeholder". The implementation calls `String.prototype.replace` with a string pattern, which replaces one occurrence.
+
+**Reproduction.** From `examples/scenarios`:
+
+```js
+import { requiredFields } from "@wizardkit/core";
+
+const validate = requiredFields("email", {
+	defaultMessage: "{field} is required. Enter your {field}.",
+});
+console.log(JSON.stringify(validate({ email: "" }, {})));
+console.log(JSON.stringify(requiredFields("name")({ name: "   " }, {})));
+```
+
+```
+{"valid":false,"errors":{"email":"email is required. Enter your {field}."}}
+{"valid":true}
+```
+
+The second line belongs to the observation below about blanks.
+
+**Effect on the catalog.** None. `feedback-form` uses a template with one placeholder.
+
+**Suggested fix.** `replaceAll`.
+
+**Pinned by.** Nothing: `feedback-form` uses a template with one placeholder.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-15: completing the wizard does not re-evaluate the guards
+
+**Reported as:** FINDING-B1 (author B, `skip-logic-survey`). Related to FINDING-16 and distinct from it: here every step has the guard the docs ask for, the guards say no, and the statuses are stale.
+
+**Found in:** `skip-logic-survey`, walkthroughs `solo-user-no-follow-up` and `early-finish`. The completing step of each carries the marker.
+
+**What I did.** A survey with finish rules: "may we write to you?" answered "no" ends the survey, and the email question after it is not asked. Every question has an `enabled` guard that says whether it is on the respondent's route. The respondent arrives on the question, answers "no" and presses the button, which reads "Finish" by then (`progress.isLastStep` is true: the synchronous resolution already knows that the guards of the remaining steps say no).
+
+**What happened.** The wizard completes. The steps the last answer closed keep the status they had when the wizard last navigated, "pristine", and the progress counts them: 91% in one walkthrough (10 of 11), 50% in the other (4 of 8). `getAvailableSteps()` on the same machine does not list them.
+
+**What I expected.** The closed steps "skipped" and 100%. Three texts say so:
+
+- `core-concepts.md`, "Step Status Tracking": `skipped` is "Disabled by its `enabled` guard", and "Function (sync or async) `enabled` guards are re-evaluated at **navigation time**: right after the initial step is entered […] and after every committed `goNext` / `goPrevious` / `goTo`". The `goNext()` that completes a wizard is a committed one. The same paragraph: "so the wizard still reaches 100% on completion".
+- `WizardProgress` in `packages/core/src/types/step.ts`: "On completion the final step is marked "completed", so a finished wizard reports `percentage === 100`."
+- `api/core.md`: "`percentage` […] (100 once completed)".
+
+`complete()` in `wizard-machine.ts` writes `isCompleted` and the status of the final step and notifies. `refreshGuardStatuses()` is only called by `navigateToStep()` and `initializeFirstStep()`.
+
+This is not FINDING-16: here every step has the guard the docs ask for, and the guards say no. The statuses are stale.
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+// A survey that ends early: nothing more is asked of somebody who answers "no-need".
+const asksMore = (data) => data.reason !== "no-need";
+const definition = createWizard("early-finish")
+	.step("reason", (step) => step.next("details"))
+	.step("details", (step) => step.enabled(asksMore).next("contact"))
+	.step("contact", (step) => step.enabled(asksMore))
+	.build();
+const machine = new WizardMachine(definition, {}, { reason: "" });
+
+await tick();
+machine.updateField("reason", "no-need");
+console.log(machine.snapshot.progress.isLastStep); // true: the guards are known to say no
+await machine.submit();
+const { isCompleted, stepStatuses, progress } = machine.snapshot;
+console.log(isCompleted, JSON.stringify(stepStatuses), progress.percentage);
+console.log(await machine.getAvailableSteps());
+```
+
+```
+true
+true {"reason":"completed","details":"pristine","contact":"pristine"} 33
+[ 'reason' ]
+```
+
+`goNext()` instead of `submit()` gives the same result, and so do guards built with `andGuards` (then `isLastStep` is `false` before the last move, see the observation on combinators).
+
+**Affected.** `WizardMachine`, so headless and all five runners. The marker has no `environments`.
+
+**Effect on the catalog.** The two completing steps assert `progress: 100` and the closed questions as `"skipped"`, and carry
+
+```ts
+knownIssue: {
+	finding: "FINDING-15: completing the wizard does not re-evaluate the enabled guards",
+	observed: { progress: 91, "statuses.email": "pristine" },
+	// early-finish: { progress: 50, "statuses.comeBack": "pristine", "statuses.email": "pristine" }
+}
+```
+
+`skip-logic-survey / validate-all` ends on the same question with the same answer and reaches 100% without a marker: there the answer was given before the wizard last navigated, so the guards had been asked. The difference between the two walkthroughs is the finding.
+
+**Suggested fix.** Call `refreshGuardStatuses()` in `complete()` before the state write (the final step is the current step and is never skipped), so that the one notification of the completion carries fresh statuses.
+
+**Pinned by.** `skip-logic-survey / solo-user-no-follow-up` (`observed: { progress: 91, "statuses.email": "pristine" }`) and `early-finish` (`observed: { progress: 50, "statuses.comeBack": "pristine", "statuses.email": "pristine" }`).
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-16: a finished wizard reports less than 100% when an enabled step was never completed
+
+**Revised: Medium, not Low.** Three texts promise 100% on completion without a condition, quoted below. Two of them are public: the JSDoc of `WizardProgress`, which ships in the type declarations, and the API reference. The third is the JSDoc of the private `complete()` in the source, so "three public texts", as the review put it, is one too many; two are enough. A progress bar is the first thing an application binds to this number, and it shows less than 100% on a finished wizard after any jump, any Back and any early exit.
+
+**Reported as:** FINDING-C1 (author C, `eligibility-screener`, `support-triage`), FINDING-B2 (author B, `insurance-quote`) and FINDING-H2 (author H, `review-and-edit`), independently. Kind: docs or behaviour, all three say so. The text is author C's; the reproductions of the other two add routes to the same result.
+
+**What I did.** Ended a wizard on a step that has no next step while other enabled steps had never been completed. Two ways lead there, both documented:
+
+1. An early exit. `goNext()` (or `submit()`) on a step whose transition finds no next step completes the wizard. The steps after it have no guard, so they stay enabled and "pristine".
+2. `goTo()` over steps. It validates the step it leaves and asks the guard of its target, and nothing in between. The steps it jumped over stay "pristine", and the step it left is "visited", not "completed".
+
+3. A step that was completed and lost the mark (author H). A step left with `goTo()` or `goPrevious()` becomes "visited" unless it is "completed" at that moment; a refused jump out of a completed step makes it "error", entering it again "active", and the jump that then succeeds "visited". Nothing makes it "completed" again. A completed step that a guard locked for a while comes back as "pristine".
+
+**What happened.** `isCompleted` is `true` and `progress.percentage` is what had been reached: 33 in the reproduction, 25 and 50 in the screener, 40 in the troubleshooter.
+
+**What I expected.** 100. Three places say so without a condition:
+
+- `WizardProgress` in `packages/core/src/types/step.ts`: "On completion the final step is marked "completed", so a finished wizard reports `percentage === 100`."
+- `packages/docs/guide/api/core.md`, `WizardProgress`: "`percentage: number; // 0–100, completedSteps / enabledSteps * 100, rounded (100 once completed)`".
+- The JSDoc of `complete()` in `wizard-machine.ts`: "the current (final) step marked "completed" (so a finished wizard reports `progress.percentage === 100`)".
+
+`core-concepts.md` ("Step Status Tracking") shows that 100% depends on the unreached steps being "skipped" by a guard. That holds for a branch. An early exit is decided by a transition, and for an async one (a rule lookup) there is no guard to write short of repeating the lookup in the guard of every later step.
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const definition = createWizard("screener")
+	.step("residency", (step) =>
+		// Living abroad ends the wizard: no branch matches, so there is no next step.
+		step.nextWhen([{ when: (data) => data.residency !== "abroad", to: "household" }]),
+	)
+	.step("household", (step) => step.next("contact"))
+	.step("contact", (step) => step)
+	.build();
+const machine = new WizardMachine(definition, {}, { residency: "abroad" });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+await tick();
+console.log(machine.snapshot.progress.isLastStep); // true: the button reads "Finish"
+await machine.goNext();
+const { isCompleted, stepStatuses, progress } = machine.snapshot;
+console.log(isCompleted, JSON.stringify(stepStatuses));
+console.log(progress.completedSteps, progress.enabledSteps, progress.percentage);
+```
+
+```
+true
+true {"residency":"completed","household":"pristine","contact":"pristine"}
+1 3 33
+```
+
+A transition that passes over a step, and a jump (author B):
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const report = (label, machine) => {
+	const { isCompleted, stepStatuses, progress } = machine.snapshot;
+	console.log(label, isCompleted, JSON.stringify(stepStatuses), progress.percentage);
+};
+
+// A transition that jumps over a step.
+{
+	const definition = createWizard("skip-rule")
+		.step("q1", (step) =>
+			step.nextWhen([
+				{ when: (data) => data.q1 === "no", to: "q3" },
+				{ when: () => true, to: "q2" },
+			]),
+		)
+		.step("q2", (step) => step.next("q3"))
+		.step("q3", (step) => step)
+		.build();
+	const machine = new WizardMachine(definition, {}, { q1: "no" });
+	await tick();
+	await machine.goNext();
+	await machine.goNext();
+	report("nextWhen:", machine);
+}
+// goTo over a step.
+{
+	const definition = createWizard("jump")
+		.step("a", (step) => step.next("b"))
+		.step("b", (step) => step.next("c"))
+		.step("c", (step) => step)
+		.build();
+	const machine = new WizardMachine(definition, {}, {});
+	await tick();
+	await machine.goTo("c");
+	await machine.submit();
+	report("goTo:    ", machine);
+}
+```
+
+```
+nextWhen: true {"q1":"completed","q2":"pristine","q3":"completed"} 67
+goTo:     true {"a":"visited","b":"pristine","c":"completed"} 33
+```
+
+An edit round trip from the last step (author H):
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const definition = createWizard("finished")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) => step.next("c").required("name"))
+	.step("c", (step) => step)
+	.build();
+const look = (machine) => {
+	const { isCompleted, stepStatuses, progress } = machine.snapshot;
+	console.log(isCompleted, stepStatuses, `${progress.completedSteps}/${progress.enabledSteps}`, `${progress.percentage}%`);
+};
+
+// The user jumps to the last step from the step list and finishes.
+const jumped = new WizardMachine(definition, {}, { name: "Ada" });
+await jumped.goTo("c");
+await jumped.submit();
+look(jumped);
+
+// The user walks to the end, opens step "b" again from the step list, makes a
+// mistake there, is refused once, corrects it, jumps back and finishes.
+const edited = new WizardMachine(definition, {}, { name: "Ada" });
+await edited.goNext();
+await edited.goNext();
+await edited.goTo("b");
+edited.updateField("name", "");
+await edited.goTo("c").catch(() => {}); // refused: "b" is invalid, status "error"
+edited.updateField("name", "Ada King");
+await edited.goTo("c");
+await edited.submit();
+look(edited);
+
+// goNext() all the way.
+const walked = new WizardMachine(definition, {}, { name: "Ada" });
+await walked.goNext();
+await walked.goNext();
+await walked.submit();
+look(walked);
+```
+
+```
+true { a: 'visited', b: 'pristine', c: 'completed' } 1/3 33%
+true { a: 'completed', b: 'visited', c: 'completed' } 2/3 67%
+true { a: 'completed', b: 'completed', c: 'completed' } 3/3 100%
+```
+
+**Affected.** `WizardMachine`, so headless and all five runners, identically. The markers have no scope.
+
+**Pinned by.** Six completing steps assert `progress: 100`:
+
+| Walkthrough | Route | `observed` |
+|---|---|---|
+| `eligibility-screener / lives-abroad` | early exit | `{ progress: 25 }` |
+| `eligibility-screener / income-above-limit` | early exit, async | `{ progress: 50 }` |
+| `support-triage / jump-over-questions` | `goTo` over steps | `{ progress: 40 }` |
+| `insurance-quote / jump-to-quote` | `goTo` over a step | `{ progress: 50 }` |
+| `review-and-edit / edit-from-review` | a completed step that became "visited" | `{ progress: 75 }` |
+| `review-and-edit / forced-past-a-broken-section` | completed steps that a guard locked | `{ progress: 25 }` |
+
+The other walkthroughs that end early do not state `progress` on their last step. `examples/scenarios/tests/review-and-edit.test.ts` shows what an application on `WizardMachine` can do about it (`setStepStatus(step, "completed")`); a binding cannot, none exposes `setStepStatus`. The first case is why `skip-logic-survey` and `checkout` give every step a guard next to the transitions that do the skipping: without the guards a skipped question stays "pristine" and nobody would ever reach 100%.
+
+**Suggested fix.** Either the behaviour or the sentence. Behaviour: report 100 for a completed wizard (`percentage` is already special-cased by the status write in `complete()`), or mark every enabled step "completed" when the wizard completes, or let a validation that passes on the way out of a step mark it "completed" as `goNext()` does. Docs: drop "100 once completed" from the three texts and say that the percentage counts steps left by `goNext()`, so a wizard that ends early or after a jump keeps the percentage it had reached.
+
+**Verified.** All three scripts re-run on 2026-12-02 against the built packages: the outputs above are what they printed, character for character.
+
+---
+
+## FINDING-17: `goPrevious()` and `goBack()` move a completed wizard, and nothing moves it forward again
+
+**Reported as:** FINDING-C2 (author C), FINDING-B3 (B), FINDING-D2 (D), FINDING-E5 (E), FINDING-F4 (F) and FINDING-H4 (H): six authors, seven scenarios, independently. The text and the reproduction are author C's, which has the machine, a binding, `goBack()` and both readings of what Back should mean. What Back should do on a completed wizard is open: see "Decisions needed".
+
+**What I did.** Completed a wizard and pressed Back.
+
+**What happened.** `goPrevious()` went to the previous step of the history, and so did `goBack(1)`. `isCompleted` stayed `true`. From there `goNext()` rejects with "Wizard is already completed", as do `goTo()` and `submit()`: the wizard is completed, stands on an earlier step and takes no step forward. Only `reset()` gets it out.
+
+In a binding `goPrevious()` resolves `true`. Its navigation slice then says `canGoNext: true, isLastStep: false` for the step it went back to, so a UI offers "Next", and that click resolves `false` with the error in `onError`.
+
+**What I expected.** The same answer from every navigation method. `goNext()`, `goTo()` and `submit()` start with
+
+```ts
+if (this.state.isCompleted) {
+	throw new WizardNavigationError("Wizard is already completed");
+}
+```
+
+and `goPrevious()` and `goBack()` have no such check. The docs do not say what Back does on a completed wizard. Two readings are consistent, and the library implements neither: Back is refused like every other move, or Back reopens the wizard (`isCompleted: false`) so the user can correct an answer and finish again. The second is what a user who presses Back on a result page wants: in the screener, to correct the income that made them "not eligible".
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const build = () =>
+	createWizard("finished")
+		.step("a", (step) => step.next("b"))
+		.step("b", (step) => step.next("c"))
+		.step("c", (step) => step)
+		.build();
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const outcome = (promise) =>
+	promise.then(
+		() => "resolved",
+		(error) => `rejected: ${error.message}`,
+	);
+
+// WizardMachine
+const machine = new WizardMachine(build(), {}, {});
+await tick();
+await machine.goNext();
+await machine.goNext();
+await machine.submit();
+console.log(machine.snapshot.currentStepId, machine.snapshot.isCompleted); // c true
+console.log(await outcome(machine.goNext())); // rejected
+console.log(await outcome(machine.goTo("a"))); // rejected
+console.log(await outcome(machine.submit())); // rejected
+console.log(await outcome(machine.goPrevious())); // resolved
+console.log(machine.snapshot.currentStepId, machine.snapshot.isCompleted, machine.history);
+console.log(await outcome(machine.goBack(1))); // resolved
+console.log(machine.snapshot.currentStepId, machine.snapshot.isCompleted, machine.history);
+console.log(await outcome(machine.goNext())); // rejected: the wizard cannot return to its end
+
+// A binding
+const errors = [];
+const { manager } = createMachineAndManager({
+	definition: build(),
+	context: {},
+	initialData: {},
+	getCallbacks: () => ({ onError: (error) => errors.push(error.message) }),
+});
+const actions = createWizardActions(manager, () => {});
+await tick();
+await actions.goNext();
+await actions.goNext();
+await actions.submit();
+await tick();
+const nav = () => {
+	const { canGoPrevious, canGoNext, isLastStep } = manager.getNavigationSnapshot();
+	return JSON.stringify({ canGoPrevious, canGoNext, isLastStep });
+};
+console.log(manager.getStateSnapshot().isCompleted, nav());
+console.log(await actions.goPrevious(), manager.getStateSnapshot().currentStepId, manager.getStateSnapshot().isCompleted);
+await tick();
+console.log(nav());
+console.log(await actions.goNext(), errors);
+```
+
+```
+c true
+rejected: Wizard is already completed
+rejected: Wizard is already completed
+rejected: Wizard is already completed
+resolved
+b true [ 'a', 'b' ]
+resolved
+a true [ 'a' ]
+rejected: Wizard is already completed
+true {"canGoPrevious":true,"canGoNext":false,"isLastStep":true}
+true b true
+{"canGoPrevious":true,"canGoNext":true,"isLastStep":false}
+false [ 'Wizard is already completed' ]
+```
+
+**What else moves with it.** Each of the other reports saw a consequence of its own, all re-run on 2026-12-02:
+
+- The hooks of the steps run. In `workspace-onboarding` the `onLeave` of the last step saves a draft of a workspace that already exists (author E: `[ 'workspace created', 'draft saved' ]`); in `url-synced` the `onEnter` of the step before pushes its URL, so the address bar leaves the page the finished wizard had navigated to (author H: `entered: [ 'a', 'b', 'a' ]`).
+- `progress.isLastStep` is `false` on the step the wizard went back to, so the primary button reads "Next" again, and that button is refused (author D: `true method completed=true isLastStep=false 100%`).
+- The persistence plugin saves the move like any other: with `clearOnComplete: false` a reload brings back a completed wizard on an earlier step (author F, `job-application`).
+- A binding's `canGoPrevious` is `true` on a completed wizard, and after the Back its `canGoNext` is `true` for a click that can only be refused (authors C and H).
+- `goBack(1)` does the same (authors B and C ran it; author E had only read it in the source).
+
+**Affected.** `WizardMachine` and every binding: headless, the vanilla reference runner and all five runners fail the marked steps in the same way. The markers have no scope.
+
+**Pinned by.** Seven steps, each `{ do: "previous", refused: true }` on the completed wizard with the wizard expected to stay on its last step:
+
+| Walkthrough | `observed` | After the marked step |
+|---|---|---|
+| `support-triage / back-from-a-finished-session` | `{ result: "ok", banner: null, step: … }` | last step |
+| `eligibility-screener / back-from-the-decision` | `{ result: "ok", banner: null, step: "residency" }` | last step |
+| `insurance-quote / finished-quote` | `{ result: "ok", step: "vehicle", banner: null }` | last step |
+| `payment-confirmation / paid-is-final` | `{ result: "ok", step: "method", isLastStep: false }` | a `reset`, which passes either way |
+| `workspace-onboarding / after-completion` | `{ result: "ok", step: "integrations", banner: null }` | a `cancel`, which ends in the same state either way |
+| `job-application / kept-after-completion` | `{ result: "ok", step: "documents" }` | last step |
+| `url-synced / finished-wizard-stays-put` | `{ result: "ok", step: "plan", "fixture.path": "/signup/plan" }` | last step |
+
+Four of them also assert the banner "Wizard is already completed" for the refused Back; `payment-confirmation`, `job-application` and `url-synced` leave the banner open, because what a fixed `goPrevious()` reports is not known.
+
+**Suggested fix.** Decide what Back means on a completed wizard and make `goPrevious()` and `goBack()` do it: either the `isCompleted` check the other three methods have, or a write of `isCompleted: false` together with the move. Document the choice next to `onComplete`.
+
+**Verified.** The scripts of all six reports re-run on 2026-12-02 against the built packages; each printed what its author had pasted, character for character. No two of them disagree.
+
+---
+
+## FINDING-18: the navigation slice waits for a computation of a step the wizard has left
+
+**Reported as:** FINDING-B4 (author B, `loan-application`). Author C describes the same mechanism as an observation ("one slow lookup holds up a binding's navigation flags for every later step", `eligibility-screener`).
+
+**What I did.** A step whose `next` is an asynchronous resolver that asks a credit bureau. The wizard arrives on that step: the binding resolves the next step in the background, for `canGoNext` and `isLastStep`, and the bureau takes its time. Then, before the bureau has answered, the wizard is reset.
+
+**What happened.** The wizard is on its first step with fresh data. `isFirstStep` is `true`, and `canGoPrevious` and `availableSteps` are still those of the step before the reset: a Back button that is enabled on the first step, and a step list with a step whose guard now says no. They stay that way until the bureau answers the question of the abandoned step, however long that takes.
+
+The same holds without a reset, on the step with the resolver itself: its `canGoPrevious` and `availableSteps` are the ones of the step the wizard came from for as long as the resolver is pending. In the reproduction `canGoPrevious` is `false` on the second step while `goPrevious()` works.
+
+**What I expected.** Flags for the step the wizard is on. `canGoPrevious` and `availableSteps` do not depend on the resolver at all. The guides say (`svelte-integration.md`, "Navigation flags: a synchronous seed, then the async result"; the Solid guide has the same): "The authoritative values land once `getNextStepId()` / `getPreviousStepId()` / `getAvailableSteps()` resolve, one microtask later. […] after a step change they keep their previous values." "One microtask" is true of a synchronous graph only, and "their previous values" does not say that a computation for another step, of a wizard state that no longer exists, is waited for first.
+
+`WizardStateManager.computeNavigationStateAsync()` awaits the three questions with one `Promise.all` and runs one computation at a time: a request that arrives meanwhile only sets `navigationDirty`. The result of the stale computation is dropped when it arrives, and only then is the current step computed.
+
+**Reproduction.**
+
+```ts
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+let answer;
+const definition = createWizard("stale")
+	.step("intro", (step) => step.next("review"))
+	.step("review", (step) =>
+		// A scoring service that takes its time.
+		step.nextResolver(() => new Promise((resolve) => (answer = resolve))),
+	)
+	.step("offer", (step) => step.enabled((data) => data.approved))
+	.build();
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: { approved: true },
+	getCallbacks: () => ({}),
+});
+const actions = createWizardActions(manager, () => {});
+const look = (label) => {
+	const { canGoPrevious, isFirstStep, availableSteps } =
+		manager.getNavigationSnapshot();
+	console.log(
+		label,
+		manager.getStateSnapshot().currentStepId,
+		JSON.stringify({ isFirstStep, canGoPrevious, availableSteps }),
+	);
+};
+
+await tick();
+look("mounted:             ");
+await actions.goNext();
+await tick();
+look("the service is asked:"); // canGoPrevious is still the one of "intro"
+console.log("goPrevious() works:  ", await actions.goPrevious());
+await tick();
+actions.reset({ approved: false });
+await tick();
+look("after reset:         "); // "offer" is disabled now, and still listed
+answer("offer");
+await tick();
+look("after the answer:    ");
+```
+
+```
+mounted:              intro {"isFirstStep":true,"canGoPrevious":false,"availableSteps":["intro","review","offer"]}
+the service is asked: review {"isFirstStep":false,"canGoPrevious":false,"availableSteps":["intro","review","offer"]}
+goPrevious() works:   true
+after reset:          intro {"isFirstStep":true,"canGoPrevious":false,"availableSteps":["intro","review","offer"]}
+after the answer:     intro {"isFirstStep":true,"canGoPrevious":false,"availableSteps":["intro","review"]}
+```
+
+**Author C's view of it.** Without a reset: while a resolver of the second step waits for its service, the user goes back to the first step, and the flags of that step are not computed. `canGoPrevious` stays `true` on the first step for as long as the lookup of the second step takes, and a click on Back resolves `false` (as author C measured it; quoted, not re-run by me in this form):
+
+```
+O5 on the first step, lookup of the second pending: {"isFirstStep":true,"canGoPrevious":true}
+O5 goPrevious -> false
+O5 lookup answered: {"isFirstStep":true,"canGoPrevious":false}
+```
+
+`eligibility-screener / left-the-step-while-rules-load` goes through this and asserts only what every runner shows: the seeded flags while the lookup is open, and all flags once it is answered.
+
+**Affected.** All six runners on a real binding (React plain and StrictMode, Vue, Svelte runes and store, Solid): they share `WizardStateManager`. Not `WizardMachine` (it has no slice), and not the vanilla reference runner of `examples/scenarios`, which starts a computation on every change and lets the latest win. That difference is deliberate, see the note on the vanilla runner in `examples/scenarios/README.md`.
+
+**Pinned by.** `loan-application / stale-navigation-after-reset`, a registered walkthrough since the marker can name runners: the `reset` step expects the slice of a fresh first step and carries
+
+```ts
+knownIssue: {
+	finding: "FINDING-18: the navigation slice waits for a computation of a step the wizard has left",
+	runners: ["bindings"],
+	observed: {
+		"navigation.canGoPrevious": true,
+		"navigation.availableSteps": ["loan", "employment", "employer", "consent", "review"],
+	},
+}
+```
+
+The vanilla runner and the headless run must pass the step, and do. The two steps after it (the gate is released, the slice is asserted again) hold with and without the bug. Before the marker could be scoped this was four dedicated tests, one per example app, that ran the unregistered walkthrough and compared its failure; they are deleted.
+
+**Suggested fix.** Do not queue: give every computation a number, start one on every request and drop a result that is not the latest (what the reference runner does). Or at least compute `getPreviousStepId()` and `getAvailableSteps()` apart from `getNextStepId()`, so that a slow resolver holds up nothing but the two flags it decides.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-19: `clearHistory()` forgets which steps a function guard disables
+
+**Reported as:** FINDING-C3 (author C, `support-triage`) and FINDING-H3 (author H, `review-and-edit`), independently, both in dedicated tests.
+
+**What I did.** Called `clearHistory()` on a wizard whose branch steps have function `enabled` guards, in the middle of a branch.
+
+**What happened.** Every step whose guard is false went from "skipped" to "pristine". `progress.enabledSteps` and `enabledStepIds` grew by those steps, and `percentage` fell accordingly. The next navigation asks the guards and marks them "skipped" again.
+
+**What I expected.** The closed steps stay "skipped". The JSDoc of `clearHistory()` says it "Resets all step statuses to their initial values", and the initial value of a step with a false function guard is "skipped": that is what the constructor and `reset()` arrive at, because both ask the guards right after they write the statuses (`initializeFirstStep()` → `refreshGuardStatuses()`). `clearHistory()` calls `initializeStepStatuses()`, which only knows static `enabled: false`, and stops there.
+
+`core-concepts.md` lists when function guards are re-evaluated (after the initial step is entered, after `reset()`, after every committed navigation) and says "A data change alone does not re-run them". `clearHistory()` is not in the list, and it does more than not re-run them: it erases their last result.
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const definition = createWizard("clear")
+	.step("plan", (step) =>
+		step.nextWhen([
+			{ when: (data) => data.plan === "pro", to: "billing" },
+			{ when: () => true, to: "done" },
+		]),
+	)
+	.step("billing", (step) => step.enabled((data) => data.plan === "pro").next("done"))
+	.step("done", (step) => step)
+	.build();
+const machine = new WizardMachine(definition, {}, { plan: "free" });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const look = (label) => {
+	const { stepStatuses, progress } = machine.snapshot;
+	console.log(label, JSON.stringify(stepStatuses), progress.enabledSteps, JSON.stringify(progress.enabledStepIds));
+};
+
+await tick();
+look("constructed  ");
+machine.clearHistory();
+await tick();
+look("clearHistory ");
+machine.reset();
+await tick();
+look("reset        ");
+machine.clearHistory();
+await machine.goNext();
+look("goNext       ");
+```
+
+```
+constructed   {"plan":"active","billing":"skipped","done":"pristine"} 2 ["plan","done"]
+clearHistory  {"plan":"active","billing":"pristine","done":"pristine"} 3 ["plan","billing","done"]
+reset         {"plan":"active","billing":"skipped","done":"pristine"} 2 ["plan","done"]
+goNext        {"plan":"completed","billing":"skipped","done":"active"} 2 ["plan","done"]
+```
+
+The second report's script shows the same on a linear wizard and puts it next to what `clearHistory()` is documented to do (the "completed" → "pristine" of the third line is documented, the `b` in it is the finding):
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const definition = createWizard("clear-history")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) => step.next("c").enabled((data) => data.wantsExtras))
+	.step("c", (step) => step)
+	.build();
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const look = (label, machine) => {
+	const { stepStatuses, progress } = machine.snapshot;
+	console.log(label, stepStatuses, `${progress.completedSteps}/${progress.enabledSteps}`, `${progress.percentage}%`);
+};
+
+const machine = new WizardMachine(definition, {}, { wantsExtras: false });
+await tick();
+look("new machine     ", machine);
+await machine.goNext(); // a → c, "b" is skipped
+look("after goNext()  ", machine);
+machine.clearHistory();
+await tick();
+look("clearHistory()  ", machine);
+machine.reset();
+await tick();
+look("reset()         ", machine);
+```
+
+```
+new machine      { a: 'active', b: 'skipped', c: 'pristine' } 0/2 0%
+after goNext()   { a: 'completed', b: 'skipped', c: 'active' } 1/2 50%
+clearHistory()   { a: 'pristine', b: 'pristine', c: 'active' } 0/3 0%
+reset()          { a: 'active', b: 'skipped', c: 'pristine' } 0/2 0%
+```
+
+**Affected.** `WizardMachine`. The bindings do not expose `clearHistory()` as an action (an app reaches it through the machine), so no walkthrough can show it.
+
+**Suggested fix.** Let `clearHistory()` keep the "skipped" status of steps with a function guard (only reset the others), or refresh the guards after it the way `reset()` does.
+
+**Pinned by.** Two pins: `examples/scenarios/tests/support-triage.test.ts` ("FINDING-19: after clearHistory() the steps off the trail are open again": expected the branch `"skipped"` and five enabled steps, observed `"pristine"` and all thirteen) and `examples/scenarios/tests/review-and-edit.test.ts` ("FINDING-19: after clearHistory() a step that its guard disables counts in the progress": expected `{ guarantor: "skipped", enabledSteps: 4 }`, observed `{ guarantor: "pristine", enabledSteps: 5 }`). The second has a plain test next to it for what the next navigation repairs.
+
+**Verified.** Both scripts re-run on 2026-12-02 against the built packages: the outputs above are what they printed, character for character.
+
+---
+
+## FINDING-20: the Solid quick start leaves no button to finish an async ending
+
+**Revised: Medium, not Low.** The example is the quick start of a binding. A reader who copies it and gives a step an async ending has a wizard that cannot be finished, with no error anywhere.
+
+**Reported as:** FINDING-C4 (author C, `eligibility-screener`). Docs only: every flag has its documented value, the example combines them wrongly.
+
+**Found in:** `eligibility-screener`, while asserting `progress.isLastStep` next to `navigation.isLastStep` and `canGoNext`. No step carries a marker: every flag has its documented value. The docs example combines them wrongly.
+
+**What I did.** Read the buttons of the quick start in `packages/docs/guide/solid-integration.md` against a step whose end is only found asynchronously (an async `nextResolver` that returns `null`, or a static `next` to a step closed by an async guard):
+
+```tsx
+<Show
+	when={wizard.progress.isLastStep}
+	fallback={
+		<button
+			onClick={() => wizard.goNext()}
+			disabled={!wizard.canGoNext || wizard.isNavigating}
+		>
+			Next
+		</button>
+	}
+>
+	<button onClick={() => wizard.actions.submit()} disabled={wizard.isSubmitting}>
+		Submit
+	</button>
+</Show>
+```
+
+**What happened.** On such a step `progress.isLastStep` is `false` (the conservative synchronous answer, as documented), so the fallback is rendered: "Next". The binding has resolved the next step in the background and found none, so `canGoNext` is `false` (documented as well: "a next step exists"). "Next" is disabled, "Submit" is not rendered, and the user cannot finish. `goNext()` would have completed the wizard.
+
+**What I expected.** An example that works on every graph the guide describes. The other three guides do: React and Vue disable "Next" only on `isNavigating` and label it from `navigation.isLastStep`, with the comment "On the last step goNext() completes the wizard; canGoNext is false there." The Svelte guide says "canGoNext is false there, so don't disable on it."
+
+**Reproduction.** The flags the example reads, from the manager every binding wraps:
+
+```ts
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const LIMIT = 1800;
+const definition = createWizard("screener")
+	.step("household", (step) =>
+		// The limit comes from a service, so the resolver is async.
+		step.nextResolver(async (data) => (data.income > LIMIT ? null : "contact")),
+	)
+	.step("contact", (step) => step)
+	.build();
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: { income: 2000 },
+	getCallbacks: () => ({}),
+});
+const actions = createWizardActions(manager, () => {});
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+await tick();
+// What the Solid quick start renders from:
+const lastStep = manager.getStateSnapshot().progress.isLastStep; // <Show when={wizard.progress.isLastStep}>
+const { canGoNext, isLastStep } = manager.getNavigationSnapshot();
+console.log({ "progress.isLastStep": lastStep, canGoNext, "navigation.isLastStep": isLastStep });
+console.log(lastStep ? "Submit button" : `Next button, disabled=${!canGoNext}`);
+// The button that is not offered would have finished the wizard:
+console.log(await actions.goNext(), manager.getStateSnapshot().isCompleted);
+```
+
+```
+{
+  'progress.isLastStep': false,
+  canGoNext: false,
+  'navigation.isLastStep': true
+}
+Next button, disabled=true
+true true
+```
+
+In the Solid runner of the example app the walkthroughs `income-above-limit`, `eligible-without-a-fund` and `slow-rules-then-out` assert exactly this pair on the Solid binding: `isLastStep: false` and `navigation: { isLastStep: true, canGoNext: false }`. They pass because the runner follows the runner contract (the primary button is never disabled).
+
+**Affected.** The Solid guide only. Any app that copied its buttons, in any framework, on a wizard with an async resolver or an async guard at its end.
+
+**Suggested fix.** Write the Solid quick start like the others: one primary button, disabled only on `isNavigating`, labelled from `wizard.isLastStep`, calling `goNext()`.
+
+**Pinned by.** Nothing, and nothing can: the walkthroughs `eligibility-screener / income-above-limit`, `eligible-without-a-fund` and `slow-rules-then-out` assert the pair of flags the example trips over (`isLastStep: false`, `navigation: { isLastStep: true, canGoNext: false }`) on the Solid binding and pass, because the runner never disables its primary button.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-21: a navigation that fails in the `onEnter` of its target is refused, and the wizard has moved
+
+**Reported as:** FINDING-D1 (author D, `appointment-booking`), as "behaviour or docs". Which of two fixes is taken decides what the marked steps must say: see "Decisions needed".
+
+**Found in:** scenario 10 (`appointment-booking`), walkthroughs `times-fail-to-load` and `time-taken-meanwhile`. One step in each carries the `knownIssue` marker, in both environments.
+
+**What I did.** A step loads what it shows in its `onEnter`, as the guide suggests (`packages/docs/guide/core-concepts.md`, "onEnter": "Load data from API"). The request fails, so the hook rejects. In the scenario: the list of free times of the slot step, and the provisional reservation the confirm step makes.
+
+**What happened.**
+
+- `machine.goNext()` rejected with the hook's error, and `onError` got it once. A binding's `goNext()` resolved `false`.
+- The wizard was on the target step anyway: `currentStepId` is the target, the step that was left is `"completed"`, the target is `"active"`, the history has the target.
+- `onStepLeave` fired for the step that was left. `onStepEnter` did not fire for the target, and the plugins' `afterTransition` did not either.
+- The step is shown without what its `onEnter` was to load. In the scenario the select of the slot step has no options, and the step's validator says "No times are free on this day", which is not true.
+- Nothing runs `onEnter` again while the wizard stays there. The user has to leave the step and come back. Leaving it runs its `onLeave` and fires `onStepLeave`, for a step that never finished entering. A step that acquires something in `onEnter` and releases it in `onLeave` (the reservation of the confirm step) gets the release without the acquisition.
+- From the confirm step of the scenario the user can press Finish at once: the wizard is on its last step, without the reservation that step exists to make.
+
+**What I expected.** One of two things, and the documentation says which. The JSDoc of `WizardBindingActions.goNext` in `packages/state/src/actions.ts`, the four integration guides and `migrating-to-v2.md` all say:
+
+> It resolves `true` when the wizard moved (or completed) and `false` when it did not
+
+and list "something threw (`onComplete`, a hook, a resolver, a lazy step load)" among the cases of `false`. For a throwing `onLeave`, `onSubmit`, resolver, `onComplete` and a failed load that is true: the wizard stays where it was. For a throwing `onEnter` the wizard moved and the answer is `false`. An application that follows the guide (`if (await goNext()) { /* the wizard moved */ }`) is wrong about where the wizard is.
+
+For `WizardMachine` nothing public describes the case. The behaviour is deliberate in the code: the comment on `navigateToStep()` in `packages/core/src/machine/wizard-machine.ts` (FIX F4) says "if `onEnter` throws, the machine remains on the target step (the state was already committed before `onEnter`) … No rollback". The lazy-step section of `defining-wizards.md` describes the neighbouring case the other way round: "When the **target** step fails to load in `goNext()`, the wizard stays on the current step".
+
+**Reproduction.**
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const calls = [];
+let slotsAreDown = true;
+const build = () =>
+	createWizard("booking")
+		.step("date", (step) => step.next("slot"))
+		.step("slot", (step) =>
+			step
+				.next("contact")
+				.onEnter(async () => {
+					calls.push("onEnter:slot");
+					if (slotsAreDown) throw new Error("The free times could not be loaded");
+				})
+				.onLeave(() => {
+					calls.push("onLeave:slot");
+				}),
+		)
+		.step("contact", (step) => step)
+		.build();
+
+// A binding.
+const errors = [];
+const events = [];
+const { manager } = createMachineAndManager({
+	definition: build(),
+	context: {},
+	initialData: {},
+	getCallbacks: () => ({
+		onError: (error) => errors.push(error.message),
+		onStepEnter: (stepId) => events.push(`enter:${stepId}`),
+		onStepLeave: (stepId) => events.push(`leave:${stepId}`),
+	}),
+});
+const actions = createWizardActions(manager, () => {});
+const machine = manager.getMachine();
+await tick();
+
+console.log(await actions.goNext()); // false: "the wizard did not move"
+console.log(machine.snapshot.currentStepId, manager.getStateSnapshot().currentStepId); // slot slot
+console.log(JSON.stringify(machine.snapshot.stepStatuses), machine.history);
+console.log(errors, events); // left "date", entered nothing
+
+slotsAreDown = false;
+console.log(await actions.goNext()); // true: on to "contact", the times were never loaded
+console.log(machine.snapshot.currentStepId, calls, events);
+
+// The machine alone.
+slotsAreDown = true;
+const alone = new WizardMachine(build(), {}, {});
+await tick();
+console.log(await alone.goNext().then(() => "resolved", (error) => `rejected: ${error.message}`));
+console.log(alone.snapshot.currentStepId, alone.history);
+```
+
+Output:
+
+```
+false
+slot slot
+{"date":"completed","slot":"active","contact":"pristine"} [ 'date', 'slot' ]
+[ 'The free times could not be loaded' ] [ 'enter:date', 'leave:date' ]
+true
+contact [ 'onEnter:slot', 'onLeave:slot' ] [ 'enter:date', 'leave:date', 'leave:slot', 'enter:contact' ]
+rejected: The free times could not be loaded
+slot [ 'date', 'slot' ]
+```
+
+The second `goNext()` leaves the slot step without its `onEnter` having been tried again: `calls` has one `onEnter:slot` and one `onLeave:slot`, and the events have `leave:slot` without an `enter:slot`.
+
+**Affected.** `WizardMachine` and, through `settled()` in `packages/state/src/actions.ts`, all four bindings: the two marked steps fail in the same way headless and in all five runners (React also under StrictMode). `goPrevious()` and `goTo()` go through the same `navigateToStep()`.
+
+**Effect on the catalog.** The marked steps state the refusal as the documentation describes it: `refused: true`, the wizard on the step it came from, that step `"active"` and the target as it was. The marker announces what is found instead:
+
+```ts
+knownIssue: {
+	finding: "FINDING-21: a navigation that fails in the onEnter of its target is refused, and the wizard is on the target step all the same",
+	observed: { step: "slot", "statuses.date": "completed", "statuses.slot": "active" },
+}
+```
+
+The banner, the recorded requests and the events of the same step are asserted next to it and hold. The steps after a marked one are written so that they pass wherever the wizard is: they return with `goTo(step, { skipValidation: true })`, which is a no-op on the step the wizard is already on, and go forward again. If the fix makes the navigation report a move instead of rolling back, the two steps need `refused` removed and their expectation turned round; the rest of both walkthroughs stays.
+
+**Suggested fix.** Either roll the navigation back when `onEnter` throws (history, statuses and `currentStepId` as before, so that `false` and the rejection mean what the documentation says and a retry is the same click), or keep the move, resolve `true` in the bindings and report the error only through `onError`. In both cases say in the guides what a failed `onEnter` leaves behind, and that `onLeave` of that step will run without a completed `onEnter`.
+
+**Pinned by.** `appointment-booking / times-fail-to-load` and `time-taken-meanwhile`, one step each, no scope. The steps after a marked one return with `goTo(step, { skipValidation: true })`, a no-op when the wizard is already there, so they pass wherever the wizard is.
+
+**Revised: what a rollback cannot undo, and the retry contract a fix needs.** By the time the target's `onEnter` fails, the source side of the move has run. Checked on 2026-12-02 on a two-step wizard, in this order:
+
+```
+first try: rejected: times failed to load | on slot | history ["date","slot"]
+  validate:date, onSubmit:date, plugin beforeTransition, onLeave:date, event onStepLeave(date), onEnter:slot
+the same click again: resolved | on slot | completed true
+```
+
+A rollback (decision 2 (a)) puts back `currentStepId`, the history and the statuses. It cannot take back what `onSubmit` and `onLeave` of the source did outside the wizard: a request that was sent, a reservation that was released. And once the wizard is back on the source, the retry is the same click, which runs the validator, `onSubmit`, `beforeTransition` and `onLeave` **again**. So the fix has to come with a contract, one of:
+
+- the source-side hooks are documented as "may run more than once per move", and the guides say they must be idempotent;
+- a refused entry leaves the wizard in a state from which the retry repeats only the target's `onEnter` (a "pending entry" the application can retry, see decision 20).
+
+**Test idea for the fix.** Count the calls, do not only look at where the wizard is: a step with `onSubmit` and `onLeave` that record, a target whose `onEnter` fails once. After the failed move and one retry, assert the counts the contract promises (`onSubmit` 1 or 2, `onLeave` 1 or 2, `onEnter` 2, `onStepLeave` events to match), and that the second Next on the source is a real move and not a completion. Today the second click completes the wizard from the half-entered step, as the last line above shows.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-22: a superseded operation reports the error of the request it abandoned
+
+**Reported as:** FINDING-E1 (author E, `flight-check-in`).
+
+**What I did.** A session times out while a request of the wizard is on its way: `goNext()` (or `submit()`) is waiting for a hook, the application calls `reset()`, and the server then rejects the request because its session is over (a 401). Tried for the request in a validator, in `onSubmit`, `onLeave`, the target step's `onEnter` and `onComplete`.
+
+**What happened.** For the validator: nothing, which is right. For the other four: the error of the abandoned request is delivered to `onError` (a binding shows it in the new session), to every plugin's `onError` with the step and the data of the **new** session, and the machine's promise rejects.
+
+**What I expected.** A superseded operation is a silent no-op. The JSDoc of `WizardMachine.restore()` says so for all of them: "a pending transition (e.g. `goNext()` awaiting `onLeave`), a pending `validate()`, and the constructor's / `reset()`'s pending initial-step `onEnter` resume as silent no-ops instead of committing over (or emitting against) the restored state". `onError` and the plugin `onError` are emitted against the new state. The validator path does it right (`runValidation()` checks the generation in its `catch`). `withTransition()`, the `catch` of `submit()` and the `catch` around `onEnter` in `navigateToStep()` call `handleError()` without looking at `isTransitionStale()`.
+
+A request that fails because the session ended is the most likely thing to happen to a request that was in flight when the session ended, so this is the common case, not a corner.
+
+**Reproduction.**
+
+```js
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function run(hook) {
+	let request;
+	const pending = () => new Promise((_resolve, reject) => (request = { reject }));
+	const builder = createWizard(`stale-${hook}`)
+		.step("a", (step) => {
+			step.next("b");
+			if (hook === "validate") step.validate(pending);
+			if (hook === "onSubmit") step.onSubmit(pending);
+			if (hook === "onLeave") step.onLeave(pending);
+		})
+		.step("b", (step) => {
+			if (hook === "onEnter") step.onEnter(pending);
+		});
+	if (hook === "onComplete") builder.onComplete(pending);
+	const errors = [];
+	const pluginErrors = [];
+	const { manager } = createMachineAndManager({
+		definition: builder.build(),
+		context: {},
+		initialData: { name: "old session" },
+		getCallbacks: () => ({ onError: (error) => errors.push(error.message) }),
+		plugins: [
+			{
+				name: "spy",
+				onError: (error, ctx) =>
+					void pluginErrors.push(`${ctx.phase} on "${ctx.stepId}" with ${JSON.stringify(ctx.data)}`),
+			},
+		],
+	});
+	const actions = createWizardActions(manager, () => {});
+	const machine = manager.getMachine();
+	await tick();
+	if (hook === "onComplete") await actions.goNext();
+
+	// Headless, to see what the machine's own promise does.
+	const moving = (hook === "onComplete" ? machine.submit() : machine.goNext()).then(
+		() => "resolved",
+		(error) => `rejected: ${error.message}`,
+	);
+	await tick();
+	actions.reset();
+	actions.updateField("name", "new session");
+	await tick();
+	request.reject(new Error("401: the session has expired"));
+	console.log(
+		`${hook.padEnd(10)} machine: ${await moving} | onError: ${JSON.stringify(errors)} | plugin onError: ${JSON.stringify(pluginErrors)}`,
+	);
+}
+
+for (const hook of ["validate", "onSubmit", "onLeave", "onEnter", "onComplete"]) {
+	await run(hook);
+}
+```
+
+```
+validate   machine: resolved | onError: [] | plugin onError: []
+onSubmit   machine: rejected: 401: the session has expired | onError: ["401: the session has expired"] | plugin onError: ["transition on \"a\" with {\"name\":\"new session\"}"]
+onLeave    machine: rejected: 401: the session has expired | onError: ["401: the session has expired"] | plugin onError: ["transition on \"a\" with {\"name\":\"new session\"}"]
+onEnter    machine: rejected: 401: the session has expired | onError: ["401: the session has expired"] | plugin onError: ["transition on \"a\" with {\"name\":\"new session\"}"]
+onComplete machine: rejected: 401: the session has expired | onError: ["401: the session has expired"] | plugin onError: ["submit on \"a\" with {\"name\":\"new session\"}"]
+```
+
+`cancel()` supersedes the same way. An async resolver was not tried (FINDING-5 gets in the way).
+
+**Affected.** `WizardMachine` and, through it, all five runners and the reference runner in plain DOM. The two environments show it differently:
+
+- headless the abandoned `goNext()` rejects, where a dropped move must resolve;
+- a binding resolves `false` for a rejection, which happens to be what it owes a dropped move, so only the banner gives it away. Because of this, FINDING-3 does not show on these steps.
+
+**Pinned by.** `flight-check-in / expired-session-hooks`: four steps (a reset during `onLeave`, the target's `onEnter`, `onSubmit` and `onComplete`, each followed by the late 401), every one with one marker per environment:
+
+```ts
+knownIssue: [
+	{ finding: "FINDING-22: …", environments: ["machine"], observed: { result: "refused", banner: "Your session has expired. Start the check-in again." } },
+	{ finding: "FINDING-22: …", environments: ["dom"], observed: { banner: "Your session has expired. Start the check-in again." } },
+]
+```
+
+Before a step could carry several markers this was two walkthroughs that differed in nothing but the marker (`expired-session-hooks` and `expired-session-hooks-in-a-runner`); they are one again. `flight-check-in / expired-session-lookup` is the validator case, which is silent as it should be.
+
+**Suggested fix.** In the three `catch` blocks, skip `handleError()` and return (resolve) when the transition is stale, as `runValidation()` does.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-23: `cancel()` takes no lock
+
+**Reported as:** FINDING-E2 (author E, `workspace-onboarding`). Point 3 follows the documented order and may be intended; the author says so.
+
+**Found in:** scenario 13, walkthroughs `finish-while-cancelling` and `cancel-twice` (one marked step each, both environments), and `reset-while-cancelling` (no marker, see below).
+
+**What I did.** Gave the definition an `onCancel` that takes a moment (the server discards a draft), called `cancel()`, and used the wizard before the handler had answered.
+
+**What happened.**
+
+1. `machine.isBusy` is `false` during the cancel. `goNext()` validates and moves; on the last step `submit()` runs `onComplete` and completes the wizard. When the handler answers, `cancel()` resets the completed wizard. The workspace was created for a user who had cancelled.
+2. A second `cancel()` calls `definition.onCancel` and `events.onCancel` again: two discard requests, two resets.
+3. A `reset()` during the pending cancel resets at once. Whatever the user types afterwards is wiped when the cancel finishes and resets again.
+
+**What I expected.** At least 1 and 2 not to happen. The guide (`react-integration.md`, "Reset & Cancel") says `cancel()` is used "to abandon the wizard. It awaits the optional `definition.onCancel` handler (where you can run server-side cleanup, e.g. delete a draft) and then resets." A wizard that is being abandoned should not complete. Navigation and `submit()` are serialised by a busy lock for exactly this kind of race ("prevents a double-click or a `submit()`/`goNext()` race from invoking `onSubmit` twice", JSDoc of `submit()`), and `cancel()` is outside it in both directions: it neither waits for a navigation nor keeps one out. A binding even shows `isNavigating: true` for the duration of `cancel()`, and the documented answer to "another navigation is in flight" is a refusal.
+
+Point 3 follows the documented order ("awaits the handler, then resets") and may be intended. It is listed because it comes from the same missing lock, and because a UI cannot tell: after the `reset()` a binding shows no busy flag (see FINDING-24).
+
+**Reproduction.**
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function build() {
+	const discards = [];
+	const created = [];
+	const definition = createWizard("cancel")
+		.step("name", (step) => step.next("finish").required("name"))
+		.step("finish", (step) => step)
+		.onComplete((data) => void created.push(data.name))
+		// The server takes a moment to discard the draft.
+		.onCancel(() => new Promise((resolve) => discards.push(resolve)))
+		.build();
+	const events = [];
+	const machine = new WizardMachine(definition, {}, { name: "" }, {
+		onStepEnter: (stepId) => events.push(`enter:${stepId}`),
+		onComplete: () => events.push("complete"),
+		onCancel: () => void events.push("cancel"),
+		onReset: () => events.push("reset"),
+	});
+	return { machine, discards, created, events };
+}
+
+{
+	const { machine, discards, created, events } = build();
+	await tick();
+	machine.updateField("name", "Acme");
+	const cancelling = machine.cancel();
+	await tick();
+	console.log("cancel pending: isBusy", machine.isBusy);
+	await machine.goNext();
+	await machine.submit();
+	console.log(
+		"while cancelling: step", machine.snapshot.currentStepId,
+		"completed", machine.snapshot.isCompleted, "created", created, "events", events.join(","),
+	);
+	discards[0]();
+	await cancelling;
+	await tick();
+	console.log("cancel done: step", machine.snapshot.currentStepId, "completed", machine.snapshot.isCompleted, "created", created);
+}
+{
+	const { machine, discards, events } = build();
+	await tick();
+	const first = machine.cancel();
+	const second = machine.cancel();
+	await tick();
+	console.log("two clicks on Cancel: the handler ran", discards.length, "times");
+	for (const done of discards) done();
+	await Promise.all([first, second]);
+	await tick();
+	console.log("events", events.join(","));
+}
+{
+	const { machine, discards } = build();
+	await tick();
+	const cancelling = machine.cancel();
+	await tick();
+	machine.reset();
+	machine.updateField("name", "Typed after the reset");
+	discards[0]();
+	await cancelling;
+	console.log("reset, typed, then the cancel finished: name =", JSON.stringify(machine.snapshot.data.name));
+}
+```
+
+```
+cancel pending: isBusy false
+while cancelling: step finish completed true created [ 'Acme' ] events enter:name,enter:finish,complete
+cancel done: step name completed false created [ 'Acme' ]
+two clicks on Cancel: the handler ran 2 times
+events enter:name,cancel,cancel,reset,enter:name,reset,enter:name
+reset, typed, then the cancel finished: name = ""
+```
+
+**Affected.** `WizardMachine`, all five runners and the reference runner.
+
+**Effect on the catalog.**
+
+- `finish-while-cancelling`: Finish pressed during a pending cancel is written as `refused`, with `completed: false` and nothing created. Marker, both environments: `observed: { result: "ok", completed: true, "fixture.created": ["Acme Robotics"] }`.
+- `cancel-twice`: the second click is expected to leave one discard request. Marker: `observed: { "fixture.discardRequests": 2 }`. The walkthrough then awaits both cancels as "went through". If a fix refuses the second one instead of joining it to the first, that `await` needs `refused: true`.
+- `reset-while-cancelling` asserts point 3 as it is (the typed name is gone after the cancel finishes), without a marker, since it is the documented order.
+
+**Suggested fix.** Let `cancel()` hold the busy lock while its handlers run (navigation and `submit()` are then refused as busy), and make a `cancel()` during a pending one return the promise of the first.
+
+**Pinned by.** `workspace-onboarding / finish-while-cancelling` (`observed: { result: "ok", completed: true, "fixture.created": ["Acme Robotics"] }`) and `cancel-twice` (`observed: { "fixture.discardRequests": 2 }`), no scope. `reset-while-cancelling` asserts point 3 as it is. How a fix treats the second `cancel()` (join or refuse) decides one `await` of `cancel-twice`: see "Decisions needed".
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-24: `isNavigating` turns off while `cancel()` is still waiting
+
+**Reported as:** FINDING-E3 (author E, `workspace-onboarding`).
+
+**What I did.** Called a binding's `cancel()` with a cancel handler that takes a moment, then `goNext()` on a step that fails validation.
+
+**What happened.** `isNavigating` was `true` after `cancel()` started and `false` as soon as the refused `goNext()` had settled, with the cancel handler still running.
+
+**What I expected.** `true` until `cancel()` settles. `WizardStateManager.runCancel()` documents "Sets isNavigating + notifies "loading", awaits the machine's cancel() […], then clears the loading flags", and its own comment states the intent: "one settling while the cancel handlers run must not clear the isNavigating flag cancel() is holding".
+
+`runCancel()` sets the flag with `setLoadingState({ isNavigating: true })` and takes no reference in `loadingCounts`. The next `trackLoading("isNavigating", …)` counts 0 → 1 → 0 and turns the flag off. The comment only covers operations that were in flight **before** the cancel (their epoch is discarded), not one that starts during it, and FINDING-23 is why one can.
+
+A `reset()` during the pending cancel does the same through `forceLoadingOff()`.
+
+**Reproduction.**
+
+```js
+import { createWizard } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let discarded;
+const definition = createWizard("flag")
+	.step("name", (step) => step.next("finish").required("name"))
+	.step("finish", (step) => step)
+	.onCancel(() => new Promise((resolve) => (discarded = resolve)))
+	.build();
+const { manager } = createMachineAndManager({
+	definition,
+	context: {},
+	initialData: { name: "" },
+	getCallbacks: () => ({ onError: () => {} }),
+});
+const actions = createWizardActions(manager, () => {});
+const isNavigating = () => manager.getLoadingSnapshot().isNavigating;
+await tick();
+
+const cancelling = actions.cancel();
+await tick();
+console.log("cancel pending:", isNavigating()); // true
+console.log("goNext ->", await actions.goNext()); // false: "name" is required
+console.log("cancel still pending:", isNavigating()); // false
+discarded();
+await cancelling;
+console.log("cancel done:", isNavigating()); // false
+```
+
+```
+cancel pending: true
+goNext -> false
+cancel still pending: false
+cancel done: false
+```
+
+**Affected.** All six runners on a real binding (React also under StrictMode). Not `WizardMachine` (it has no such flag), and not the reference runner in plain DOM, which counts the cancel as a call in flight.
+
+**Pinned by.** `workspace-onboarding / busy-while-cancelling`, a registered walkthrough since the marker can name runners. The refused `next` during the pending cancel expects `loading: { isNavigating: true }` and carries `runners: ["bindings"]`, `observed: { "loading.isNavigating": false }`. It asserts nothing about why the `next` is refused, so it holds with and without a fix of FINDING-23. The vanilla runner must pass the step, and does. Before the marker could be scoped the walkthrough ran from a dedicated test in each of the four example apps; those files are deleted.
+
+**Suggested fix.** In `runCancel()`, hold the flag through `trackLoading("isNavigating", () => this.machine.cancel())` after discarding the old references, or increment `loadingCounts.isNavigating` for the duration.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-25: a superseded `validate()` resolves the validator's answer
+
+**Reported as:** FINDING-E6 (author E, `flight-check-in`), as "docs or behaviour".
+
+**Found in:** scenario 14, dedicated test `examples/scenarios/tests/flight-check-in.test.ts` (a pin, named after this finding). No walkthrough can see it: a binding's `validate()` resolves nothing.
+
+**What I did.** Called `machine.validate()`, then `reset()` (and, separately, `cancel()`) while the validator was running, then let the validator answer `{ valid: true }`.
+
+**What happened.** The promise resolved `{ valid: true }`. The state was not written, which is right.
+
+**What I expected.** `defining-wizards.md`, "Validation": "A `validate()` superseded by `reset()` / `cancel()` / `restore()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`." That is true only when the supersede happens during the load of a lazy step or when the validator throws. Code that follows the sentence (`if ((await machine.validate()).valid) { … }`) goes on with a wizard that was reset.
+
+**Reproduction.**
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let answer;
+const definition = createWizard("superseded-validate")
+	.step("a", (step) =>
+		step.next("b").validate(() => new Promise((resolve) => (answer = resolve))),
+	)
+	.step("b", (step) => step)
+	.build();
+const machine = new WizardMachine(definition, {}, {});
+await tick();
+
+for (const supersede of ["reset", "cancel"]) {
+	const checking = machine.validate();
+	await tick();
+	if (supersede === "reset") machine.reset();
+	if (supersede === "cancel") await machine.cancel();
+	answer({ valid: true });
+	console.log(`superseded by ${supersede}():`, JSON.stringify(await checking));
+}
+```
+
+```
+superseded by reset(): {"valid":true}
+superseded by cancel(): {"valid":true}
+```
+
+`restore()` was not run: it starts a validation of its own, which the script above cannot tell from the first.
+
+**Affected.** `WizardMachine` only. The bindings' `validate()` returns nothing.
+
+**Suggested fix.** Return the documented result in the `if (this.generation !== gen)` branch after the validator, or change the sentence in the guide to "resolves the validator's own result without writing it".
+
+**Pinned by.** `examples/scenarios/tests/flight-check-in.test.ts`, "FINDING-25: a superseded validate() resolves the validator's answer, not the documented result": expected `{ valid: false, errors: { general: "Validation error occurred" } }`, observed `{ valid: true }`. The test first checks that the lookup was in flight when the reset came. No walkthrough can see it: a binding's `validate()` resolves nothing.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-26: a stored record that is not JSON is never cleared
+
+**Reported as:** FINDING-F1 (author F, `job-application`), as "behaviour or docs".
+
+**Found in:** `job-application`, walkthrough `corrupt-draft` (first step, marked, both environments). Also `examples/scenarios/tests/job-application.test.ts`, "FINDING-26: a record that is not JSON is still stored after the load that failed on it" (a pin).
+
+**What I did.** Put a string that is not JSON under the key of `localStorageAdapter` (a write that was cut off) and built the wizard with `createPersistencePlugin`.
+
+**What happened.** `onRestoreError` was called with `WizardRestoreError: Stored wizard snapshot at "…" is not valid JSON`, `ready` resolved `{ status: "failed" }` and the wizard started clean. The record stayed in the storage. Every later page load failed the same way, until the first save of the new wizard overwrote the record.
+
+**What I expected.** The record to be removed. `packages/docs/guide/plugins.md`, "Semantics":
+
+> **Failures are swallowed.** A corrupt, stale or unknown-step record is reported via `onRestoreError`, the record is cleared so it cannot re-fail on every mount, and the wizard starts clean.
+
+That holds for a record that parses but is not a snapshot, and for a snapshot `machine.restore()` rejects: `applyLoaded()` calls `hardClear()` in its `catch`. It does not hold when `adapter.load()` itself throws, which is what the built-in adapters do for invalid JSON. `onInit` in `packages/core/src/plugins/persistence.ts` reports the error and returns:
+
+```ts
+try {
+	loaded = adapter.load();
+} catch (err) {
+	reportRestoreError(err, undefined);
+	settleOnce({ status: "failed", error: toError(err) });
+	return;
+}
+```
+
+**Reproduction.**
+
+```ts
+import {
+	createPersistencePlugin,
+	createWizard,
+	localStorageAdapter,
+	WizardMachine,
+} from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const items = new Map();
+const storage = {
+	getItem: (key) => items.get(key) ?? null,
+	setItem: (key, value) => void items.set(key, value),
+	removeItem: (key) => void items.delete(key),
+};
+const definition = createWizard("job")
+	.step("personal", (step) => step.next("review"))
+	.step("review", (step) => step)
+	.build();
+
+async function open(label) {
+	const errors = [];
+	const plugin = createPersistencePlugin({
+		adapter: localStorageAdapter("draft", { storage }),
+		onRestoreError: (error) => errors.push(error.message),
+	});
+	const machine = new WizardMachine(definition, {}, { name: "" }, {}, [plugin]);
+	const outcome = await plugin.ready;
+	await tick();
+	console.log(label, outcome.status, errors, "stored:", storage.getItem("draft"));
+	await machine.destroy();
+}
+
+// A record that is JSON but not a snapshot: reported and cleared.
+storage.setItem("draft", JSON.stringify({ theme: "dark" }));
+await open("malformed, 1st load:");
+await open("malformed, 2nd load:");
+
+// A record that is not JSON: reported, and still there on every later load.
+storage.setItem("draft", '{"envelope":1,"version":1,"sav');
+await open("not JSON, 1st load:");
+await open("not JSON, 2nd load:");
+await open("not JSON, 3rd load:");
+```
+
+```
+malformed, 1st load: failed [ 'Persisted wizard snapshot envelope is malformed' ] stored: null
+malformed, 2nd load: skipped [] stored: null
+not JSON, 1st load: failed [ 'Stored wizard snapshot at "draft" is not valid JSON' ] stored: {"envelope":1,"version":1,"sav
+not JSON, 2nd load: failed [ 'Stored wizard snapshot at "draft" is not valid JSON' ] stored: {"envelope":1,"version":1,"sav
+not JSON, 3rd load: failed [ 'Stored wizard snapshot at "draft" is not valid JSON' ] stored: {"envelope":1,"version":1,"sav
+```
+
+**Affected.** `WizardMachine` and all five runners (the plugin is the same everywhere).
+
+**Effect on the catalog.** `corrupt-draft` asserts `fixture: { localKeys: [] }` on its first step and carries the marker with `observed: { "fixture.localKeys": ["wizard:job-application"] }`. The walkthroughs `foreign-data` and `unknown-step-draft` assert the same for the two cases that are cleared, without a marker.
+
+**Suggested fix.** Clear the record when `load()` throws a `WizardRestoreError`. Do not clear on any other error: a custom adapter rejects when the network is down, and that must not delete a draft on a server. The scenario `server-draft` asserts exactly that in `load-fails` (the server keeps the draft after a failed GET). If the plugin is left as it is, change the sentence in the guide.
+
+**Pinned by.** `job-application / corrupt-draft`, first step, no scope (`observed: { "fixture.localKeys": ["wizard:job-application"] }`), and `examples/scenarios/tests/job-application.test.ts`, "FINDING-26: a record that is not JSON is still stored after the load that failed on it" (expected no key, observed the draft key), with a plain test for "fails again on every page load while the record stays".
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-27: `restore()` validates the restored step and shows its errors
+
+**Reported as:** FINDING-F2 (author F, `job-application`, `server-draft`), as "behaviour or docs": the validation is deliberate code. See "Decisions needed". Related to FINDING-4, which notes that this validation raises no flag.
+
+**Found in:** `job-application`, walkthrough `reload-mid-flow` (the first `remount`, marked, both environments). Also `examples/scenarios/tests/server-draft.test.ts`, "FINDING-27: restore() validates the restored step and publishes the verdict" (a pin).
+
+**Revised: the validation is deliberate; the defect is the contract.** `restore()` ends with a fire-and-forget `validate()`, commented in the source as a fix ("FIX 11: re-validate the restored current step so a stale isValid:true on actually-invalid data is corrected"). The code does what its author meant. What is wrong is that two public texts promise the opposite: the API reference ("emits one `onStateChange` event") and the persistence recipe ("the user lands on the step they left"), and that `WizardSerializedState` carries `isValid` and `validationErrors` which a restore then overwrites. So this is not "restore() has a bug" but "the library has two contracts for a restore": decision 9.
+
+**What I did.** Filled the first step, pressed Next and arrived on the second step, whose fields are required and still empty. Nothing is wrong on screen: `isValid` is `true` and there are no validation errors. Reloaded the page (the persistence plugin restores the draft), or by hand: `serialize()`, a new machine, `restore()`.
+
+**What happened.** The second step came back with `isValid: false` and a validation error for every required field. The user is told "title is required" on a step they have not tried to leave. `restore()` emitted `onStateChange` twice, and `serialize()` no longer returned what had been restored.
+
+**What I expected.** The step as it was before the reload. The snapshot that was restored says `isValid: true` and has no `validationErrors`; both are part of `WizardSerializedState`, so the library stores them in order to bring them back. The recipe (`packages/docs/recipes/persist-progress.md`) promises: "the user lands on the step they left, with their data and history". The API reference (`packages/docs/guide/api/core.md`, "Persist and Restore State") says:
+
+> `restore()` validates that serialized step IDs still exist in the wizard definition. It emits one `onStateChange` event and does not replay step lifecycle hooks.
+
+The cause is deliberate code, not an accident, which is why this may be a documentation issue: `restore()` ends with `void this.validate().catch(() => {})` ("FIX 11: re-validate the restored current step so a stale isValid:true on actually-invalid data is corrected"). `validate()` writes `validationErrors` and `isValid` and notifies.
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const definition = () =>
+	createWizard("job")
+		.step("personal", (step) => step.next("experience").required("name"))
+		.step("experience", (step) => step.next("review").required("title"))
+		.step("review", (step) => step)
+		.build();
+const look = (machine) => {
+	const { currentStepId, isValid, validationErrors } = machine.snapshot;
+	return JSON.stringify({ currentStepId, isValid, validationErrors });
+};
+
+// The user fills the first step and arrives on the second one.
+const before = new WizardMachine(definition(), {}, { name: "", title: "" });
+before.updateField("name", "Ada");
+await before.goNext();
+await tick();
+console.log("before the reload:", look(before));
+const saved = JSON.parse(JSON.stringify(before.serialize()));
+console.log("saved:", JSON.stringify({ isValid: saved.isValid, validationErrors: saved.validationErrors }));
+
+// The page is reloaded and the snapshot restored.
+let changes = 0;
+const after = new WizardMachine(definition(), {}, { name: "", title: "" }, {
+	onStateChange: () => (changes += 1),
+});
+await tick();
+changes = 0;
+after.restore(saved);
+console.log("right after restore():", look(after), "onStateChange:", changes);
+await tick();
+console.log("a moment later:", look(after), "onStateChange:", changes);
+console.log(
+	"serialize() returns what was restored:",
+	JSON.stringify(after.serialize()) === JSON.stringify(saved),
+);
+```
+
+```
+before the reload: {"currentStepId":"experience","isValid":true}
+saved: {"isValid":true}
+right after restore(): {"currentStepId":"experience","isValid":true} onStateChange: 1
+a moment later: {"currentStepId":"experience","isValid":false,"validationErrors":{"title":"title is required"}} onStateChange: 2
+serialize() returns what was restored: false
+```
+
+**Affected.** `WizardMachine` and all five runners: the persistence plugin restores through `machine.restore()`, and so does `actions.restore()` of every binding.
+
+**Effect on the catalog.** The first `remount` of `reload-mid-flow` asserts `isValid: true` and `errors: []` and carries the marker. The other reloads of the catalog happen on steps that are valid, or do not assert `errors`, so that a fix either way leaves them alone. `reload-keeps-error-status` reloads a step that was refused before: there the errors were on screen already, and the walkthrough asserts the status `"error"`, not the list of errors.
+
+**Suggested fix.** Either restore `isValid` and `validationErrors` as they are in the snapshot and leave validation to the next `validate()` / navigation, or keep the validation and say so in the API reference and the recipe ("after a restore the current step is validated and its errors are shown"), with the event count corrected.
+
+**Pinned by.** `job-application / reload-mid-flow`, the first `remount`, no scope: the step expects `isValid: true` and `errors: []` and the marker announces `{ isValid: false, errors: ["currentTitle", "yearsOfExperience"] }`. And `examples/scenarios/tests/server-draft.test.ts`, "FINDING-27: restore() validates the restored step and publishes the verdict": expected one state change, `isValid: true`, no errors and a round trip; observed two state changes, `isValid: false`, the two "required" errors and no round trip.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-28: the analytics report does not follow a restored session
+
+**Reported as:** FINDING-F3 (author F, `onboarding-funnel`).
+
+**Found in:** `onboarding-funnel`, walkthrough `resumed-session` (the `reset` and the `next` after it, marked). The walkthrough runs headless and in every runner.
+
+**What I did.** Registered `createPersistencePlugin` and `createAnalyticsPlugin` on one wizard, which is what an onboarding funnel that can be resumed needs. Went to the third step, reloaded, then pressed Reset and went on.
+
+**What happened.** It depends on the order of the two plugins, and neither order is right.
+
+- **Persistence first.** After the reload the report is on the restored step, as it should be. After `reset()` the wizard is on the first step and the report is on the restored step again: `currentStep: "goals"`, and the time the user then spends on the first step is booked to `goals`. The next transition repairs `currentStep`, but `onStepComplete` is not called for the first step and its time stays in the wrong bucket.
+- **Analytics first.** After the reload the wizard is on `goals` and the report says `currentStep: "welcome"`. The time spent on the restored step is booked to `welcome`.
+
+**What I expected.** `AnalyticsReport.currentStep` to be the step the wizard is on, and the plugin guide's rule for a reset (`packages/docs/guide/plugins.md`, "Semantics"):
+
+> **Reset.** Resetting the wizard restarts the analytics session in place (timings, backtracks, and `completed` are cleared and the initial step's timer restarts).
+
+The plugin has no way to know. `restore()` dispatches no plugin hook, and `onReset` receives nothing, so the plugin restarts on "the initial step (captured in onInit)", which is `machine.snapshot.currentStepId` at that moment: the restored step when the persistence plugin ran before it.
+
+**Reproduction.**
+
+```ts
+import {
+	createAnalyticsPlugin,
+	createPersistencePlugin,
+	createWizard,
+	localStorageAdapter,
+	WizardMachine,
+} from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const definition = () =>
+	createWizard("funnel")
+		.step("welcome", (step) => step.next("role"))
+		.step("role", (step) => step.next("goals"))
+		.step("goals", (step) => step)
+		.build();
+
+for (const order of ["persistence first", "analytics first"]) {
+	const items = new Map();
+	const storage = {
+		getItem: (key) => items.get(key) ?? null,
+		setItem: (key, value) => void items.set(key, value),
+		removeItem: (key) => void items.delete(key),
+	};
+	let now = 0;
+	const open = () => {
+		const persistence = createPersistencePlugin({
+			adapter: localStorageAdapter("progress", { storage }),
+			debounceMs: 0,
+		});
+		const analytics = createAnalyticsPlugin({ now: () => now });
+		const machine = new WizardMachine(
+			definition(),
+			{},
+			{ name: "" },
+			{},
+			order === "persistence first"
+				? [persistence, analytics]
+				: [analytics, persistence],
+		);
+		const report = () => {
+			const { currentStep, stepTimings } = analytics.getReport();
+			return `wizard on "${machine.snapshot.currentStepId}", report on "${currentStep}", timings ${JSON.stringify(stepTimings)}`;
+		};
+		return { machine, report };
+	};
+
+	console.log(`--- ${order}`);
+	const first = open();
+	await first.machine.goNext();
+	await first.machine.goNext();
+	await tick();
+	await first.machine.destroy();
+
+	// The page is reloaded: the wizard is restored on "goals".
+	now = 10_000;
+	const second = open();
+	await tick();
+	now = 14_000; // four seconds on "goals"
+	console.log("after the reload:", second.report());
+
+	second.machine.reset();
+	await tick();
+	now = 17_000; // three seconds on "welcome"
+	console.log("after reset():   ", second.report());
+
+	await second.machine.goNext();
+	console.log("after goNext():  ", second.report());
+	await second.machine.destroy();
+}
+```
+
+```
+--- persistence first
+after the reload: wizard on "goals", report on "goals", timings {"goals":4000}
+after reset():    wizard on "welcome", report on "goals", timings {"goals":3000}
+after goNext():   wizard on "role", report on "role", timings {"goals":3000,"role":0}
+--- analytics first
+after the reload: wizard on "goals", report on "welcome", timings {"welcome":4000}
+after reset():    wizard on "welcome", report on "welcome", timings {"welcome":3000}
+after goNext():   wizard on "role", report on "role", timings {"welcome":3000,"role":0}
+```
+
+**Revised.** This entry had lost its output, its effect on the catalog and its suggested fix when the reports were merged. The script was run again on 2026-12-02 against the built packages, from `packages/react`; the output above is what it printed. It bears out the two bullets of "What happened": with the persistence plugin first the report is right after the reload and wrong after the reset; with the analytics plugin first it is wrong after the reload and right after the reset. In both orders the three seconds on `welcome` after the reset are booked without an `onStepComplete` for it.
+
+**Effect on the catalog.** `onboarding-funnel` registers the persistence plugin first, because the analytics plugin has to start on the restored step, and so shows the reset case: two steps of `resumed-session` are marked. No walkthrough has the other order. The order is also what makes the same walkthrough stop under React StrictMode, for another reason (FINDING-29).
+
+**Suggested fix.** Tell the plugins about a restore instead of leaving them to find out: an `onRestore` hook dispatched by `restore()`, or an analytics plugin that takes `snapshot.currentStepId` for the truth on every hook it gets (decision 21). Because the result depends on the order of the plugins, a fix needs **four** acceptance tests, not one: each order (persistence first, analytics first), after a restore and after a reset. A fix that is tested in one order only can pass and leave the other as it is.
+
+**Pinned by.** `onboarding-funnel / resumed-session`, the `reset` (`observed: { "fixture.currentStep": "goals", "fixture.stepTimings": { goals: 0 } }`) and the `next` after it, no scope. The walkthrough runs in every runner now; under React StrictMode it ends at its third step for another reason (FINDING-29), before it reaches these two.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-29: on a synchronous remount, plugins are destroyed after they were initialised again
+
+**Reported as:** FINDING-F5 (author F, `onboarding-funnel`) and FINDING-G4 (author G, `paywall-step`), independently, with the same cause, the same fix and the same broken plugin. The text is author F's; author G's script shows the bare order of the hooks.
+
+**What I did.** Gave a wizard more than one plugin, the persistence plugin first, and mounted it with `useWizard` under React StrictMode. Typed and pressed Next.
+
+**What happened.** Nothing was written to the storage, neither for the keystrokes nor for the step change, and no error was reported. Without StrictMode the same wizard saves.
+
+**What I expected.** The sequence the binding documents for a plugin under StrictMode, after which the plugin works. `UseWizardOptions.plugins` in `packages/react/src/use-wizard.tsx`:
+
+> `onInit` may run for a manager that is later discarded/recreated under React StrictMode or concurrent rendering, so `onInit` must be idempotent and any resource it acquires must be released in `destroy()`.
+
+The stage 1.3 observation recorded the sequence as `onInit`, `destroy`, `onInit` and noted that "the persistence plugin of the library handles it". That is true for the plugin that was registered **last**, and for no other. `PluginHost.destroyAll()` awaits each plugin in turn:
+
+```ts
+for (const plugin of reversed) {
+	await this.runIsolated(() => plugin.destroy?.(), "lifecycle");
+}
+```
+
+The first `destroy()` (of the last plugin) runs inside the call. Every further one runs a microtask later. `useWizard` cannot wait for `manager.destroy()` in an effect cleanup and builds the second manager in the same task, from the same plugin objects. So every plugin but the last sees `onInit`, `onInit`, `destroy`: the `destroy` that was meant for the first machine arrives after the plugin has set itself up for the second.
+
+- `createPersistencePlugin`: `destroy()` sets `destroyed = true`, and `schedule()` returns early from then on. The wizard on screen is never saved.
+- `createAnalyticsPlugin`: `destroy()` calls `onDropOff` and closes the timer of the session that has just begun. A drop-off is reported for a wizard the user is looking at.
+- `createLoggingPlugin`: the `destroy` line is logged after the second `init` line.
+
+The catalog's two other persistence scenarios do not show it, because the persistence plugin is their only plugin. The funnel without `resume` does not show it either: its analytics plugin happens to be registered last, and the fixture drops the logging plugin's late `destroy` line.
+
+StrictMode is not the only way to get here. The plugin guide tells React and Vue users to define `plugins` outside the component (`const plugins = [createLoggingPlugin({ level: "debug" })];` at module level). Unmounting such a wizard and mounting it again in the same task (a `key` change, a route change) hands the same plugin objects to a new machine while the old one is being destroyed. That was not tried in a binding; the reproduction below is exactly that sequence on bare machines.
+
+**Reproduction.**
+
+```ts
+import {
+	createAnalyticsPlugin,
+	createPersistencePlugin,
+	createWizard,
+	localStorageAdapter,
+	WizardMachine,
+} from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const items = new Map();
+const storage = {
+	getItem: (key) => items.get(key) ?? null,
+	setItem: (key, value) => void items.set(key, value),
+	removeItem: (key) => void items.delete(key),
+};
+const definition = createWizard("funnel")
+	.step("welcome", (step) => step.next("role"))
+	.step("role", (step) => step)
+	.build();
+
+const calls = [];
+const persistence = createPersistencePlugin({
+	adapter: localStorageAdapter("draft", { storage }),
+	debounceMs: 0,
+});
+const spy = (name, plugin) => ({
+	...plugin,
+	onInit: (machine) => {
+		calls.push(`${name}.onInit`);
+		return plugin.onInit?.(machine);
+	},
+	destroy: () => {
+		calls.push(`${name}.destroy`);
+		return plugin.destroy?.();
+	},
+});
+let now = 0;
+const dropOffs = [];
+const analytics = createAnalyticsPlugin({
+	now: () => now,
+	onDropOff: (stepId, ms) => dropOffs.push(`${stepId}:${ms}`),
+});
+// One plugin array for both managers, as `useWizard({ plugins })` has it.
+const plugins = [spy("persistence", persistence), spy("analytics", analytics), { name: "last" }];
+
+// What useWizard does under React StrictMode: build, destroy without
+// awaiting (an effect cleanup cannot wait), build again in the same task.
+const first = new WizardMachine(definition, {}, { name: "" }, {}, plugins);
+void first.destroy();
+const second = new WizardMachine(definition, {}, { name: "" }, {}, plugins);
+await tick();
+console.log(calls.join(", "));
+
+second.updateField("name", "Ada");
+await second.goNext();
+await tick();
+console.log("on step:", second.snapshot.currentStepId, "stored:", storage.getItem("draft"));
+
+now = 5000;
+console.log("drop-offs:", dropOffs, "time on role:", analytics.getReport().stepTimings.role);
+```
+
+```
+persistence.onInit, analytics.onInit, persistence.onInit, analytics.onInit, analytics.destroy, persistence.destroy
+on step: role stored: null
+drop-offs: [ 'welcome:0' ] time on role: 5000
+```
+
+The order alone, with three plugins that only record their calls (author G), and what it does to the persistence plugin in either position:
+
+```ts
+import { createPersistencePlugin, createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const definition = createWizard("remount")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) => step)
+	.build();
+
+// 1. The order of the hooks.
+const calls = [];
+const plugin = (name) => ({
+	name,
+	onInit: () => calls.push(`${name}.onInit`),
+	destroy: () => calls.push(`${name}.destroy`),
+});
+const plugins = [plugin("a"), plugin("b"), plugin("c")];
+
+const first = new WizardMachine(definition, {}, {}, {}, plugins);
+// What an unmount does: a cleanup function cannot await.
+void first.destroy();
+// What the remount does, in the same task (React StrictMode, a keyed remount).
+const second = new WizardMachine(definition, {}, {}, {}, plugins);
+await tick();
+console.log(calls.join(" "));
+
+// 2. What it does to a plugin: the persistence plugin stops saving.
+for (const order of ["persistence last", "persistence first"]) {
+	let stored = null;
+	const persistence = createPersistencePlugin({
+		debounceMs: 0,
+		adapter: {
+			load: () => stored,
+			save: (snapshot) => { stored = snapshot; },
+			clear: () => { stored = null; },
+		},
+	});
+	const other = { name: "other" };
+	const list = order === "persistence last" ? [other, persistence] : [persistence, other];
+	const mounted = new WizardMachine(definition, {}, { name: "" }, {}, list);
+	void mounted.destroy();
+	const remounted = new WizardMachine(definition, {}, { name: "" }, {}, list);
+	await tick();
+	remounted.updateField("name", "Ada");
+	await remounted.goNext();
+	await tick();
+	console.log(`${order}: stored step =`, stored?.state.currentStepId ?? null);
+}
+```
+
+```
+a.onInit b.onInit c.onInit c.destroy a.onInit b.onInit c.onInit b.destroy a.destroy
+persistence last: stored step = b
+persistence first: stored step = null
+```
+
+In the React runner under StrictMode the same three plugins record `a.onInit b.onInit c.onInit c.destroy a.onInit b.onInit c.onInit b.destroy a.destroy`.
+
+**This corrects an observation of stage 1.3.** "Under React StrictMode one plugin object sees `onInit`, `destroy`, `onInit`" and "the persistence plugin of the library handles it" are true for the plugin registered **last** and for no other. The test behind them had a single plugin, and a single plugin is always the last one.
+
+**Affected.** `@wizardkit/core` (`PluginHost.destroyAll()`), showing in `@wizardkit/react` under StrictMode with two or more plugins of which a stateful one is not the last. StrictMode is a development mode, so by this route the data loss is a development-only one. The other route is not: any binding does the same when a wizard is unmounted and mounted again in one task with plugin objects that are shared, for example a keyed remount or a route change with the module-level `const plugins = [...]` that the plugin guide recommends for React and Vue. **That route was not tried in a binding** by either author or by me; the scripts above are exactly that sequence on bare machines. The Vue, Svelte and Solid runners build new plugin objects for every mount and pass.
+
+**Pinned by.**
+
+- `onboarding-funnel / resumed-session`, registered for every runner since a marker can name one. Its third step (`next`, `fixture: { savedStep: "role" }`) carries `runners: ["react-strict"]`, `observed: { "fixture.savedStep": null }`, `stops: true`: nothing after it can be written for a funnel that stores nothing, so the walkthrough ends there in that one runner and runs to its end in the other seven.
+- `examples/scenarios/tests/onboarding-funnel.test.ts`: the order of the calls on bare machines (a plain test), and the pin "FINDING-29: the progress of the second machine is not saved": the move itself is asserted plainly, then the saved step is expected `"role"` and observed `null`.
+- `examples/react-examples/tests/paywall-step.test.tsx`, the pin "FINDING-29: StrictMode destroys every plugin but the last after it initialised it again": expected `onInit`, `destroy`, `onInit` for all three plugins, observed `onInit`, `onInit`, `destroy` for `usage-meter` and `paywall` and the documented order for `audit-log`, the one registered last.
+
+Effect on scenario authors: under StrictMode a scenario with more than one plugin registers `createPersistencePlugin` last (the runner probe happens to, `price-calculator` does it on purpose). `job-application` and `server-draft` have the persistence plugin as their only plugin.
+
+**Suggested fix.** Call every plugin's `destroy()` synchronously in `destroyAll()`, in reverse order, and await the returned promises afterwards (the way `dispatchComplete()` already invokes `onComplete` for the same reason: a teardown must not pre-empt a later plugin). Or give each `onInit` a token and let a plugin ignore a `destroy` that belongs to an older one, which is what the persistence plugin already does for its asynchronous load (`initSeq`) and does not do for `destroy()`.
+
+**Verified.** Both scripts re-run on 2026-12-02 against the built packages: the outputs above are what they printed, character for character. The React order of the three plugins is asserted by the React test named above on every run.
+
+---
+
+## FINDING-30: plugins and field watchers hear a cascade in reverse order, the last time with stale data
+
+**Reported as:** FINDING-G1 (author G, `price-calculator`).
+
+**Found in:** scenario 19, `price-calculator`. The walkthrough `plugin-hears-every-change` carries the marker on two steps, in both environments. `examples/scenarios/tests/price-calculator.test.ts` has two pins for the field watchers.
+
+**What I did.** Wrote a dependent field from `onDataChange`, the way the guide shows (`packages/docs/guide/core-concepts.md`, "Reacting to data changes"; the React and Vue guides repeat it):
+
+```ts
+onDataChange: (prev, next, changedFields) => {
+	if (changedFields.includes("plan")) {
+		// Recompute a dependent field when the plan changes.
+		machine.updateField("price", PRICES[next.plan]);
+	}
+},
+```
+
+and listened to the same changes with a plugin (`onDataChange`) and with `watchField`.
+
+**What happened.** The machine's own `onDataChange` is called in the order of the writes. Plugins and watchers are told in reverse: first about the dependent field, last about the field the user changed. The last call a plugin gets hands it `nextData` from before the dependent fields were written, and the last call of a watcher on a field that the cascade wrote twice carries the value of the first write.
+
+**What I expected.** The order in which the changes were made, and a last notification that describes the data as it is. The guide says of the plugin hook: "It fires after any data mutation (`updateField` / `updateData` / `setData`) that changes at least one top-level field". A plugin that keeps what it was last told (a mirror, a history, an analytics event with the current total) ends up with a state the wizard never settled in. The persistence plugin is not affected: it serializes the machine when it writes.
+
+The cause is in `emitDataChange()` (`packages/core/src/machine/wizard-machine.ts`). It calls (1) `events.onDataChange`, (2) the field watchers, (3) the plugins. A write inside (1) runs a complete nested `emitDataChange()`, with its own (2) and (3), before the outer call gets to its (2) and (3).
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const PRICES = { basic: 10, pro: 30 };
+const definition = createWizard("cascade").step("a", (step) => step).build();
+const log = [];
+const machine = new WizardMachine(
+	definition,
+	{},
+	{ plan: "basic", seats: 2, price: 10, total: 20 },
+	{
+		// The cascade of the guide: a dependent field is written in onDataChange.
+		onDataChange: (previous, next, changedFields) => {
+			log.push(`events.onDataChange ${JSON.stringify(changedFields)}`);
+			if (changedFields.includes("plan")) {
+				machine.updateField("price", PRICES[next.plan]);
+			}
+			if (changedFields.includes("price")) {
+				machine.updateField("total", next.price * next.seats);
+			}
+		},
+	},
+	[
+		{
+			name: "history",
+			onDataChange: (previous, next, changedFields) => {
+				log.push(`plugin.onDataChange ${JSON.stringify(changedFields)} next.total=${next.total}`);
+			},
+		},
+	],
+);
+for (const field of ["plan", "price", "total"]) {
+	machine.watchField(field, (value, old) => log.push(`watchField(${field}) ${old} -> ${value}`));
+}
+
+machine.updateField("plan", "pro");
+await new Promise((resolve) => setTimeout(resolve, 0));
+console.log(log.join("\n"));
+console.log("data:", JSON.stringify(machine.snapshot.data));
+```
+
+```
+events.onDataChange ["plan"]
+events.onDataChange ["price"]
+events.onDataChange ["total"]
+watchField(total) 20 -> 60
+plugin.onDataChange ["total"] next.total=60
+watchField(price) 10 -> 30
+plugin.onDataChange ["price"] next.total=20
+watchField(plan) basic -> pro
+plugin.onDataChange ["plan"] next.total=20
+data: {"plan":"pro","seats":2,"price":30,"total":60}
+```
+
+The plugin is told last that the plan changed and that the total is 20. The data says 60.
+
+**Where it shows.** Headless and in all five runners, identically: the bindings pass `onDataChange` straight through to the machine. In `price-calculator` one edit of the quantity writes the subtotal, then the tax and the total, then the total once more. The plugin of the scenario records `"<changed fields> | total <nextData.total>"`:
+
+```
+expected ["quantity | total 1800","subtotal | total 1800","tax,total | total 2100","total | total 2160"]
+got      ["total | total 2160","tax,total | total 2100","subtotal | total 1800","quantity | total 1800"]
+```
+
+A watcher of `total` is called with `[2160, 2100]` and then with `[2100, 1800]`: a subscriber that shows the last value it was given shows 2100 while the data holds 2160.
+
+**Suggested fix.** Queue the notifications: while an `emitDataChange()` is running, a nested one appends its watcher and plugin calls to a queue that the outermost call drains in order. Or call the watchers and plugins before `events.onDataChange`.
+
+**Pinned by.** `price-calculator / plugin-hears-every-change`, two steps, no scope, and two pins for the field watchers in `examples/scenarios/tests/price-calculator.test.ts`: "FINDING-30: the watchers hear the writes of one edit in reverse order" (expected `quantity, subtotal, tax, total, total`, observed `total, tax, total, subtotal, quantity`) and "FINDING-30: the last call of a watcher carries a value the data no longer holds" (expected `[2100, 1800]` then `[2160, 2100]`, observed the two in the other order). Both first assert that the data itself ends up right.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-31: a `destroy()` failure during `machine.destroy()` reaches no plugin's `onError`
+
+**Reported as:** FINDING-G2 (author G, `paywall-step`), as "behaviour or docs".
+
+**Found in:** scenario 18, `paywall-step`, while writing the dedicated test for "a plugin that throws in each hook". `examples/scenarios/tests/paywall-step.test.ts` has a pin for it, next to the passing test for `removePlugin()`.
+
+**What I did.** Registered an error-reporting plugin (one with `onError`) and, after it, a plugin whose `destroy()` throws. Called `machine.destroy()`. The reporter is registered first, so it is destroyed last: it is alive when the other plugin fails.
+
+**What happened.** The error reached `events.onError`. No plugin's `onError` was called. With `machine.removePlugin("faulty")` instead, the reporter's `onError` is called with phase `"lifecycle"`.
+
+**What I expected.** The reporter hears it. The plugin guide (`packages/docs/guide/plugins.md`, "Error Phases") describes `ErrorContext.phase`, the argument of a plugin's `onError`, and lists under `"lifecycle"`: "A plugin `onInit` / `onComplete` / `onReset` / `destroy` failure". The hook table says of `onError`: "When any hook or validation throws".
+
+`PluginHost.destroyAll()` sets `destroyed = true` and empties its plugin list before it calls the first `destroy()`. `dispatchError()` then finds no plugin, and `isLive()` would refuse each of them anyway. An error tracker registered as a plugin never learns that a teardown failed.
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const definition = createWizard("teardown")
+	.step("a", (step) => step.next("b"))
+	.step("b", (step) => step)
+	.build();
+const log = [];
+const reporter = {
+	name: "error-reporter",
+	onError: (error, ctx) => log.push(`reporter.onError ${ctx.phase}: ${error.message}`),
+	destroy: () => log.push("reporter.destroy"),
+};
+const faulty = {
+	name: "faulty",
+	destroy: () => {
+		log.push("faulty.destroy");
+		throw new Error("The socket was already closed");
+	},
+};
+// The reporter is registered first, so it is destroyed last: it is still
+// alive when the other plugin's destroy() throws.
+const machine = new WizardMachine(definition, {}, {}, {
+	onError: (error) => log.push(`events.onError: ${error.message}`),
+}, [reporter, faulty]);
+await tick();
+await machine.destroy();
+await tick();
+console.log(log.join("\n"));
+
+console.log("--- removePlugin");
+const log2 = [];
+const machine2 = new WizardMachine(definition, {}, {}, {
+	onError: (error) => log2.push(`events.onError: ${error.message}`),
+}, [
+	{ name: "error-reporter", onError: (error, ctx) => log2.push(`reporter.onError ${ctx.phase}: ${error.message}`) },
+	{ name: "faulty", destroy: () => { throw new Error("The socket was already closed"); } },
+]);
+await machine2.removePlugin("faulty");
+await tick();
+console.log(log2.join("\n"));
+```
+
+```
+faulty.destroy
+events.onError: The socket was already closed
+reporter.destroy
+--- removePlugin
+events.onError: The socket was already closed
+reporter.onError lifecycle: The socket was already closed
+```
+
+**Revised.** This entry had lost the second half of its output, its effect on the catalog and its suggested fix when the reports were merged. The script was run again on 2026-12-02 against the built packages, from `packages/react`; the output above is what it printed. `machine.destroy()` tells the application and no plugin; `removePlugin()` tells both.
+
+**Effect on the catalog.** `paywall-step` has an audit-log plugin that records every error it is told about, and a CRM plugin that can be made to fail in each hook. The walkthroughs cover the failures a runner can cause; the teardown is in the dedicated test.
+
+**Suggested fix.** In `PluginHost.destroyAll()`, keep the plugins that have not been destroyed yet in the list while the others are torn down (take each one out as its own `destroy()` is called), so that `dispatchError()` still reaches them. Or document that a failure during `machine.destroy()` reaches `events.onError` only. This is the same function as FINDING-29: one change should settle the order of the calls and who hears a failure.
+
+**Pinned by.** `examples/scenarios/tests/paywall-step.test.ts`, "FINDING-31: no plugin hears of a failing destroy when the machine is destroyed; the machine's onError does": the application's `onError` is asserted plainly, then the audit log is expected to hold the failure and observed empty. Next to it the passing test for `removePlugin()`.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-32: `validateAll({ updateStatuses: true })` never takes an `"error"` mark off
+
+**Reported as:** FINDING-G3 (author G, `product-configurator`), as "behaviour or docs": the documentation says nothing about a second call.
+
+**Revised: a contract gap, not a defect.** The documentation of `validateAll({ updateStatuses: true })` says what the call marks and nothing about a second call. That a later call takes the mark off a step it finds valid is this entry's choice, option (a) of decision 11, and the one marked step encodes it.
+
+**Found in:** scenario 20, `product-configurator`. The walkthrough `review-finds-untouched-steps` carries the marker on one step, in both environments. `trade-in-joins-the-review` asserts the second form (a disabled step) as it is, with a comment.
+
+**What I did.** Called `validateAll({ updateStatuses: true })` on a wizard with invalid steps, corrected the data, and called it again.
+
+**What happened.** The second summary says `valid: true` and lists no invalid step. The statuses still say `"error"` for every step the first call marked. The mark goes when the step is entered by a navigation, or, for the current step, when `validate()` or a navigation validates it.
+
+The same happens to a step with a function `enabled` guard. While its guard is true, `validateAll` validates it and marks it. When the guard has become false, the next call leaves it out of the summary and leaves the mark where it is, so a step that is off the path is shown as `"error"` and counted in `progress.enabledSteps` until the wizard navigates.
+
+**What I expected.** After a `validateAll({ updateStatuses: true })` that reports a step valid, that step is not `"error"`. A review page that renders the statuses shows red steps under a summary that says everything is fine, and the only way to clear them is to walk through each step.
+
+This is not a contradiction of the documentation, which only says that "invalid steps are marked `"error"`" (`core-concepts.md`, "Validating All Steps"; JSDoc of `validateAll`). It says nothing about what a second call does, and `validate()` sets a precedent: "A passing validation clears a stale "error" status on the current step". The marker therefore sits on the one case with an exact expectation: the current step, which was `"active"` before it was marked and is `"active"` again after `validate()`.
+
+**Reproduction.**
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const definition = createWizard("review")
+	.step("model", (step) => step.next("specs").required("model"))
+	.step("specs", (step) => step.next("review").required("chip"))
+	.step("review", (step) => step)
+	.build();
+const machine = new WizardMachine(definition, {}, { model: "", chip: "" });
+await new Promise((resolve) => setTimeout(resolve, 0));
+const look = (label, summary) =>
+	console.log(label, JSON.stringify(summary.invalidStepIds), JSON.stringify(machine.snapshot.stepStatuses));
+
+look("empty      ", await machine.validateAll({ updateStatuses: true }));
+machine.updateField("model", "air");
+machine.updateField("chip", "m3");
+const summary = await machine.validateAll({ updateStatuses: true });
+look("filled     ", summary);
+console.log("valid:", summary.valid);
+await machine.validate();
+look("validate() ", summary);
+```
+
+```
+empty       ["model","specs"] {"model":"error","specs":"error","review":"pristine"}
+filled      [] {"model":"error","specs":"error","review":"pristine"}
+valid: true
+validate()  [] {"model":"active","specs":"error","review":"pristine"}
+```
+
+**Where it shows.** Headless and in all five runners, identically.
+
+**Suggested fix.** With `updateStatuses: true`, take `"error"` off every step the run found valid or disabled. The status it had before the mark is lost, so the machine would have to remember it, or derive it: `"active"` for the current step, `"visited"` for a step in `visitedSteps`, `"pristine"` otherwise, `"skipped"` for a disabled one. Or document that the option only adds marks.
+
+**Pinned by.** `product-configurator / review-finds-untouched-steps`, one step, no scope, on the one case with an exact expectation (the current step, `"active"` again). `trade-in-joins-the-review` asserts the disabled-step form as it is, with a comment.
+
+**Verified.** Re-run on 2026-12-02 against the built packages (`pnpm build` on this branch, library sources untouched since 3890741): the script printed the output shown above, character for character.
+
+---
+
+## FINDING-33: the context helper types do not work as a context, and the API reference describes other types
+
+**Reported as:** FINDING-H5 (author H, `url-synced`). Types and docs. The same root as FINDING-1: an interface has no implicit index signature.
+
+**Found in:** scenario 22 (`url-synced`), while typing the wizard context with `RouterContext`. No walkthrough is affected.
+
+**What I did.** Typed a context with `RouterContext` and passed it to the wizard, as "Context utilities" in `packages/docs/guide/api/core.md` suggests (`interface RouterContext extends WizardContext`).
+
+**What happened.** It does not compile, for the reason of FINDING-1: the exported helper is an interface that does *not* extend `WizardContext`, and an interface has no implicit index signature.
+
+```
+error TS2345: Argument of type 'RouterContext' is not assignable to parameter of type 'WizardContext'.
+error TS2345: Argument of type 'LoggerContext' is not assignable to parameter of type 'WizardContext'.
+error TS2345: Argument of type 'ApiContext' is not assignable to parameter of type 'WizardContext'.
+```
+
+The members differ from the reference as well:
+
+| Helper | `packages/docs/guide/api/core.md` | `packages/core/src/types/context.ts` |
+|---|---|---|
+| `RouterContext` | `extends WizardContext`; `router?: { navigate: (path: string) => void \| Promise<void> }` | no `extends`; `router?: { navigate: (path: string) => void; back: () => void }` |
+| `LoggerContext` | `extends WizardContext`; `logger?: { log(msg), error(msg) }` | no `extends`; `logger?: { log(message, ...args), error(message, error?), debug(message, ...args) }` |
+| `ApiContext` | `extends WizardContext`; `api?: { [key: string]: (...args: any[]) => Promise<any> }` | no `extends`; `api?: { fetch: <T>(url: string, options?: RequestInit) => Promise<T> }` |
+| `ExtendContext` | `interface ExtendContext extends WizardContext { [key: string]: unknown }` | `type ExtendContext<Base extends WizardContext, Extra> = Base & Extra` |
+
+So a router written from the reference (no `back`) does not satisfy the exported type, and the guides call `await ctx.router.navigate(...)` (`core-concepts.md`) on a method the type says returns `void`.
+
+**Reproduction.** A file in `examples/scenarios`, checked with `pnpm exec tsc --noEmit -p tsconfig.json`:
+
+```ts
+import {
+	type ApiContext,
+	createWizard,
+	type ExtendContext,
+	type LoggerContext,
+	type RouterContext,
+	type WizardContext,
+	WizardMachine,
+} from "@wizardkit/core";
+
+const definition = createWizard<{ name: string }>("ctx")
+	.step("a", (step) => step)
+	.build();
+
+const routerContext: RouterContext = {
+	router: { navigate: () => {}, back: () => {} },
+};
+export const one = new WizardMachine(definition, routerContext, { name: "" }); // TS2345
+
+const loggerContext: LoggerContext = {};
+export const two = new WizardMachine(definition, loggerContext, { name: "" }); // TS2345
+
+const apiContext: ApiContext = {};
+export const three = new WizardMachine(definition, apiContext, { name: "" }); // TS2345
+
+const extended: ExtendContext<WizardContext, RouterContext> = routerContext; // TS2322
+export const four = new WizardMachine(definition, extended, { name: "" });
+
+// The documented RouterContext has no `back`.
+export const withoutBack: RouterContext = { router: { navigate: () => {} } }; // TS2741
+```
+
+Output (the file was `tests/url-synced-context.dev.test.ts`, deleted afterwards):
+
+```
+(19,50): error TS2345: Argument of type 'RouterContext' is not assignable to parameter of type 'WizardContext'.
+(22,50): error TS2345: Argument of type 'LoggerContext' is not assignable to parameter of type 'WizardContext'.
+(25,52): error TS2345: Argument of type 'ApiContext' is not assignable to parameter of type 'WizardContext'.
+(28,7): error TS2322: Type 'RouterContext' is not assignable to type 'ExtendContext<WizardContext, RouterContext>'.
+(36,45): error TS2741: Property 'back' is missing in type '{ navigate: () => void; }' but required in type '{ navigate: (path: string) => void; back: () => void; }'.
+```
+
+**Effect on the catalog.** The scenario declares its own router type and intersects: `interface StepRouter extends NonNullable<RouterContext["router"]>` (which also lets `navigate` and `back` return a promise) and `type UrlSyncedContext = WizardContext & { router: StepRouter }`.
+
+**Suggested fix.** Make the helpers what the reference says they are (`extends WizardContext`, or type aliases), decide whether `navigate` may be awaited, and bring the reference and the source to one set of members.
+
+**Pinned by.** Nothing. The scenario declares its own router type and intersects with `WizardContext`.
+
+**Verified.** Re-checked on 2026-12-02 with `tsc --noEmit` in `examples/scenarios` on the file above: the same five errors (TS2345 three times, TS2322, TS2741), each with "Index signature for type 'string' is missing" where it applies.
+
+---
+
+## FINDING-34: `destroy()` does not stop a wizard: not one that is validating or submitting, and not one that is called afterwards
+
+**Reported as:** FINDING-H6 (author H, `nested-wizard`). The author marks one part as open to debate: whether a submit whose request is already on its way should still complete.
+
+**Found in:** scenario 24 (`nested-wizard`), the dedicated tests. `examples/scenarios/tests/nested-wizard.test.ts` ("a destroyed inner machine still finishes what it was doing: the host must ignore it") and `examples/react-examples/tests/nested-wizard.test.tsx` ("an inner wizard that is unmounted while it submits still writes its traveller") pin down what happens today.
+
+**Revised: no race is needed.** The entry was written about a wizard that is destroyed *while* it submits. The reviewer of this log ran the plain sequence on a one-step wizard, `await machine.destroy(); await machine.submit()`, and got a completed wizard with `onSubmit` and `onComplete` called. That is confirmed, it is the primary reproduction now, and it widens the finding: `destroy()` destroys the plugins of a machine and nothing else. The race below is one consequence of it.
+
+**Primary reproduction.** Against the built packages, from `packages/react`, with `node --input-type=module`:
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const calls = [];
+const definition = createWizard("one")
+	.step("only", (step) => step.onSubmit(() => void calls.push("step.onSubmit")))
+	.onComplete(() => void calls.push("definition.onComplete"))
+	.build();
+const machine = new WizardMachine(definition, {}, { name: "" }, {
+	onSubmit: () => calls.push("events.onSubmit"),
+	onComplete: () => calls.push("events.onComplete"),
+}, [{ name: "witness", onComplete: () => calls.push("plugin.onComplete"), destroy: () => calls.push("plugin.destroy") }]);
+await new Promise((resolve) => setTimeout(resolve, 0));
+
+await machine.destroy();
+await machine.submit();
+console.log({ isDestroyed: machine.isDestroyed, isCompleted: machine.snapshot.isCompleted }, calls);
+```
+
+```
+{ isDestroyed: true, isCompleted: true } [
+  'plugin.destroy',
+  'step.onSubmit',
+  'events.onSubmit',
+  'definition.onComplete',
+  'events.onComplete'
+]
+```
+
+The plugin is gone (`plugin.onComplete` is missing), the wizard is not. `isDestroyed` is documented as "Terminal".
+
+**What every other method does after `destroy()`.** Checked the same day on a two-step wizard with a validator, hooks and a plugin, one fresh destroyed machine per call:
+
+| Call on a destroyed machine | What it did |
+|---|---|
+| `submit()` | ran `onSubmit`, ran `definition.onComplete`, set `isCompleted`, fired `events.onComplete` |
+| `goNext()`, `goTo("b")` | ran the validator, `onLeave` and the target's `onEnter`, moved, fired `onStepEnter` and `onStateChange` |
+| `goPrevious()` | refused for its ordinary reason ("No previous step available") and reported it to `onError` |
+| `updateField()`, `updateData()`, `setData()` | wrote the data, fired `onStateChange` and `events.onDataChange`, called the field watchers |
+| `validate()`, `validateAll()` | ran the validators and returned their result; `validate()` wrote it to the state |
+| `reset()`, `reset(data)` | reset the wizard, fired `events.onReset`, entered the first step again |
+| `cancel()` | ran `definition.onCancel`, fired `events.onCancel`, reset the wizard |
+| `restore(serialize())` | restored and validated the restored step |
+| `setStepStatus()`, `clearHistory()` | changed the state, fired `onStateChange` |
+| `preloadStep()`, `addPlugin()`, a second `destroy()` | resolved or returned and did nothing visible: a plugin added after the teardown never gets `onInit` |
+
+In every row the plugins heard nothing: no `beforeTransition`, no `onDataChange`, no `onReset`, no `onComplete`. So a destroyed machine is a working machine without its plugins, which is worse than either: a wizard that still submits, and whose persistence and analytics no longer know.
+
+**Through a binding.** A component that is unmounted cannot be clicked, but its actions can be kept: in a ref, in a closure of a toast or a timer, in a parent. With `@wizardkit/state` (`createMachineAndManager`, `createWizardActions`) on the same one-step wizard: after `await manager.destroy()`, `await actions.submit()` resolved `true`, the machine was completed, `onSubmit`, `definition.onComplete` and the `onComplete` callback had run, and no subscriber of the manager was notified. The binding documents `true` as "the wizard completed". In React the same is a test now (below): the actions of an inner wizard, kept across its unmount, submit it and write its traveller into the outer wizard.
+
+**The race, as first reported.**
+
+**What I did.** Destroyed a wizard while its `submit()` was waiting for an asynchronous validator: the outer wizard's Back took down the inner wizard that was in the middle of its last step. In React the same thing is an unmount: `useWizard` calls `manager.destroy()` in its effect cleanup.
+
+**What happened.** The destroyed machine went on when the validator answered: it ran the step's `onSubmit`, ran `definition.onComplete`, set `isCompleted`, emitted `onStateChange` and fired `events.onComplete`. Through the binding the `onComplete` callback of the unmounted component was called, which wrote a traveller into the outer wizard after the user had left the step. With the analytics plugin registered, the same run is reported as a drop-off (from `destroy()`), and the completion that follows is reported to nobody.
+
+**What I expected.** A destroyed wizard that does nothing more, as it already does when it is destroyed during a lazy load. The lazy steps spec (`docs/superpowers/specs/2026-10-06-wiz-013-lazy-steps-design.md`, "`destroy()` during a load — new behaviour"): "After every load await, call sites check `this.isDestroyed` in addition to the generation / `isTransitionStale()` check and return silently (no navigation, no hooks, no emission, no `onError`)." `isDestroyed` is documented as "Terminal". The other awaits of `goNext()` / `submit()` (the validator, `onSubmit`, the resolver, `onLeave`, `onEnter`, `onComplete`) check the generation only, and `destroy()` does not bump it.
+
+Whether an order whose request is already on its way should still be placed is a fair question. What is hard to defend is the part before: the validator answers after the teardown, and only *then* the wizard decides to submit.
+
+**Reproduction of the race.** Against the built packages, from `packages/state`, with `node --input-type=module`. The same wizard is destroyed once while it waits for its validator and once while it waits for its lazy chunk:
+
+```ts
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function run(label, configure) {
+	let release;
+	const gate = new Promise((resolve) => (release = resolve));
+	const log = [];
+	const definition = createWizard("destroyed")
+		.step("only", (step) => {
+			step.onSubmit(() => void log.push("onSubmit hook"));
+			configure(step, gate);
+		})
+		.onComplete(() => void log.push("definition.onComplete (the order is placed)"))
+		.build();
+	const machine = new WizardMachine(definition, {}, {}, {
+		onComplete: () => log.push("events.onComplete"),
+		onStateChange: (state) => log.push(`onStateChange isCompleted=${state.isCompleted}`),
+	});
+	await tick();
+	log.length = 0;
+
+	const submitting = machine.submit();
+	await tick();
+	await machine.destroy(); // the component that owned the wizard unmounts
+	release();
+	await submitting;
+	await tick();
+	console.log(label, { isDestroyed: machine.isDestroyed, isCompleted: machine.snapshot.isCompleted }, log);
+}
+
+// The step is waiting for its validator when the wizard is destroyed.
+await run("validator:", (step, gate) =>
+	step.validate(async () => {
+		await gate;
+		return { valid: true };
+	}),
+);
+// The step is waiting for its lazy chunk when the wizard is destroyed.
+await run("lazy load:", (step, gate) =>
+	step.lazy(async () => {
+		await gate;
+		return {};
+	}),
+);
+```
+
+Output:
+
+```
+validator: { isDestroyed: true, isCompleted: true } [
+  'onStateChange isCompleted=false',
+  'onSubmit hook',
+  'definition.onComplete (the order is placed)',
+  'onStateChange isCompleted=true',
+  'events.onComplete'
+]
+lazy load: { isDestroyed: true, isCompleted: false } []
+```
+
+And what the analytics plugin makes of it:
+
+```ts
+import { createAnalyticsPlugin, createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+let release;
+const gate = new Promise((resolve) => (release = resolve));
+const log = [];
+const definition = createWizard("checkout")
+	.step("pay", (step) =>
+		step.validate(async () => {
+			await gate; // the card is checked by a server
+			return { valid: true };
+		}),
+	)
+	.onComplete(() => void log.push("definition.onComplete: the order is placed"))
+	.build();
+const analytics = createAnalyticsPlugin({
+	onWizardComplete: () => log.push("analytics: completed"),
+	onDropOff: (stepId) => log.push(`analytics: dropped off on "${stepId}"`),
+});
+const machine = new WizardMachine(definition, {}, {}, {
+	onComplete: () => log.push("events.onComplete"),
+}, [analytics]);
+await tick();
+
+const submitting = machine.submit(); // the user presses Pay
+await tick();
+await machine.destroy(); // and leaves the page: the component unmounts
+release();
+await submitting;
+await tick();
+console.log({ isDestroyed: machine.isDestroyed, isCompleted: machine.snapshot.isCompleted });
+console.log(log);
+```
+
+Output:
+
+```
+{ isDestroyed: true, isCompleted: true }
+[
+  'analytics: dropped off on "pay"',
+  'definition.onComplete: the order is placed',
+  'events.onComplete'
+]
+```
+
+**Where it shows.** `WizardMachine` headless, the actions of `@wizardkit/state`, and React (`useWizard`, plain and StrictMode) in the dedicated test. The Vue, Svelte and Solid bindings destroy their manager the same way and were not tried.
+
+**Effect on the catalog.** The host of the nested wizard checks `machine !== inner` before it takes a result: every application needs such a guard today. No walkthrough can show any of this, because a driver has no wizard to act on after it disposed of one.
+
+**Suggested fix.** Two parts, and the first was missing from this entry. (1) Make destruction terminal for new calls: every public method of a destroyed machine returns at once, or rejects with a named error, before it runs a validator, a hook or a write; decision 13 says which. (2) For the calls that were in flight, treat `isDestroyed` like a superseded generation at every await of `goNext()` / `goPrevious()` / `goTo()` / `submit()` / `validate()` (the helper `transitionAborted` already combines the two for the load sites), or bump the generation in `destroy()`. If a submit that has reached `definition.onComplete` must not be cut off, stop before it: after the validator and after `onSubmit`. The bindings' `settled()` then has to map "destroyed" to `false` (group 5 of the fix order).
+
+**Pinned by.** Five pins, all expecting a destroyed wizard to do nothing more:
+
+- `examples/scenarios/tests/nested-wizard.test.ts`, on the traveller wizard of the scenario: "FINDING-34: submit() on a destroyed machine completes it and calls onComplete" (expected `{ completed: false, calls: [] }`, observed `{ completed: true, calls: ["complete:Ada"] }`); "FINDING-34: a destroyed machine still navigates, takes data and resets" (expected the step and the name unchanged and no call, observed a move, a write, a reset and five events); and the race, "a destroyed inner machine still finishes what it was doing: the host must ignore it" (expected not completed, observed completed), whose plain assertions state what the host's own guard keeps out.
+- `examples/react-examples/tests/nested-wizard.test.tsx`, plain and StrictMode: "FINDING-34: an inner wizard that is unmounted while it submits still writes its traveller" (expected no traveller, observed one) and "FINDING-34: submit() of an unmounted wizard, called through actions that were kept, completes it" (expected `{ result: false, travellers: [] }`, observed `{ result: true, travellers: [Ada] }`).
+
+One plain assertion states today's result of the call itself, `expect(outcome).toBe("resolved")` in the first pin's test: it changes if a destroyed machine is to reject.
+
+**Verified.** Both scripts of the race re-run on 2026-12-02 against the built packages: the outputs above are what they printed, character for character. The primary reproduction, the table of the other methods and the check through `@wizardkit/state` were run on the same day for the closing pass; the pins hold on every run.
+
+---
+
+## FINDING-35: a reset does not release the lock of the navigation it superseded
+
+**Split from FINDING-3** in the closing pass, where it was "the second effect". Found in stage 1.3 by the reviewer of the pilot; shown at length by author E in `flight-check-in`. Kind: defect of the core. Which of two fixes is taken is decision 6.
+
+**What I did.** Started `goNext()` on a step whose validator waits for a service, and called `reset()` while it waited (a session timeout). Then tried to use the new session.
+
+**What happened.** The reset took: the wizard was on its first step with its initial data. But it could not move. Until the validator of the abandoned call answered, every navigation was refused: `machine.goNext()` rejected with `WizardNavigationError`, reason `"busy"`, "Navigation already in progress". Nothing said so: `onError` was not called, and in a binding `loading.isNavigating` was `false` while `machine.isBusy` was `true`. The binding's `goNext()` resolved `false` with no reason anywhere.
+
+When the abandoned request never returns, this never ends. With a validator that does not answer (a request that hangs), checked on 2026-12-02 from `packages/state`:
+
+```
+goNext() after reset()             WizardNavigationError (busy): Navigation already in progress | isBusy true
+goNext() after a second reset()    WizardNavigationError (busy): Navigation already in progress | isBusy true
+goNext() after cancel()            WizardNavigationError (busy): Navigation already in progress | isBusy true
+goNext() after restore()           WizardNavigationError (busy): Navigation already in progress | isBusy true
+goTo('b', skipValidation)          WizardNavigationError (busy): Navigation already in progress | isBusy true
+goPrevious()                       WizardNavigationError (busy): Navigation already in progress | isBusy true
+submit()                           WizardNavigationError (busy): Navigation already in progress | isBusy true
+```
+
+No second `reset()`, no `cancel()` and no `restore()` frees the wizard. Only a new machine does.
+
+**What I expected.** A wizard that can be used after `reset()`. The reset supersedes the navigation: the guides say a superseded operation "resumes as a silent no-op", and the generation check already keeps it from writing anything. It should not keep the lock either. Failing that, a wizard that says it is busy.
+
+**Why.** `withTransition()` in `packages/core/src/machine/wizard-machine.ts` sets `isTransitioning` and clears it only in the `finally` of the call that set it. `reset()`, `cancel()` and `restore()` bump the generation and leave the lock where it is, so it belongs to an operation that no longer exists until user code of that operation returns. `ensureNotBusy()` rejects every navigation meanwhile, and it throws before the `try` that reports errors, so nothing reaches `onError`. In a binding `WizardStateManager.runReset()` forces the loading flags off, which is why the page looks idle.
+
+**Reproduction.** The script under FINDING-3 shows it in its second and third line (`false true`, then `false`). On the bare machine the same refusal has its reason: `WizardNavigationError: Navigation already in progress (busy)`. The hung-request check above is that script with a validator that never answers.
+
+**Where it shows.** `WizardMachine`, and with it every binding. A superseded validator, `onSubmit`, resolver, `onLeave`, lazy load, `onEnter` or `onComplete` holds the lock alike; the table under FINDING-3 lists a walkthrough for each.
+
+**Effect on the catalog.** No marker: which fix is taken was open, so the authors asserted what happens. These assertions are plain and change on the day of a fix:
+
+- headless `isBusy: true` right after the reset or the cancel, with the loading slice off in the runners: `flight-check-in / session-timeout-during-lookup` (step 3), `reset-while-storing-document` (step 6), `reset-while-issuing` (step 11), `cancel-outruns-seat-check` (step 7), `workspace-onboarding / reset-during-save` (step 3);
+- `flight-check-in / session-timeout-during-lookup`, the `next` after the reset: `refused`, no banner, no request sent, `loading.isNavigating: false`. With a fix that frees the machine this step fails ("expected next to be refused, but it went through") and becomes a plain `next` to the passenger step;
+- `examples/scenarios/tests/flight-check-in.test.ts`, "resolves the abandoned goNext() and keeps the machine busy until then": `isBusy` is `true` after the reset, and the next `goNext()` rejects with reason `"busy"`.
+
+**Suggested fix.** Release `isTransitioning` in `reset()`, `cancel()` and `restore()`, and make the lock belong to the operation that took it (a token, or the generation it was taken in), so that the `finally` of an abandoned call that returns late does not release the lock of an operation of the new session. This is decision 6 (a) and the reviewer's recommendation. The alternative, (b), keeps the machine busy and shows it: a flag that stays on until the abandoned call has returned, which leaves a hung request as a wizard that is busy for good.
+
+**Pinned by.** Nothing with a marker or a pin, on purpose, until decision 6 is taken: the plain assertions listed above, also under "Asserted as it is".
+
+**Verified.** The script of FINDING-3 re-run on 2026-12-02 against the built packages (`false true`, `false`, `true`, `a false`, `[]`), the reason on the bare machine, and the hung-request check, whose output is above.
+
+---
+
+## FINDING-36: a wizard remounted in the same task starts without the draft its predecessor still had pending
+
+**Found in:** the closing pass, by the author of the hand-written React examples (`examples/react-examples/src/showcase/job-application`). Kind: defect of the persistence plugin, showing through every binding. Each wizard has its own, single plugin, so this is not FINDING-29.
+
+**What I did.** Typed into a wizard that keeps a draft with `createPersistencePlugin`, and replaced the wizard before the debounce (300 ms by default) had written what was typed: destroyed the first machine and built the second over the same storage, in one task. In an application that is a `key` that changes, a route that changes, a "start over" that remounts.
+
+**What happened.** The second wizard started empty. The draft of the first was written a microtask after `destroy()` was called, which is after the second plugin's `onInit` had read the storage and found nothing. A task later the storage held the draft and the wizard on screen did not. The first save of the second wizard then wrote its own state over it: what was typed in the first wizard was gone from both.
+
+**What I expected.** The draft. The persistence recipe (`packages/docs/recipes/persist-progress.md`) promises that the user "lands on the step they left, with their data and history", and `destroy()` flushes a pending save for exactly this purpose. With `await machine.destroy()` before the second machine is built it works. A binding cannot do that: the cleanup of an effect cannot wait, and the next component is built in the same commit.
+
+`plugin.flush()` does not help an application either: over a synchronous adapter it also writes a microtask later, so a flush in the cleanup loses the same race.
+
+**Reproduction.** Against the built packages, from `packages/react`, with `node --input-type=module`:
+
+```js
+import { createPersistencePlugin, createWizard, localStorageAdapter, WizardMachine } from "@wizardkit/core";
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const items = new Map();
+const storage = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => void items.set(k, v), removeItem: (k) => void items.delete(k) };
+const definition = createWizard("job").step("personal", (s) => s.next("review")).step("review", (s) => s).build();
+const open = () => new WizardMachine(definition, {}, { name: "" }, {}, [createPersistencePlugin({ adapter: localStorageAdapter("draft", { storage }) })]);
+const stored = () => JSON.parse(storage.getItem("draft") ?? "null")?.state.data.name ?? null;
+const first = open(); first.updateField("name", "Ada");
+console.log("typed            stored:", stored());
+void first.destroy(); const second = open();
+console.log("remounted        stored:", stored(), "| the new wizard shows:", JSON.stringify(second.snapshot.data.name));
+await tick();
+console.log("a task later     stored:", stored(), "| the new wizard shows:", JSON.stringify(second.snapshot.data.name));
+items.clear(); const third = open(); third.updateField("name", "Ada"); await third.destroy(); const fourth = open();
+console.log("destroy awaited  stored:", stored(), "| the new wizard shows:", JSON.stringify(fourth.snapshot.data.name));
+```
+
+```
+typed            stored: null
+remounted        stored: null | the new wizard shows: ""
+a task later     stored: Ada | the new wizard shows: ""
+destroy awaited  stored: Ada | the new wizard shows: "Ada"
+```
+
+Two additions, run with it. The write lands exactly one microtask after `destroy()` is called (`stored()` is `null` right after the call and `"Ada"` after one `await Promise.resolve()`), and `plugin.flush()` behaves the same. And the overwrite, with a second field: after the remount the storage holds `{"name":"Ada","email":""}`; the second wizard then writes its `email`, and the storage holds `{"name":"","email":"x@y"}`.
+
+**Where it shows.** Bare machines built back to back, and React: a `ScenarioRunner` whose `key` changes inside the debounce window shows an empty name while the storage holds "Ada Lovelace", plain and under StrictMode. The Vue, Svelte and Solid bindings destroy in the cleanup of their scope in the same way and were not tried. A reload of a real page is not affected: the `pagehide` flush (`flushOnUnload`) and the new page are not in one task.
+
+**Effect on the catalog.** None on the walkthroughs: a `remount` unmounts, yields and mounts, so `job-application / reload-inside-debounce` ("A reload inside the debounce window does not lose what was typed") passes in every runner, and is right to. It is the same-task replacement that loses the draft, and no walkthrough step does that. The React showcase reloads through a button after the save indicator has turned to "saved", and does not meet it.
+
+**Suggested fix.** In `packages/core/src/plugins/persistence.ts`: write the pending save synchronously in `destroy()` when the adapter's `save()` is synchronous (the Web Storage adapters are), instead of scheduling it. For an asynchronous adapter, let the next plugin for the same adapter key wait for the write that is still pending before it loads (a registry of in-flight writes per key), or document that such a wizard must not be replaced in one task. Belongs with FINDING-29 and decision 18: both are a teardown that overlaps the next start.
+
+**Pinned by.** Two pins:
+
+- `examples/scenarios/tests/job-application.test.ts`, on the scenario's own definition and plugin: "FINDING-36: the wizard built in the same task starts without the pending draft, and its first save overwrites it". Expected `{ restore: "restored", shown: "Ada Lovelace", nameAfterTheNextSave: "Ada Lovelace" }`, observed `{ restore: "skipped:empty", shown: "", nameAfterTheNextSave: "" }`. A plain assertion before it states that the draft did reach the storage, and a plain test next to it that the awaited order works.
+- `examples/react-examples/tests/job-application-remount.test.tsx`, plain and StrictMode: "FINDING-36: the wizard that replaces another in the same task starts without its pending draft" (expected the name, observed `""`), next to a plain test of the same replacement with a task in between.
+
+**Verified.** The script run on 2026-12-02 against the built packages: the output above is what it printed, and it is the output the finder reported. Both pins hold on every run.
+
+---
+
+## Observations
+
+These are documented behaviours, or behaviours no document speaks about. They are not findings. They are recorded because scenario authors met them, and a user of the library will. Each was checked against the built packages by the author who reports it; the walkthrough that asserts it is named. Observations that several authors made are merged, and three of stage 1.3 are corrected where a later author showed them to be incomplete.
+
+### Step statuses and progress
+
+#### Function `enabled` guards are re-evaluated on navigation only
+
+Changing data does not update `stepStatuses` or progress for steps with a function guard until the wizard navigates. This is documented on `WizardProgress`. The checkout walkthrough `switch-shipping-branch` asserts it: after switching from delivery to pickup, the delivery step stays "visited" and the pickup step stays "skipped" until Next is pressed.
+
+Two consequences that the scenarios of stage 2 assert (author B):
+
+- **`availableSteps` and `stepStatuses` disagree between two navigations.** A binding asks the guards after every data change, the machine when it navigates. Every `fill` that flips a guard in `insurance-quote`, `loan-application` and `skip-logic-survey` asserts both: the step list has the step already (or has lost it), the status and the percentage follow one Next later. A UI that draws its step list from one and its progress bar from the other shows the difference.
+- **The current step is never "skipped", and a binding does not list it.** A step whose guard turns false while the wizard is on it (`insurance-quote / named-driver-removed`) keeps the status "active" and counts for the progress. `availableSteps` comes from `getAvailableSteps()`, which asks the guards and nothing else, so the step list of a UI built on it does not contain the step the user is on. One Next later the step is "completed" for the length of the move and "skipped" when the move has ended.
+
+#### Only Next completes a step, and several moves take "completed" or "error" away
+
+A step left with `goTo()` or `goPrevious()` becomes "visited" unless it is "completed" at that moment. A `goTo` that validated the step it left does not complete it, and `progress` does not count it (the status table of `core-concepts.md`; `feedback-form / two-form-level-errors`, `review-and-edit / no-jumping-ahead`: 0% after a validated jump forward). Entering a step whose status is "error" makes it "active" before anything was corrected, so a mark set with `validateAll({ updateStatuses: true })` or `setStepStatus(step, "error")` disappears when the user follows it to the step. A step that opens again after its guard had closed it starts over: "completed → skipped → pristine", its answers still in the data (`insurance-quote / answers-changed-after-back`: from 75 to 50 when a claim opens two steps at once; `skip-logic-survey / answer-changed-mid-survey`). Reported by authors A, B, D and H. This is the mechanism behind FINDING-16.
+
+#### A status does not follow the data: the wizard validates only the step it leaves
+
+A step that was completed can become invalid by a change made on another step, and its status stays "completed". `validate()` reports the errors and leaves the status; a refused `goNext()` sets "error", and `progress` goes down (`feedback-form / topic-changed-after-details`: 80, 80, 60, 80; `review-and-edit / edit-breaks-an-earlier-section`). `goTo` then jumps over the broken step: in `paywall-step`, `price-calculator` and `product-configurator` the last step can be reached with an earlier step invalid. Nothing in the library notices on its own. A review step has to validate everything again, or the application calls `validateAll()`, which reports it but does not stop `submit()`. Reported by authors A, G and H.
+
+#### 100% on a wizard that is not finished
+
+A completed step keeps "completed" while the user is back on it, and steps whose guard is false are left out of the progress. Each rule is documented; the sum looks like a bug to a user who shows a progress bar. In `loan-application` the three outcome steps are closed until the bureau has decided: after an applicant went back, changed the income and walked forward again, every open step is "completed" and `progress.percentage` is 100 on the consent step and on the review step, with `isCompleted: false` (five walkthroughs assert it; one Next later it is 83 or 86). In `appointment-booking / new-date-new-times` the four open steps are "completed", the two later ones "skipped" because no time is chosen, and the progress is 100 with nothing selected on the current step; one refused Next later it is 75. `onboarding-funnel / switch-role` shows the milder form: 50% on the goals step the second time, 33% the first. Reported by authors B, D and F.
+
+#### A step that is locked is, to the library, a step that is skipped
+
+Scenario 23 wants "open a section again at any time once it was reached, never jump ahead". The only way to say that inside the wizard is an `enabled` guard per step ("every section before this one is complete"). What follows from it, all of it documented piece by piece:
+
+- A locked step has the status "skipped" and does not count: the progress of a five-step form reads 0, 50, 67, 75, 100.
+- A step whose whole forward path is locked has `progress.isLastStep: true`: its primary button reads "Finish" and calls `submit()` until the section is valid. In the scenario this shows on the guarantor step (walkthrough `guarantor-needed`). On the first step it does not, by accident: one guard further down the chain is built with `andGuards`, which is `async`, and the synchronous resolution treats an async guard as enabled. So `isLastStep` depends on whether a guard somewhere ahead happens to be async.
+- `progress.isLastStep` (synchronous, optimistic about async guards) and a binding's `navigation.isLastStep` / `canGoNext` (asynchronous, exact) disagree on such a step: `false` and `true` / `false` on the first step of the scenario.
+- A completed step that an edit locks becomes "skipped" at the next navigation, and "pristine" when it is unlocked again. The fact that it was done is gone, and with it the progress (walkthrough `forced-past-a-broken-section`: 0% on the review step of a form that is entirely valid).
+- `validateAll()` leaves out every step whose guard is false, including the current one when `goTo(..., { skipGuards: true })` brought the wizard there.
+
+A "reachable" notion of its own (visited or completed steps can be jumped to, others cannot) would make the guards unnecessary: something like `goTo(step, { onlyVisited: true })`, or `canNavigateToStep` taking the statuses into account.
+
+### Branching and `isLastStep`
+
+#### A `nextWhen` without a catch-all branch makes the step look like the last one
+
+While no branch of a conditional `next` matches, the step has no next step. `progress.isLastStep` is then `true`, a runner shows "Finish", and `goNext()` completes the wizard if the step's validation passes.
+
+The checkout scenario met this on its "shipping" and "payment" steps before the user had picked an option. Both `nextWhen` lists now end with a catch-all branch (`when: () => true`), and the walkthrough `delivery-card` asserts `isLastStep: false` on the shipping step.
+
+This follows the documented rule for `WizardProgress.isLastStep` (true when the forward path is definitively terminal). It is easy to miss, because the step only stays safe as long as its validator rejects the unanswered state.
+
+**A catch-all is not enough when its target is guarded more strictly** (author C). The obvious guard for a decision tree is "the step is enabled when its answer was given": `support` enabled when `helped === "no"`. With the question unanswered the catch-all resolves to `support`, its guard is false, the resolution passes over it, nothing follows, and the question step is terminal. `progress.isLastStep` is `true`, `getNextStepId()` is `null`, and `goNext()` would complete the wizard on a question if no validator stopped it. The checkout pilot does not show this because its skipped branch steps have a `next` of their own.
+
+```
+O1 strict guard isLastStep: true next: null
+O1 guard mirrors the catch-all isLastStep: false next: support
+```
+
+The guard of a catch-all target has to be the catch-all: "not any of the answers before". `support-triage` gets there by deriving every guard from the same table as the transitions (`onTrail(stepId)` in its `definition.ts`), so the two cannot disagree. The price is that an unanswered question has a default path, which the step list and the progress show as the path ahead.
+
+#### `andGuards` / `orGuards` / `notGuard` make a synchronous graph asynchronous
+
+The combinators return `async` functions. `progress.isLastStep` treats a step with such a guard as "cannot be decided, assume it is there" (documented: conservative). A wizard whose last steps are optional and guarded with a combinator therefore reads "Next" on what is in fact its last step, where the same guard written as one plain function reads "Finish":
+
+```
+sync isLastStep before finishing: true next: null
+combinator isLastStep before finishing: false next: null
+```
+
+(The definition of FINDING-15, once with `asksMore` and once with `andGuards(asksMore)`; printed are `snapshot.progress.isLastStep` and `await getNextStepId()` after the last answer.) `insurance-quote` is not affected: its last step has no guard. The guide introduces the combinators without this consequence.
+
+Author H met the other side of it in `review-and-edit`: whether `progress.isLastStep` is `true` on a step whose forward path is locked depends on whether a guard somewhere ahead happens to be built with a combinator. See also FINDING-5 for what a combinator does to a guard that throws.
+
+#### A resolver and the next step's guard are called on every snapshot, and by a binding on every change
+
+`machine.snapshot` computes `progress.isLastStep` by calling the current step's resolver, and the guard of the step it leads to, synchronously, and drops the promise an async one returns (the mechanism behind FINDING-5). A binding does this on every state change and resolves the next step once more for the navigation slice. With the resolver of the guide ("Ask your API which step to show next"), through `WizardStateManager` (author B):
+
+```
+on the step before: 0
+the step is shown, nobody pressed Next: 2
+after typing three characters: 8
+after Next: 10
+```
+
+Two calls when the step is shown, two per data change, two for the Next itself. The machine alone calls it once per snapshot read after a state change. `loan-application` is written around this and asserts it: the bureau is asked through a client that remembers its answers and joins an open question, the review step has no fields, and the resolver asks nothing before the applicant has agreed to the check. Without the memory a real bureau would be billed several times per applicant; without the consent check it would be asked about people who never agreed. The guide's example has neither, and no sentence of the guide says how often a resolver runs. Author C: with a gate held in the rule lookup, a `fill` on that step leaves `next:household` running headless too (`eligibility-screener / rules-arrive-for-an-old-answer`).
+
+#### `goTo()` asks guards, not transitions, validates the step it leaves and does not submit it
+
+A step list built on `goTo()` jumps past an early exit that only a transition expresses, and past unanswered questions (their steps are never validated). In `eligibility-screener / step-list-passes-the-income-check` the applicant above the income limit reaches the contact step by the step list and completes the wizard there. The scenario's `onComplete` therefore takes its decision from the answers, not from the step the wizard ended on. A guard on the later steps would close the gap, at the price of repeating the async lookup in each of them.
+
+Author D adds what follows for steps that do their work in `onSubmit`: a click in the step list runs the validator of the current step, also on the way back, and never its `onSubmit`. A wizard whose steps do their work in `onSubmit` can be walked to its last step through the step list with none of that work done (`identity-verification / step-list-skips-the-checks`, `payment-confirmation / amount-changed-after-confirmation`); the steps in between are not validated either. Without `enabled` guards the only safeguard is the backend, in `onComplete`. And Back (`goPrevious()`) does not validate where the step list does: from an invalid step the user can go back with one and not with the other (`appointment-booking / refuses-invalid-steps`, `back-gives-the-time-back`).
+
+Author H: `canNavigateToStep()` is the guard of the target and nothing else. It says `true` for a step `goTo()` then refuses (when the current step does not validate, and on a completed wizard) and `false` for an unknown step id instead of failing. A review step with a validator of its own refuses every `goTo()` to a section until its box is ticked, so "Edit" has to say `skipValidation: true`; the way back must not, or the edited section is not checked.
+
+### Back and the history
+
+#### `goPrevious()` can go from a step to the same step
+
+Documented: "it lands on the nearest earlier history entry whose `enabled` guard is currently true". `goTo()` pushes its target, so the history can hold a step twice. When every entry between the two has closed, the nearest earlier open entry is the step the wizard is on. `goPrevious()` then leaves and enters that step (`onLeave`, `onEnter`, both events), pops the history and resolves; a binding resolves `true`. `getPreviousStepId()` returns the current step and `canGoPrevious` is `true` on what is also the first step. `goTo()` treats "already there" as a no-op; `goPrevious()` does not.
+
+```
+O3 [ 'scope', 'router', 'scope' ] canGoPrevious: true getPreviousStepId: scope
+O3 goPrevious -> true scope [ 'scope' ] [ 'leave:scope', 'enter:scope' ]
+```
+
+It takes no `skipGuards`: step list back to the first question, change the answer, Back. `support-triage / back-to-the-same-step` asserts it as it is.
+
+Author B has the same from `skip-logic-survey / answer-changed-mid-survey`: the history loses eight entries, `onStepLeave` and `onStepEnter` fire for the same step, and the user sees nothing happen. A second Back moves.
+
+#### `goBack(n)`: deprecated, absent from Solid, and not quite `goPrevious()`
+
+`@wizardkit/solid` exposes only the non-deprecated navigation (`goNext`, `goPrevious`, `goTo`). React, Vue and Svelte also expose the deprecated `goBack(steps)` and `goToStep(stepId)`. This is deliberate (see the comment in `packages/solid/src/create-wizard.ts`).
+
+Effect on the catalog: the walkthrough action `back` is headless-only, and the runners have no control for it. Scenario 8 (`support-triage`, "`goBack(n)`") needs either machine-only walkthroughs for that part or repeated `previous` actions.
+
+Documented on both methods. With a closed step last in the history, `goBack(1)` rejects with `Step "…" is no longer enabled` where `goPrevious()` lands one entry further back, so "`goBack(1)` is equivalent to `goPrevious()`" (the deprecation note) does not hold there. `support-triage / back-over-a-closed-step` and the dedicated test assert it.
+
+`goBack(0)` leaves and enters the current step, and `goBack(-1)` fails on step "undefined" (author C; no walkthrough asserts either):
+
+```
+O2 goBack(0): resolved b [ 'leave:b', 'enter:b' ]
+O2 goBack(-1): rejected: Step "undefined" not found
+```
+
+#### Back after a `goTo`, `clearHistory()`, and a deep link
+
+`goPrevious()` is history-first, and every `goTo()` pushes. After review → applicant → review, Back on the review opens the applicant section again, and Back there returns to the review. `clearHistory()` is no remedy: it resets every "completed" to "pristine" and the progress to 0 (documented), and with steps that have no `previous` transition `goPrevious()` is then refused with "No previous step available". See also FINDING-19.
+
+A deep link, `goTo(target, { skipValidation: true })` from the first step, puts the wizard on the target with the history `[first, target]`: Back skips the valid steps in between, they stay "pristine", and the progress reads 0. On `WizardMachine` the application can repair the statuses with `setStepStatus`; a binding has `restore()` with a hand-made snapshot and nothing else. Author H, `review-and-edit` and `url-synced`.
+
+### Validation
+
+#### Typing does not validate, and errors outlive the field they are about
+
+`validationErrors` and `isValid` describe the last validation. Fixing a field leaves its message until `validate()` or a navigation runs. A field that `visibleWhen` hides keeps its message as well. `feedback-form` asserts both: `messages-and-fixes` after a `fill`, and `reply-needs-email`, where the message of the email field stays on the page after the field has gone. All five runners render such an error once, outside the fields, as the runner contract asks.
+
+#### `requiredFields` accepts a string of blanks
+
+Only `undefined`, `null` and `""` count as missing (second line of the output under FINDING-14). `feedback-form` wraps it in a small `trimmed()` validator, and the walkthrough `messages-and-fixes` asserts that blanks are refused.
+
+#### `combineValidators` runs its validators side by side
+
+All of them are called with the same data and awaited together. An expensive validator cannot wait for a cheap one to pass. The availability check of `schema-registration` therefore tests the format of the name itself before it asks the service, and the walkthrough `*-schema-messages` asserts that a malformed name causes no request (`fixture: { checks: [] }`). When one of them throws, the results of the others are lost with it.
+
+#### Zod runs an async refinement twice per validation, and its failure is an unhandled rejection
+
+`createStandardSchemaValidator` awaits whatever `schema["~standard"].validate()` returns, so a schema with an async check works. With Zod 4.6.7 that method first tries a synchronous parse, which calls the async check and drops its promise, and then parses again asynchronously. The service is called twice per validation, and when it rejects, the dropped promise is an unhandled rejection. Valibot (`objectAsync`, `pipeAsync`, `checkAsync`) calls it once.
+
+From `examples/scenarios`:
+
+```js
+import { createStandardSchemaValidator } from "@wizardkit/core";
+import * as v from "valibot";
+import { z } from "zod";
+
+const unhandled = [];
+process.on("unhandledRejection", (reason) => unhandled.push(reason.message));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+let calls = 0;
+let down = false;
+const isAvailable = async (name) => {
+	calls += 1;
+	if (down) {
+		throw new Error("The username service is unavailable");
+	}
+	return name !== "ada";
+};
+const zodSchema = z.object({ username: z.string().refine(isAvailable, "Taken") });
+const valibotSchema = v.objectAsync({ username: v.pipeAsync(v.string(), v.checkAsync(isAvailable, "Taken")) });
+
+for (const [name, schema] of [["zod", zodSchema], ["valibot", valibotSchema]]) {
+	const validate = createStandardSchemaValidator(schema);
+	calls = 0;
+	down = false;
+	const result = await validate({ username: "ada" }, {});
+	console.log(name, JSON.stringify(result), "- service calls:", calls);
+	down = true;
+	const failed = await validate({ username: "ada" }, {}).then(() => "resolved", (error) => `rejected: ${error.message}`);
+	await tick();
+	console.log(name, "service down:", failed, "- unhandled rejections so far:", unhandled.length);
+}
+```
+
+```
+zod {"valid":false,"errors":{"username":"Taken"}} - service calls: 2
+zod service down: rejected: The username service is unavailable - unhandled rejections so far: 1
+valibot {"valid":false,"errors":{"username":"Taken"}} - service calls: 1
+valibot service down: rejected: The username service is unavailable - unhandled rejections so far: 1
+```
+
+This is Zod's behaviour, not the library's. Effect on the catalog: `schema-registration` keeps the availability check out of the schemas. It is a validator of its own, combined with the schema validator by `combineValidators`. A sentence in the guide next to "Async Validation" would save a reader the double request.
+
+Re-run on 2026-12-02 from `examples/scenarios` (Zod 4.6.7, Valibot 1.5.0): the same four lines.
+
+### Hooks, submit and errors
+
+#### `isSubmitting` is the flag of `submit()`, not of `onSubmit`
+
+A step's `onSubmit` runs in `goNext()` on every step but the last. A binding raises `isNavigating` there and leaves `isSubmitting` off. `isSubmitting` is only on while `submit()` runs, that is, on the last step (and during `onComplete`). The JSDoc of `createWizardActions` says so ("submit holds isSubmitting, and navigation holds isNavigating"); the guides only say "`loading.isSubmitting; // Submission in progress?`". A UI that shows "Submitting…" from `isSubmitting` shows nothing while the `onSubmit` of a middle step talks to a server.
+
+```
+a) onSubmit of a middle step: {"isValidating":false,"isSubmitting":false,"isNavigating":true,"isLoadingStep":false}
+a) onSubmit of the last step:   {"isValidating":false,"isSubmitting":true,"isNavigating":false,"isLoadingStep":false}
+```
+
+Asserted by `identity-verification / double-click-during-a-check` (middle step) and `outage-on-the-last-step` (last step).
+
+#### A failed `onSubmit` marks nothing, and `onSubmit` has run by the time anything after it fails
+
+After an `onSubmit` that threw, the step is `"active"`, `isValid` is `true` and `validationErrors` is empty: `"error"` is for validation failures only (documented in the status table of `core-concepts.md`). The only trace is the call of `onError`. `events.onSubmit` fires after a successful hook, so a failed submit has no `submit:<step>` event. The wizard is not locked: Back works, and the next click on the same button is the retry. Asserted by `identity-verification / outage-on-a-middle-step`.
+
+`goNext()` validates, runs `onSubmit`, then asks the resolver, then runs `onLeave`. `submit()` validates, runs `onSubmit`, then `onComplete`. Whatever fails after `onSubmit`, the retry runs `onSubmit` again. The guide says so for a failed lazy load ("design `onSubmit` to be idempotent"); it holds for all of them. Asserted by `payment-confirmation / no-acquirer-for-the-card` (the card is stored once per refused click: events `["submit:method", "error:Error"]`) and `identity-verification / application-fails-once` (the last check runs twice for one application).
+
+Two smaller facts about submitting. The `onSubmit` *event* is fired only for a step that has an `onSubmit` handler: the machine calls it right after the step's own hook, inside the `if (step.onSubmit)`, so the walkthroughs of the screener see `["complete"]` and those of the troubleshooter `["submit:resolved", "complete"]` (author C). And `submit()` on a step that is not the last validates the step, runs its `onSubmit` and resolves without doing anything more (author G).
+
+#### A throwing resolver is reported before anybody presses Next: by a binding at once, by the machine when its snapshot is read
+
+The bindings derive `canGoNext`, `isLastStep` and `availableSteps` by resolving the next step in the background after every change (`WizardStateManager.computeNavigationStateAsync()`). A resolver or guard that throws there is reported through `onError`, as documented on `WizardStateManagerOptions.onError`.
+
+**Corrected.** Stage 1.3 said "the machine alone calls nothing until the wizard navigates". That is true only while nobody reads `machine.snapshot` (authors B and D). The progress calculation calls the resolver, and a synchronous throw is recorded and reported through `onError` in a microtask, once per state version. Re-run on 2026-12-02 (the count of `onError` calls for a resolver that throws synchronously):
+
+```
+built, nobody looked:           0
+one snapshot read:              1
+a second read, same state:      1
+a change, then a read:          2
+goNext() refused:               3
+a read after the refused move:  4
+binding, mounted:               2
+binding, one change:            4
+```
+
+Consequences for a walkthrough:
+
+- In a runner the banner shows the error of a throwing resolver as soon as the data it reads is typed. Headless it appears on the look after the first one: the look is what reports it. Assert the banner after the `next` that is refused, where both agree. `loan-application / bureau-outage` asserts the banner right after the move that arrives on the review step; both environments converge on it.
+- `events` after a `next` that such a resolver refuses holds one `error:Error` on the first read and two on every later one. Do not assert `events` on those steps.
+- A binding reports it once more after the wizard has left the step (author D): a `goTo()` away from the step whose resolver throws writes the validation result first, on the old step, and the error is reported during a move that goes through. In a runner the banner therefore shows the resolver's error on the step the wizard went to; headless it is empty (`payment-confirmation / no-acquirer-for-the-card` asserts no banner on that step for this reason).
+
+The same background work calls an async resolver that waits at a gate: see `examples/scenarios/README.md`, "A wizard at work".
+
+#### The machine is on the next step before a binding says so
+
+`navigateToStep()` writes the new `currentStepId`, then awaits the `onEnter` of that step, then notifies. While the hook runs, `machine.snapshot.currentStepId` is already the new step, and a binding, which updates its state when it is notified, still shows the old one.
+
+Checked with a gated `onEnter`: `machine.snapshot` said `b` and the manager's state snapshot said `a`; both said `b` afterwards.
+
+Effect on the catalog: a walkthrough that looks at the wizard while the `onEnter` of the step it navigates to is running must not assert `step` (or `statuses`, `errors`, `isValid`): headless and in a runner the answers differ. The probe walkthrough `loaded-options` leaves it out for that reason. It also means that a runner shows a step only after its `onEnter` has ended, which is what makes "options that the step's own hook loaded" work for every step but the first.
+
+Its consequence for URL sync (author H): while a step's `onEnter` waits for the router, the binding still reports the step the wizard is leaving. A route watcher that compares the URL with `state.currentStepId` takes the wizard's own navigation for the user's and tries to navigate again. The Vue test of `url-synced` ignores route changes while `loading.isNavigating` is on. The bindings expose no `getPreviousStepId()`; `navigation.stepHistory.at(-2)` stands in for it.
+
+#### A hook does not know the direction of the move, and the first step is entered in the constructor
+
+Scenario 22 mirrors the step into the address bar from each step's `onEnter`, which gets the data and the context and nothing about the transition. "A step back in the wizard is a step back in the browser" therefore needs a router that can say what is behind the current entry (`StepRouter.behind()`); `RouterContext` has `navigate` and `back` only. A plugin's `afterTransition` knows the direction (`type: "previous"`) but gets no context, and no hook at all for the entry of the first step or for a `reset()`.
+
+`new WizardMachine(...)` (and `useWizard`) runs the `onEnter` of the first step synchronously. A wizard that shows its step in the URL has overwritten a deep link before the application could act on it. The application has to read the URL before it builds the wizard. There is also no way to ask "which is the first invalid step for this data" without a machine: `validateAll()` is an instance method.
+
+### Reset, cancel, abort and what they leave running
+
+#### Requests that outlive the operation that sent them
+
+`reset()` and `cancel()` supersede a navigation, and its hook keeps running: the request it sent is answered later, and the code after its `await` runs against a wizard that has started over. The hook cannot find out: its `data` and `ctx` arguments are those of the call, and `ctx.signal` is the application's, not one per navigation. `cancel()` waits for its own handler, not for the navigation it supersedes. Three authors met it:
+
+- `appointment-booking` (author D): the `onEnter` of the confirm step reserves a time; a cancel during that request used to leave the reservation behind. The scenario counts the visits itself and gives a reservation back when it arrives in another visit.
+- `flight-check-in` (author E): the airline stores a travel document, holds a seat and issues a boarding pass for sessions that are over (`reset-while-storing-document`, `reset-while-holding-seat`, `reset-while-issuing`), and in `cancel-while-holding-seat` the hold arrives **after** the cancel handler gave the seats back, so the seat stays held. `workspace-onboarding` shows the same for a draft (`reset-during-save`) and a created workspace (`cancel-during-create`).
+- `payment-confirmation / reset-while-paying` (author D) is the case that cannot be repaired in the scenario: the capture goes through after the reset, and the wizard that paid is an empty form.
+
+The same holds for a page that is reloaded (author F). A reload while a `save()` is in flight shows the draft from before that save, and the request still arrives, so the server is ahead of the page (`server-draft / reload-during-a-pending-save`); `destroy()` waits for a write that is still queued but returns at once when the only write is already in flight, and React and Vue do not wait for it at all. A reload while `onComplete` is running: the request arrives, nobody tells the new page, the draft is not cleared because the completion was never committed, and the restored wizard stands on the last step, where the user sends the application a second time (`job-application / reload-during-submit` ends with two submissions). Making the request idempotent is the application's job; the persistence recipe does not mention it.
+
+A signal per operation, aborted when the operation is superseded, would let a hook cancel its own request. See also FINDING-3, FINDING-22, FINDING-34 and FINDING-35.
+
+#### An aborted signal refuses everything, silently, and for good
+
+Once `context.signal` is aborted:
+
+- `goNext()`, `goPrevious()`, `goTo()` and `submit()` of a binding resolve `false`. `onError` is not called (the machine throws `WizardAbortError` before the `try` that reports errors, as it does for "busy"). No banner, no validation error: the buttons do nothing, and nothing says why. The guides list the cases of `false` and this one is not among them; the migration guide names only "another navigation is in flight" as a refusal that does not reach `onError`.
+- `validate()` and `validateAll()` of a binding reject with `WizardAbortError`. The Solid guide mentions it for `validate()`.
+- `updateField()`, `reset()` and `cancel()` work. `reset()` enters the first step again and runs its `onEnter`, with the aborted signal in its context.
+- Nothing revives the wizard: the signal belongs to the context the machine was built with. The application has to build a new wizard.
+- The signal is looked at when a method is called. A hook that is running is not interrupted, and a `submit()` that was under way completes the wizard after the abort. A hook ends early only if its own code listens to `ctx.signal`.
+
+```
+b) false false false []
+b) validate: rejected WizardAbortError
+b) after reset: a onEnter saw aborted: [ false, true ] goNext: false []
+```
+
+Asserted by `identity-verification / session-expires` in every environment, and by `examples/scenarios/tests/identity-verification.test.ts` for what happens to a hook in flight. A sentence in the guides ("an aborted wizard refuses navigation without calling `onError`; create a new one") would save the reader the search. `core-concepts.md` says only "`signal?: AbortSignal; // For cancellation`".
+
+The harness took a rejected `validateAll()` for a broken contract until this consolidation; it is a refusal now, like `validate()`, and `session-expires` presses that button too.
+
+#### `reset()` runs no hook of the definition and writes data without `onDataChange`
+
+`reset()` is "a destructive restart, not navigation" and fires no `onLeave` (documented). `cancel()` has `definition.onCancel`; `reset()` has nothing in the definition. A step that holds a resource between `onEnter` and `onLeave` leaks it on reset unless a plugin's `onReset` (or the binding's `onReset` event) releases it. `appointment-booking` does that with a three-line plugin; `leaving-gives-the-time-back` asserts it.
+
+`reset()`, `reset(data)` and `restore()` also write data without `onDataChange` (documented; author G). The consequence for dependent fields: a data set given to `reset(data)` must carry its dependent fields, and it is taken as it is. `price-calculator / imported-quote` resets to choices without amounts: they stay `null`, and changing the quantity does not help, because the subtotal depends on the unit price, which nobody calculated either. `product-configurator / saved-configuration-is-outdated` resets to a configuration with a chip that is no longer sold: nothing clears it, the select shows its placeholder and the data keeps the value. Both scenarios validate the whole data on their last step for this reason. And `cancel()` after `reset(data)` returns to that data, not to the initial data (author H, `nested-wizard`).
+
+#### What `cancel()` does when its handler fails, and on a completed wizard
+
+`events.onCancel` is not fired when `definition.onCancel` threw: the two handlers run in one `try`, and a rejection of the definition's handler skips the event (`workspace-onboarding / cancel-fails` asserts the headless events `["reset", "enter:workspace", "error:Error"]`, without `"cancel"`). An analytics hook on the binding's `onCancel` misses every cancel whose cleanup failed. After a failed cancel the wizard is reset and the server is not, as documented ("the wizard is ALWAYS returned to its initial state, even when a cancel handler throws"): the user's answers are gone from the wizard, the draft is still on the server, and the banner is the only trace. `cancel()` of a binding rejects in that case, where navigation and `submit()` never reject. A cancel handler also runs for a completed wizard (`after-completion`): a handler that deletes "the draft" must be safe to call when there is none. Author E.
+
+### Plugins
+
+#### React StrictMode: what a plugin and the first step see
+
+StrictMode mounts a component, unmounts it and mounts it again. `useWizard` destroys the manager of the first mount and builds a second one from the same `definition`, `context`, `initialData` and `plugins`, in the same task. The runner still calls `scenario.create()` once per mount, so the mock services of a scenario are built once.
+
+**Corrected.** Stage 1.3 recorded that one plugin object sees `onInit`, `destroy`, `onInit`, as `UseWizardOptions.plugins` documents, and that the persistence plugin handles it. That is true for the plugin registered **last** only. Every other plugin sees `onInit`, `onInit`, `destroy`: FINDING-29. `examples/react-examples/tests/scenario-runner.test.tsx` asserts the documented sequence for a single plugin, `tests/paywall-step.test.tsx` the real one for three.
+
+**The first step is entered twice.** The double mount described above builds two machines from one definition, so the `onEnter` of the initial step runs once per machine: twice (checked with a counting `onEnter` in the React runner: 1 call plainly, 2 under StrictMode). If it is slow, both calls are in flight at the same time. The second runner probe counts nothing its first step does for that reason: its fixture records `welcomed: true`, not a number of calls, and its switch for "the welcome service fails after a reset" counts resets through a plugin, not calls of the service.
+
+Effect on the catalog: do not assert how often a hook of the initial step ran, and do not write a failure switch such as "the second call fails" for a service the initial step calls. Counts of what an action triggers (a validator, a submit) are the same in both modes, and the React tests check them in both.
+
+**The first manager's teardown is a drop-off** (author F). `onDropOff` fires from `destroy()`, and StrictMode destroys the first manager of every mount. An application that sends `onDropOff` to its analytics backend reports one drop-off on the first step, with a duration of 0, for every mount in development. The funnel's recorder plugin starts its lists afresh in `onInit` for this reason. With FINDING-29 the drop-off of a plugin that is not the last one arrives after the second `onInit` and cannot be told from a real one.
+
+Effect on the catalog: a scenario plugin with state of its own must start clean in `onInit`, must not treat `destroy` as final, and goes last when it is the persistence plugin.
+
+#### When and in which order a plugin hears an error
+
+`dispatchInit()` calls the plugins' `onInit` one after another. When the first one throws, the error is dispatched to every plugin's `onError` at once, so a plugin registered later gets `onError` (phase `"lifecycle"`) before its `onInit`. The guide warns that a plugin "must not assume `onInit` has fully completed before their first `beforeTransition` fires"; this is the same rule for a hook one would not think of. Seen with the scenario's audit log and `{ crmFailsIn: "onInit" }`.
+
+`dispatchError()` awaits each plugin's `onError`. The first plugin that has one is called synchronously, each later one a microtask further on. In `paywall-step / crm-fails-on-complete` the audit log therefore records `complete` before the error of the plugin that failed in `onComplete`, although the failure came first. With no `onError` on the plugins before it, the order is the other way round. A plugin cannot rely on the position of `onError` relative to its other hooks.
+
+A refused `goTo` reaches the plugins' `onError`, a vetoed one reaches nothing: `goTo` to a disabled step rejects with `Step "advanced" is not enabled` and the plugins hear it with phase `"transition"`, although none of them was asked about the move. A veto is silent on every channel.
+
+#### `beforeTransition` and `afterTransition`: what a slow or a broken one does
+
+Documented in the hook table. The effect is total: every `goNext` / `goPrevious` / `goTo` rejects, including `goTo` with all three skip options, and the user can only reset. `paywall-step / crm-fails-before-transition` shows it. The plugins registered after the broken one are not asked; they hear the error through `onError`.
+
+The navigation awaits `afterTransition`. The step, the statuses and the progress change before that, so the wizard looks ready and refuses the next click without a reason until the observer has finished. `paywall-step / slow-audit-log` holds the audit log at a gate: the page shows the layout step, `isNavigating` is on, and a second Next is refused. The persistence plugin avoids this by not awaiting its write. Worth a line in "Writing Your Own Plugin": do not await slow work in `afterTransition`.
+
+Both documented (plugin guide, "Veto Semantics"; FINDING-3). `paywall-step / paywall-blocks-next` asserts that each vetoed Next has validated the step and run its `onSubmit` (the draft is saved once per click). `licence-check-double-click` asserts that the three clicks made during the asynchronous check are refused with no banner and no plugin `onError`.
+
+The guide says the hook payloads "are the machine's **live references** — they are never cloned at runtime". For `data` that is true at the moment of the call only: every data change replaces the machine's data object, so after an `await` inside `beforeTransition` the event still holds the old one. A plugin that decides after an asynchronous check has to read `machine.snapshot.data` from the view it got in `onInit`. The paywall plugin of the scenario does, and `downgrade-during-licence-check` fails without it: the user switches the plan back to "free" while billing answers, and the event still says "pro".
+
+#### The analytics and the logging plugin: what they count and what they do not
+
+- A `goTo` to a step that was seen before counts as a backtrack in either direction, also forward (documented; `onboarding-funnel` / `backtracks`).
+- `cancel()` and `reset()` restart the session. The visit that was open is thrown away without `onStepComplete`, `onStepView` is not fired for the first step again, and no drop-off is reported: a visitor who cancels on the fifth step leaves no trace of having been there. If the page is closed afterwards, the drop-off names the first step (documented piece by piece; `reset-and-cancel-restart-the-session` asserts the whole).
+- After completion `totalDuration` stands still and leaving is not a drop-off (documented; `developer-path`).
+
+The logging plugin has no word for a cancel: `cancel()` is logged as `reset`, and a refused move as `error in phase "validation" @ step "…": Validation failed` at warn level, whatever the level of the logger (`onboarding-funnel / refused-moves`, `log-level-warn`).
+
+### Persistence
+
+#### A save that failed is not retried, and `flush()` does not retry it either
+
+`WizardPersistenceAdapter` says "Writes are never retried". What follows from it: after a failed `save()` the plugin has nothing pending, so `plugin.flush()` writes nothing. The stored draft stays behind the wizard until the next data change or step change. An application that wants a retry has to cause one of the two, or retry inside its adapter. `server-draft` / `failing-saves` asserts that the next change is the retry and that a failing save never holds a navigation back. Checked with `flush()` after a rejected save: no request was made.
+
+#### A draft that arrives late is not only dropped, it is overwritten
+
+With an asynchronous adapter, a load that resolves after the user has typed is discarded as `"stale"` (documented). The save that was held back during the load is then released, so the stored draft is replaced by the few characters the user typed. `server-draft` / `typing-before-the-draft-arrives` asserts both halves. The guide's advice (`await plugin.ready` before enabling interaction) is the only protection, and nothing in a binding's state says that a draft is on its way: `isBusy` and the four loading flags are off while the load is pending (asserted in `draft-arrives-late`; the same gap as FINDING-4). A Next that validation refuses during the load does not make the draft stale, a successful one does.
+
+#### A failed asynchronous load does not clear the record, and should not
+
+`adapter.load()` rejecting leaves the stored record alone (`server-draft` / `load-fails`). For a server that is right. The wizard then starts clean and its first change overwrites the draft that could not be loaded. See the suggested fix of FINDING-26: clearing must depend on the kind of error.
+
+#### `restore()` replaces the data, it does not merge
+
+A snapshot that was saved before a field existed restores without that field: `snapshot.data` then has no such key, not the initial value. Steps that were added since are fine (they get `"pristine"`), steps that were removed make `restore()` throw. Migrating old data is up to the application, or to `version` of the persistence plugin, which discards the draft (`examples/scenarios/tests/server-draft.test.ts`, "a snapshot of an older definition").
+
+### Dependent fields
+
+#### A chain of dependent fields passes through wrong values
+
+Each link of a cascade is a separate `updateData`, with its own `onStateChange`. In `price-calculator` one edit of the quantity writes the tax calculated from the old discount and the total calculated from the old tax before it writes the right ones (`asked` in `quantity-change-invalidates-discount`: `["discount","tax","total"]`, `["tax","total"]`, `["total"]`). A subscriber to the state renders each of them. An application that minds calculates all dependent fields in one pass and writes them with one `updateData`.
+
+See FINDING-30 for the order in which plugins and watchers hear such a chain.
+
+### Frameworks
+
+#### The `state` sub-store of the Svelte store API collides with the `$state` rune
+
+`createWizardStore()` returns four sub-stores: `state`, `validation`, `navigation` and `loading`. Destructuring the first one under its own name in a component that also uses runes compiles with a warning, not an error:
+
+```svelte
+<script lang="ts">
+	const { state } = createWizardStore({ definition, initialData });
+	let banner = $state<string | null>(null);
+</script>
+```
+
+```
+store_rune_conflict: It looks like you're using the `$state` rune, but there is a local binding called `state`.
+Referencing a local variable with a `$` prefix will create a store subscription. Please rename `state` to avoid the ambiguity
+```
+
+The compiler then reads `$state(...)` as a subscription to the store, not as the rune. Renaming on destructure avoids it: `const { state: wizardState } = createWizardStore(...)`, then `$wizardState.currentStepId`. The other three names are safe.
+
+The Svelte runner of the example app avoids the question by reading the flat aggregate (`$wizard.currentStepId`). The Svelte guide (`packages/docs/guide/svelte-integration.md`, "The flat aggregate vs. the sub-stores") names `wizard.state` and shows `const { navigation, loading } = wizard`, but says nothing about `state`. One line there would save the next reader the search. `examples/scenarios/README.md` has the note under "Per framework".
+
+#### Vue hands a component its props as reactive proxies
+
+`mount(Runner, { props: { fixture } })` from `@vue/test-utils` gives the component a proxy of the fixture, and everything read through a proxy is a proxy again. The Vue runner first passed that proxy to `scenario.create()`. The storage in the fixture then returned a proxied draft to the persistence plugin, and `machine.restore()` failed in `structuredClone`: "`#<Object> could not be cloned`".
+
+This is Vue's behaviour, and `useWizard` documents that it strips reactivity from `initialData`. It does not, and cannot, do so for what plugins and context services return. The Vue runner now calls `toRaw()` on its three props. An application that hands the wizard a draft it keeps in `reactive()` state can be expected to meet the same error; that was not tried.
+
+### Two machines: what the workaround for a sub-wizard costs
+
+From `examples/scenarios/tests/nested-wizard.test.ts` (a host that owns the inner machine) and `examples/react-examples/tests/nested-wizard.test.tsx` (the inner wizard as a child component). Input for WIZ-011.
+
+1. **Nobody can both watch the outer wizard and write to it.** Hooks get the data read-only and cannot write. A plugin sees every transition and reset but gets a read-only view (`WizardMachineReadonly` has no `updateData`). `WizardEvents` can only be given to the constructor. The host therefore has two halves: a plugin on the outer machine, and the outer machine handed to it afterwards for `updateData`.
+2. **Nothing announces that the outer wizard is on the hosting step after a restore.** `restore()` (the persistence plugin on a reload) fires neither `onStepEnter` nor a plugin hook. The host looks at `snapshot.currentStepId` in its own `onInit`, which only works when it is registered *after* the persistence plugin and the adapter is synchronous. With an asynchronous adapter it would have to wait for `persistence.ready`.
+3. **The outer wizard cannot be held back by the inner one.** Two machines, two busy locks: Back, a jump or a reset of the outer wizard goes through while the inner one is submitting. `beforeTransition` could veto, but then the binding reports the move as made (FINDING-2).
+4. **`destroy()` does not stop the inner machine** (FINDING-34), and it does not clear what the machine stored. After a reset of the outer wizard the host has to clear the inner draft itself, or the next booking opens on the half-entered traveller of the previous one.
+5. **The inner wizard sees the outer data only through its context, which is read once.** The host passes an object with a getter; in React the getter reads a ref that every render updates.
+6. **The result travels through `onComplete` and `updateData`, and is not atomic.** The inner record is cleared and the outer data is written in two steps with two stores: a reload in between loses or doubles a traveller.
+7. **The outer step validates the result by hand.** The outer wizard knows nothing about the inner one's validity: its validator counts the entries and checks them again, and its error is filed under a key that is no field (`travellers`).
+8. **Progress, history and the step list stop at the hosting step.** The inner wizard's three steps are one step of the outer progress; the outer Back does not step back inside the inner wizard; `validateAll()` of the outer wizard cannot say which inner step is missing.
+9. **In a binding the inner wizard lives and dies with a component.** Outer Back unmounts it and what was typed is gone, unless it persists its draft. A binding cannot adopt a machine that something else owns, so a host that keeps the inner machine alive cannot use `useWizard` for it.
+10. **`cancel()` after `reset(data)` returns to that data.** The host edits an entry with `inner.reset(entry)`; a cancel then leaves the inner wizard holding that entry, not a blank form, and the host has to reset it again before the next traveller.
+
+### Performance of fifty steps
+
+Measured on the core sources, one run on a laptop (the dedicated test asserts budgets about a hundred times higher, and counts):
+
+| What | Time |
+|---|---|
+| `scenario.create()`, 100 times (50 step builders each) | 2.6 ms |
+| constructing the machine and entering the first step | 1.7 ms |
+| 49 times `goNext()`, 45 chunk loads included | 1.3 ms |
+| the same walk again, every chunk cached | 0.3 ms |
+| `validateAll()` over 50 steps, 45 chunk loads included | 0.3 ms |
+| 10 000 snapshot reads | 0.8 ms |
+| 1000 `serialize()` + `restore()` round trips | 16 ms |
+
+A move costs time in proportion to the number of steps (the status map is copied, the progress recomputed), so a full walk grows with the square: 50 steps 0.3 ms, 500 steps 19 to 26 ms, 2000 steps 0.7 to 1.0 s. Above roughly a thousand steps one move gets about six times dearer at once (60 µs at 1000 steps, 350 µs at 2000), which looks like the status object leaving V8's fast properties. Nothing a real wizard meets.
+
+Counts: one loader call per lazy step in a walk and in `validateAll()`, none in a second walk or after `reset()`; 4 `onStateChange` notifications for a move into a lazy step that is entered for the first time (validation, spinner on, spinner off, move) and 2 otherwise, independent of the position; 4.2 guard calls per move with 4 guarded steps.
+
+---
+
+## Old ids and new ids
+
+The ids the eight authors used in their reports (`docs/superpowers/plans/findings-inbox/`, deleted after this merge) and the ids of this log. Every `knownIssue.finding`, every title of a pin, every comment and every `dedicatedTests` note in `examples/` uses the new ids.
+
+| Old id | New id | | Old id | New id |
+|---|---|---|---|---|
+| A1, variations 1 and 2 | FINDING-6 | | E1 | FINDING-22 |
+| A1, variation 3 | FINDING-7 | | E2 | FINDING-23 |
+| A2 | FINDING-8 | | E3 | FINDING-24 |
+| A3 | FINDING-9 | | E4 | FINDING-7 |
+| A4 | FINDING-10 | | E5 | FINDING-17 |
+| A5 | FINDING-11 | | E6 | FINDING-25 |
+| A6 | FINDING-12 | | F1 | FINDING-26 |
+| A7 | FINDING-13 | | F2 | FINDING-27 |
+| A8 | FINDING-14 | | F3 | FINDING-28 |
+| B1 | FINDING-15 | | F4 | FINDING-17 |
+| B2 | FINDING-16 | | F5 | FINDING-29 |
+| B3 | FINDING-17 | | G1 | FINDING-30 |
+| B4 | FINDING-18 | | G2 | FINDING-31 |
+| B "FINDING-5, extended" | FINDING-5 | | G3 | FINDING-32 |
+| C1 | FINDING-16 | | G4 | FINDING-29 |
+| C2 | FINDING-17 | | H1 | FINDING-7 |
+| C3 | FINDING-19 | | H2 | FINDING-16 |
+| C4 | FINDING-20 | | H3 | FINDING-19 |
+| D1 | FINDING-21 | | H4 | FINDING-17 |
+| D2 | FINDING-17 | | H5 | FINDING-33 |
+| E "FINDING-3, more cases" | FINDING-3 | | H6 | FINDING-34 |
+
+Added in the closing pass, with no old id: FINDING-35 (split from FINDING-3: the report "E, FINDING-3, more cases" extends both) and FINDING-36 (reported by the author of the hand-written React examples).
+
+Merged: FINDING-7 (A1.3, E4, H1), FINDING-16 (B2, C1, H2), FINDING-17 (B3, C2, D2, E5, F4, H4), FINDING-19 (C3, H3), FINDING-29 (F5, G4). Split: A1 into FINDING-6 and FINDING-7. Thirty-nine reported findings became twenty-nine new ones; two more reports extend FINDING-3 and FINDING-5.

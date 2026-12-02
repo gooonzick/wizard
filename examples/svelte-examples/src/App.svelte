@@ -3,14 +3,16 @@
 	import LazyStepsExample from "./LazyStepsExample.svelte";
 	import RunesExample from "./RunesExample.svelte";
 	import StoreExample from "./StoreExample.svelte";
+	import ScenariosExample from "./scenarios/ScenariosExample.svelte";
 
-	type Tab = "store" | "runes" | "context" | "lazy";
+	type Tab = "store" | "runes" | "context" | "lazy" | "scenarios";
 
 	const TABS: Array<{ id: Tab; label: string }> = [
 		{ id: "store", label: "Store API" },
 		{ id: "runes", label: "Runes API" },
 		{ id: "context", label: "Context" },
 		{ id: "lazy", label: "Lazy Steps" },
+		{ id: "scenarios", label: "Scenarios" },
 	];
 
 	let tab = $state<Tab>("store");
@@ -44,6 +46,8 @@
 		<RunesExample />
 	{:else if tab === "lazy"}
 		<LazyStepsExample />
+	{:else if tab === "scenarios"}
+		<ScenariosExample />
 	{:else}
 		<ContextParent />
 	{/if}

@@ -7,6 +7,8 @@ import { PersistencePluginExample } from "./persistence-plugin-example";
 import { PluginsExample } from "./plugins-example";
 import { ProviderExample } from "./provider-example";
 import { ResetCancelExample } from "./reset-cancel-example";
+import { ScenariosView } from "./scenarios/scenarios-view";
+import { ShowcaseView } from "./showcase/showcase-view";
 import { StatePersistenceExample } from "./state-persistence-example";
 import { WizardExample } from "./wizard-example";
 
@@ -20,7 +22,9 @@ type View =
 	| "plugins"
 	| "analytics"
 	| "data-change"
-	| "lazy-steps";
+	| "lazy-steps"
+	| "scenarios"
+	| "showcase";
 
 const tabs: Array<{ id: View; label: string }> = [
 	{ id: "wizard", label: "Registration Wizard" },
@@ -33,6 +37,8 @@ const tabs: Array<{ id: View; label: string }> = [
 	{ id: "analytics", label: "Analytics" },
 	{ id: "data-change", label: "Data Change" },
 	{ id: "lazy-steps", label: "Lazy Steps" },
+	{ id: "scenarios", label: "Scenarios" },
+	{ id: "showcase", label: "Showcase" },
 ];
 
 const VIEWS: View[] = tabs.map((tab) => tab.id);
@@ -90,6 +96,8 @@ export function App() {
 			{view === "analytics" && <AnalyticsExample />}
 			{view === "data-change" && <DataChangeExample />}
 			{view === "lazy-steps" && <LazyStepsExample />}
+			{view === "scenarios" && <ScenariosView />}
+			{view === "showcase" && <ShowcaseView />}
 		</div>
 	);
 }

@@ -13,7 +13,8 @@ type Approach =
 	| "plugins"
 	| "analytics"
 	| "data-change"
-	| "lazy-steps";
+	| "lazy-steps"
+	| "scenarios";
 
 interface Props {
 	modelValue: Approach;
@@ -30,7 +31,7 @@ defineEmits<
 </script>
 
 <template>
-	<div :class="cn('inline-flex items-center gap-2', props.class)">
+	<div :class="cn('inline-flex flex-wrap items-center gap-2', props.class)">
 		<Button
 			:variant="modelValue === 'use-wizard' ? 'default' : 'outline'"
 			@click="$emit('update:modelValue', 'use-wizard')"
@@ -96,6 +97,12 @@ defineEmits<
 			@click="$emit('update:modelValue', 'lazy-steps')"
 		>
 			Lazy Steps
+		</Button>
+		<Button
+			:variant="modelValue === 'scenarios' ? 'default' : 'outline'"
+			@click="$emit('update:modelValue', 'scenarios')"
+		>
+			Scenarios
 		</Button>
 	</div>
 </template>

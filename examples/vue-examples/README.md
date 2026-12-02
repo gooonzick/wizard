@@ -18,6 +18,7 @@ Switch approaches in the app UI:
 | **Analytics** | `src/wizard-example/analytics-example.vue` | `createAnalyticsPlugin` — step timings, backtracks, live `getReport()` |
 | **Persistence Plugin** | `src/wizard-example/persistence-plugin-example.vue` | `createPersistencePlugin` + `localStorageAdapter` — auto-restore on reload, debounced save, clear on reset/cancel |
 | **Data Change** | `src/wizard-example/data-change-example.vue` | `onDataChange` cascade + `updateField` no-op guard |
+| **Scenarios** | `src/scenarios/scenarios-example.vue` + `src/scenarios/scenario-runner.vue` | The shared catalog of [`@wizardkit/example-scenarios`](../scenarios): one generic runner renders every scenario from its field specs through `useWizard` |
 
 Shared definition/helpers live under `src/wizard-example/` (`wizard-definition.ts`, validators, guards).
 
@@ -34,3 +35,13 @@ pnpm --filter @wizardkit/vue-examples typecheck
 pnpm --filter @wizardkit/vue-examples build-only
 pnpm --filter @wizardkit/vue-examples lint
 ```
+
+## Tests
+
+```sh
+pnpm --filter @wizardkit/vue-examples test
+```
+
+`tests/scenario-runner.test.ts` runs every walkthrough of the catalog and the runner
+probes through the runner in jsdom. The tests use the built `@wizardkit/*` packages, so
+build those first (`pnpm build` at the repo root).

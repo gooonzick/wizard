@@ -1,5 +1,8 @@
 import { defineConfig } from "vitepress";
 import llmstxt from "vitepress-plugin-llms";
+// Generated from the scenario registry, like the pages in `examples/`:
+// `pnpm --filter @wizardkit/example-scenarios docs:gallery`.
+import { examplesSidebar } from "./examples-sidebar";
 
 const SITE_URL = "https://wizardkit.dev";
 const SITE_TITLE = "WizardKit";
@@ -108,6 +111,7 @@ export default defineConfig({
 			},
 			{ text: "API", link: "/guide/api/core", activeMatch: "^/guide/api/" },
 			{ text: "Recipes", link: "/recipes/", activeMatch: "^/recipes/" },
+			{ text: "Examples", link: "/examples/", activeMatch: "^/examples/" },
 			{ text: "Compare", link: "/compare/", activeMatch: "^/compare/" },
 		],
 
@@ -174,6 +178,7 @@ export default defineConfig({
 					],
 				},
 			],
+			"/examples/": examplesSidebar,
 			"/compare/": [
 				{
 					text: "Compare",

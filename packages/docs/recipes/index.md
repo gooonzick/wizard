@@ -17,3 +17,5 @@ The code on these pages is type-checked against the published packages. The wiza
 | [Multi-step form with shadcn/ui](/recipes/shadcn-ui) | A ready block installed with the shadcn CLI: conditional step, validation, progress bar, review step |
 
 The first three use the same signup flow: an account step, a company step that only business accounts see, and a review step. The shadcn/ui block is a similar flow and was tested separately; its page says how.
+
+For complete wizards rather than single tasks, see the [Examples](/examples/): a catalog of scenarios, each with its definition, its steps and transitions, and the walkthroughs that are run against it as tests.
