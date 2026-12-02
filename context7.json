@@ -18,7 +18,7 @@
 		"Use conditional transitions (nextWhen) or the enabled guard for branching instead of if/else in components.",
 		"Guards must be pure and return a boolean; combine them with andGuards, orGuards and notGuard.",
 		"Validate with requiredFields, combineValidators or createStandardSchemaValidator (Zod, Valibot, ArkType).",
-		"For Back buttons use navigation.goBack() and navigation.canGoBack so branched flows return to the visited step.",
+		"For Back buttons use navigation.goPrevious() and navigation.canGoPrevious so branched flows return to the visited step.",
 		"Persist progress with createPersistencePlugin and localStorageAdapter instead of writing to storage by hand.",
 		"Import built-in plugins from @wizardkit/core or @wizardkit/core/plugins.",
 		"Svelte 5 runes API lives in @wizardkit/svelte/runes; the main entry exposes stores for Svelte 4 and 5.",

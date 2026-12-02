@@ -74,13 +74,14 @@ interface WizardStore<T> extends Readable<WizardSnapshot<T>> {
 
   readonly actions: WizardStoreActions<T>;
 
-  goNext(): Promise<void>;
-  goPrevious(): Promise<void>;
+  /** Navigation resolves `true` when the wizard moved and `false` when it did not. It never rejects. */
+  goNext(): Promise<boolean>;
+  goPrevious(): Promise<boolean>;
   /** @deprecated Use goPrevious() instead */
-  goBack(steps?: number): Promise<void>;
-  goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+  goBack(steps?: number): Promise<boolean>;
+  goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
   /** @deprecated Use goTo(stepId) instead */
-  goToStep(stepId: StepId): Promise<void>;
+  goToStep(stepId: StepId): Promise<boolean>;
 
   /** Two-way store for one top-level field. Stable reference per key. */
   field<K extends keyof T>(key: K): Writable<T[K]>;
@@ -157,7 +158,8 @@ interface WizardStoreActions<T> {
   validate(): Promise<void>;
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
-  submit(): Promise<void>;
+  /** Resolves `true` when the step was submitted, `false` when it was not. Never rejects. */
+  submit(): Promise<boolean>;
   /** Fire-and-forget (`void manager.runReset(data)`). `reset(X)` makes X the
    *  new baseline; `reset()` returns to the current baseline. */
   reset(data?: T): void;
@@ -183,7 +185,7 @@ Both entry points build their actions with `createWizardActions()` from
 `WizardStateManager` and are reference-counted (`manager.trackLoading()`): `validate` /
 `validateAll` hold `isValidating`, `submit` holds `isSubmitting`, and navigation holds
 `isNavigating`. A flag turns off only when the last operation holding it settles, so a
-double-clicked Next whose second call is rejected as busy (`WizardNavigationError`) does
+double-clicked Next whose second call is refused as busy (it resolves `false`) does
 not clear `isNavigating` while the first transition is still in flight. `reset` / `cancel`
 / `restore` go through `manager.runReset` / `runCancel` / `runRestore`, which force every
 flag off. `isLoadingStep` is the exception: it is not tracked by the manager but mirrored from
@@ -256,11 +258,12 @@ interface Wizard<T> {
 
   readonly actions: WizardStoreActions<T>;
 
-  goNext(): Promise<void>;
-  goPrevious(): Promise<void>;
-  /** @deprecated */ goBack(steps?: number): Promise<void>;
-  goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
-  /** @deprecated */ goToStep(stepId: StepId): Promise<void>;
+  /** Navigation resolves `true` when the wizard moved and `false` when it did not. It never rejects. */
+  goNext(): Promise<boolean>;
+  goPrevious(): Promise<boolean>;
+  /** @deprecated */ goBack(steps?: number): Promise<boolean>;
+  goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
+  /** @deprecated */ goToStep(stepId: StepId): Promise<boolean>;
 
   /** `bind:value={f.value}` compatible. Stable reference per key. */
   field<K extends keyof T>(key: K): WizardField<T[K]>;

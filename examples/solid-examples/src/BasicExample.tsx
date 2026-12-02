@@ -102,7 +102,7 @@ export function BasicExample() {
 				<button
 					type="button"
 					class="secondary"
-					onClick={() => void wizard.goPrevious().catch(() => {})}
+					onClick={() => void wizard.goPrevious()}
 					disabled={!wizard.canGoPrevious || wizard.isNavigating}
 				>
 					Back
@@ -113,7 +113,7 @@ export function BasicExample() {
 					fallback={
 						<button
 							type="button"
-							onClick={() => void wizard.goNext().catch(() => {})}
+							onClick={() => void wizard.goNext()}
 							disabled={!wizard.canGoNext || wizard.isNavigating}
 						>
 							{wizard.isNavigating ? "…" : "Next"}
@@ -122,7 +122,7 @@ export function BasicExample() {
 				>
 					<button
 						type="button"
-						onClick={() => void wizard.actions.submit().catch(() => {})}
+						onClick={() => void wizard.actions.submit()}
 						disabled={wizard.isSubmitting || wizard.isCompleted}
 					>
 						{wizard.isSubmitting ? "Submitting…" : "Submit"}

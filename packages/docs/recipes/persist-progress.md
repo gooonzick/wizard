@@ -12,9 +12,13 @@ A long form should survive a page reload. WizardKit's persistence plugin saves t
 This continues the [react-hook-form and Zod recipe](/recipes/react-hook-form-zod). Only the `SignupForm` wrapper changes: it creates the plugin and passes it to the provider. Here the step components from that recipe have been moved to `Steps.tsx`, so this file contains the wrapper alone.
 
 ```tsx [SignupForm.tsx]
-import { createPersistencePlugin, localStorageAdapter } from "@wizardkit/core";
+import {
+  WizardValidationError,
+  createPersistencePlugin,
+  localStorageAdapter,
+} from "@wizardkit/core";
 import { WizardProvider } from "@wizardkit/react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Steps } from "./Steps";
 import { type Signup, signup } from "./signup";
 
@@ -32,14 +36,21 @@ export function SignupForm() {
     ],
     [],
   );
+  const [failure, setFailure] = useState<string>();
 
   return (
     <WizardProvider
       definition={signup}
       initialData={{ email: "", isBusiness: false, company: "" }}
       plugins={plugins}
+      onError={(error) => {
+        if (!(error instanceof WizardValidationError)) {
+          setFailure("Something went wrong. Please try again.");
+        }
+      }}
     >
-      <Steps />
+      <Steps clearFailure={() => setFailure(undefined)} />
+      {failure && <p role="alert">{failure}</p>}
     </WizardProvider>
   );
 }

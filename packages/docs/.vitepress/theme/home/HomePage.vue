@@ -28,6 +28,15 @@ const INSTALL = "npm i @wizardkit/core";
 const { state, navigation, actions } = useWizard<SignupData>({
 	definition: signup,
 	initialData,
+	onError: (e) => {
+		if (!(e instanceof WizardValidationError)) {
+			console.error(e);
+			return;
+		}
+		const message = Object.values(e.errors)[0] ?? "This step is not valid";
+		error.value = message.charAt(0).toUpperCase() + message.slice(1);
+		shaking.value = true;
+	},
 });
 
 const step = computed(() => state.currentStepId.value);
@@ -45,16 +54,9 @@ function setField<K extends keyof SignupData>(field: K, value: SignupData[K]) {
 	actions.updateField(field, value);
 }
 
+// goNext() resolves false when the step is invalid; onError shows the message.
 async function goNext() {
-	try {
-		await navigation.goNext();
-		error.value = "";
-	} catch (e) {
-		if (!(e instanceof WizardValidationError)) throw e;
-		const message = Object.values(e.errors)[0] ?? "This step is not valid";
-		error.value = message.charAt(0).toUpperCase() + message.slice(1);
-		shaking.value = true;
-	}
+	if (await navigation.goNext()) error.value = "";
 }
 
 async function goBack() {

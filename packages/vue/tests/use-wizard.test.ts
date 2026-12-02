@@ -417,11 +417,7 @@ describe("useWizard", () => {
 			initialData: { name: "" },
 		});
 
-		try {
-			await wizard.navigation.goNext();
-		} catch {
-			// expected
-		}
+		await expect(wizard.navigation.goNext()).resolves.toBe(false);
 
 		expect(wizard.validation.isValid.value).toBe(false);
 		expect(wizard.validation.validationErrors.value).toHaveProperty("name");
@@ -471,11 +467,7 @@ describe("useWizard", () => {
 			onError,
 		});
 
-		try {
-			await wizard.navigation.goNext();
-		} catch {
-			// expected
-		}
+		await expect(wizard.navigation.goNext()).resolves.toBe(false);
 
 		expect(onError).toHaveBeenCalledTimes(1);
 		expect(onError).toHaveBeenCalledWith(expect.any(Error));

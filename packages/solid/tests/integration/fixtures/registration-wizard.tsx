@@ -1,7 +1,6 @@
 import {
 	type StepId,
 	type WizardDefinition,
-	WizardNavigationError,
 	type WizardPlugin,
 	WizardValidationError,
 } from "@wizardkit/core";
@@ -43,26 +42,26 @@ export interface RegistrationWizardProps {
 	onReady?: (wizard: Wizard<RegistrationData>) => void;
 }
 
-type RunAction = (action: () => Promise<void>) => void;
+type RunAction = (action: () => Promise<unknown>) => void;
 
 interface PartProps {
 	wizard: Wizard<RegistrationData>;
 }
 
 /**
- * Validation failures are shown per field and "busy" rejections are a UI race
- * (the button is already disabled), so neither belongs in the error area.
+ * Validation failures are shown per field, so they do not belong in the error
+ * area. (A "busy" double click never reaches `onError`: the action just
+ * resolves `false`.)
  */
 function isSilent(error: unknown): boolean {
-	return (
-		error instanceof WizardValidationError ||
-		(error instanceof WizardNavigationError && error.reason === "busy")
-	);
+	return error instanceof WizardValidationError;
 }
 
 export function RegistrationWizard(props: RegistrationWizardProps) {
 	const [errors, setErrors] = createSignal<string[]>([]);
-	// One failure can arrive twice (onError AND the rejected action promise).
+	// Navigation and submit never reject (they resolve a boolean; failures
+	// arrive through onError). `actions.cancel()` still can, and that failure
+	// may arrive twice (onError AND the rejected promise).
 	const seen = new WeakSet<object>();
 	const report = (error: unknown): void => {
 		if (isSilent(error)) return;

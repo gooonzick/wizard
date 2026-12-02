@@ -30,7 +30,7 @@
 
 	function next() {
 		loadError = null;
-		void wizard.goNext().catch(() => {});
+		void wizard.goNext();
 	}
 
 	function prefetch() {
@@ -73,13 +73,13 @@
 	<div class="controls">
 		<button
 			class="secondary"
-			onclick={() => wizard.goPrevious().catch(() => {})}
+			onclick={() => wizard.goPrevious()}
 			disabled={!wizard.canGoPrevious || wizard.isNavigating}
 		>
 			Back
 		</button>
 		{#if wizard.isLastStep}
-			<button onclick={() => wizard.actions.submit().catch(() => {})}>Finish</button>
+			<button onclick={() => wizard.actions.submit()}>Finish</button>
 		{:else}
 			<button onclick={next} onmouseenter={prefetch} disabled={wizard.isNavigating}>
 				{wizard.isLoadingStep ? "Loading…" : "Next"}

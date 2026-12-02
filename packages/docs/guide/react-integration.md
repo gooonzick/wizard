@@ -320,8 +320,8 @@ function AccountStep() {
 
   const onSubmit = handleSubmit(async (values) => {
     updateData((current) => ({ ...current, ...values }));
-    // goNext() rejects when the wizard refuses the move; see "Handling Errors".
-    await goNext().catch(() => {});
+    // goNext() resolves false when the wizard does not move; see "Handling Errors".
+    await goNext();
   });
 
   return (
@@ -458,7 +458,23 @@ See `examples/react-examples` for working demos:
 
 ### Handling Errors
 
+`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not:
+
+- Validation failed. The messages are in `validation.validationErrors`.
+- The move was refused: another navigation is in flight, there is no step to go to, or the target is disabled.
+- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set.
+
 ```tsx
+if (await navigation.goNext()) {
+  // the wizard moved
+}
+```
+
+`onError` also receives validation failures, as a `WizardValidationError`. Skip those when you show a failure message, because the field messages are already on screen:
+
+```tsx
+import { WizardValidationError } from "@wizardkit/core";
+
 export function SafeWizard() {
   const [error, setError] = useState<string | null>(null);
 
@@ -468,7 +484,9 @@ export function SafeWizard() {
       /* ... */
     },
     onError: (error) => {
-      setError(error.message);
+      if (!(error instanceof WizardValidationError)) {
+        setError(error.message);
+      }
     },
   });
 

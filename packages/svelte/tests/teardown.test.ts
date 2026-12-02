@@ -36,7 +36,7 @@ describe("teardown", () => {
 		const unsubscribe = wizard.subscribe(seen);
 		expect(seen).toHaveBeenCalledTimes(1);
 
-		await wizard.goNext().catch(() => {});
+		await wizard.goNext();
 		await flush();
 
 		expect(seen).toHaveBeenCalledTimes(1);

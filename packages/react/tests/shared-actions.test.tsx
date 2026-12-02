@@ -58,7 +58,7 @@ const plainDefinition: WizardDefinition<D> = {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-describe("loading flags: busy-rejected double goNext", () => {
+describe("loading flags: busy-refused double goNext", () => {
 	it("useWizard keeps isNavigating true until the first navigation settles", async () => {
 		const { definition, release } = blockingDefinition();
 		const { result } = renderHook(() =>
@@ -66,26 +66,23 @@ describe("loading flags: busy-rejected double goNext", () => {
 		);
 		await act(flush);
 
-		let first!: Promise<void>;
-		let second!: Promise<void>;
+		let first!: Promise<boolean>;
+		let second!: Promise<boolean>;
 		act(() => {
 			first = result.current.navigation.goNext();
 			second = result.current.navigation.goNext();
 		});
-		const secondOutcome = second.then(
-			() => "resolved",
-			(error: Error) => error.message,
-		);
-		// Let the rejected second call's `finally` run before asserting.
+		// Let the refused second call's `finally` run before asserting.
 		await act(flush);
 
-		expect(await secondOutcome).toMatch(/busy|in progress/i);
+		// The busy second call resolves `false` instead of rejecting.
+		await expect(second).resolves.toBe(false);
 		expect(result.current.loading.isNavigating).toBe(true);
 		expect(result.current.state.currentStepId).toBe("step1");
 
 		await act(async () => {
 			release();
-			await first;
+			await expect(first).resolves.toBe(true);
 		});
 
 		expect(result.current.loading.isNavigating).toBe(false);
@@ -109,24 +106,20 @@ describe("loading flags: busy-rejected double goNext", () => {
 		);
 		await act(flush);
 
-		let first!: Promise<void>;
-		let second!: Promise<void>;
+		let first!: Promise<boolean>;
+		let second!: Promise<boolean>;
 		act(() => {
 			first = result.current.navigation.goNext();
 			second = result.current.navigation.goNext();
 		});
-		const secondOutcome = second.then(
-			() => "resolved",
-			(error: Error) => error.message,
-		);
 		await act(flush);
 
-		expect(await secondOutcome).toMatch(/busy|in progress/i);
+		await expect(second).resolves.toBe(false);
 		expect(result.current.loading.isNavigating).toBe(true);
 
 		await act(async () => {
 			release();
-			await first;
+			await expect(first).resolves.toBe(true);
 		});
 
 		expect(result.current.loading.isNavigating).toBe(false);

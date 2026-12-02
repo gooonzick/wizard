@@ -7,7 +7,7 @@ description: A fair comparison of WizardKit and Stepperize for multi-step forms 
 
 [Stepperize](https://github.com/damianricobelli/stepperize) is the closest alternative to WizardKit. Both are type-safe, framework-agnostic at the core, support branching flows and validate steps with Standard Schema. They differ in what they add on top.
 
-Compared: WizardKit 1.13 and Stepperize 9.1, checked on 1 December 2026.
+Compared: WizardKit 2.0 and Stepperize 9.1, checked on 1 December 2026.
 
 ## Which one should you choose?
 
@@ -115,7 +115,7 @@ The concepts map closely:
 | Step `schema` | `validateWithSchema(schema)` |
 | `next` option: `{ stepId: (data) => id }` | `nextWhen([...])` or `nextResolver()` |
 | `stepper.next(data)` | `actions.updateData((d) => ({ ...d, ...data }))` then `navigation.goNext()` |
-| `stepper.prev()` | `navigation.goBack()` |
+| `stepper.prev()` | `navigation.goPrevious()` |
 | `stepper.goTo(id)` | `navigation.goTo(id)` |
 | `stepper.state(id)` | `state.stepStatuses[id]` |
 | `snapshot()` / `restore()` | `actions.serialize()` / `actions.restore()`, or the persistence plugin |

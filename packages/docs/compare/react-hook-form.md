@@ -10,7 +10,7 @@ description: Should you build a multi-step form with react-hook-form alone or ad
 - **react-hook-form** manages fields: registration, values, errors, focus, submission.
 - **WizardKit** manages the flow: which step comes next, whether the user may leave the current one, how Back behaves, how far along they are.
 
-Compared: WizardKit 1.13 and react-hook-form 7.92, checked on 1 December 2026.
+Compared: WizardKit 2.0 and react-hook-form 7.92, checked on 1 December 2026.
 
 ## react-hook-form on its own
 

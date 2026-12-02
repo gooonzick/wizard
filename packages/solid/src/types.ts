@@ -88,7 +88,7 @@ export interface WizardStoreActions<T extends WizardData> {
 		updateStatuses?: boolean;
 	}) => Promise<ValidationSummary>;
 	canSubmit: () => Promise<boolean>;
-	submit: () => Promise<void>;
+	submit: () => Promise<boolean>;
 	/** Fire-and-forget; failures are reported through `onError`. */
 	reset: (data?: T) => void;
 	cancel: () => Promise<void>;
@@ -150,9 +150,9 @@ export interface Wizard<T extends WizardData> {
 
 	readonly actions: WizardStoreActions<T>;
 
-	goNext(): Promise<void>;
-	goPrevious(): Promise<void>;
-	goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+	goNext(): Promise<boolean>;
+	goPrevious(): Promise<boolean>;
+	goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
 
 	/** Stable reference per key; reads are reactive, writes go through `machine.updateField`. */
 	field<K extends keyof T>(key: K): WizardField<T[K]>;

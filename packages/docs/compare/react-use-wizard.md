@@ -7,7 +7,7 @@ description: Compare WizardKit with react-use-wizard for React multi-step forms,
 
 [react-use-wizard](https://github.com/devrnt/react-use-wizard) is a small React library that turns the children of a `<Wizard>` component into steps and tracks which one is active. WizardKit is a flow engine: it also owns the data, validation, branching and history.
 
-Compared: WizardKit 1.13 and react-use-wizard 2.3.0, checked on 1 December 2026.
+Compared: WizardKit 2.0 and react-use-wizard 2.3.0, checked on 1 December 2026.
 
 ## Which one should you choose?
 
@@ -120,7 +120,7 @@ More code for two steps, but the data, the rule and the error are in one place, 
 | react-use-wizard | WizardKit |
 | --- | --- |
 | `<Wizard>` with child steps | A definition plus `useWizard()` or `<WizardProvider>` |
-| `nextStep()` / `previousStep()` | `navigation.goNext()` / `navigation.goBack()` |
+| `nextStep()` / `previousStep()` | `navigation.goNext()` / `navigation.goPrevious()` |
 | `goToStep(index)` | `navigation.goTo(stepId)` |
 | `handleStep(fn)` | `validate` for checks, `onLeave` for side effects |
 | `activeStep`, `stepCount` | `state.currentStepId`, `state.progress` |

@@ -52,12 +52,12 @@ describe.each(VARIANTS)("RegistrationWizard loading (%s)", (variant) => {
 		await flushPromises();
 
 		expect(ctx.companyOnSubmit).toHaveBeenCalledTimes(1);
-		// The busy-rejected second click must not clear the flag held by the
+		// The busy (resolved `false`) second click must not clear the flag held by the
 		// first (reference-counted loading): Next stays disabled.
 		expect(page.isDisabled("next")).toBe(true);
 		expect(page.isDisabled("back")).toBe(true);
 		expect(page.currentStep()).toBe("company");
-		// A busy rejection is not surfaced to the user nor routed to onError.
+		// A busy refusal is not surfaced to the user nor routed to onError.
 		expect(page.errorMessages()).toEqual([]);
 		expect(ctx.onError).not.toHaveBeenCalled();
 

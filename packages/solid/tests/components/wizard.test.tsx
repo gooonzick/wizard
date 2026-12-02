@@ -35,7 +35,7 @@ function SignupForm(props: { wizard: Wizard<SignupData> }) {
 				type="button"
 				disabled={!props.wizard.canGoNext || props.wizard.isNavigating}
 				onClick={() => {
-					void props.wizard.goNext().catch(() => {});
+					void props.wizard.goNext();
 				}}
 			>
 				Next

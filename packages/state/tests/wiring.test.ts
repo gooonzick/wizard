@@ -76,6 +76,12 @@ describe("createMachineAndManager", () => {
 
 	it("routes machine changes through the manager channels, then the user callback", async () => {
 		const order: string[] = [];
+		// Constructor-time emissions fire before the manager exists; reading the
+		// `manager` binding then would throw (TDZ) and, with no onError
+		// registered, be logged with console.error.
+		const created: {
+			manager?: ReturnType<typeof createMachineAndManager<Data>>["manager"];
+		} = {};
 		const { machine, manager } = createMachineAndManager<Data>({
 			definition: buildDefinition(),
 			context: {},
@@ -84,10 +90,15 @@ describe("createMachineAndManager", () => {
 				onStateChange: (state: WizardState<Data>) => {
 					order.push(`callback:${state.data.name}`);
 					// Manager caches are already refreshed when the callback runs.
-					expect(manager.getStateSnapshot().data.name).toBe(state.data.name);
+					if (created.manager) {
+						expect(created.manager.getStateSnapshot().data.name).toBe(
+							state.data.name,
+						);
+					}
 				},
 			}),
 		});
+		created.manager = manager;
 		await settle();
 		order.length = 0;
 

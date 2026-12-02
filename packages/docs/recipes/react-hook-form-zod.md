@@ -88,35 +88,25 @@ import { useForm } from "react-hook-form";
 import type { z } from "zod";
 import { type Signup, accountSchema, companySchema, signup } from "./signup";
 
-/**
- * goNext() and goBack() reject when a move is refused. Validation errors are
- * already shown next to the fields, so only other failures need a message.
- */
-function failureMessage(error: unknown) {
-  return error instanceof WizardValidationError
-    ? undefined
-    : "Something went wrong. Please try again.";
-}
+/** Each step calls `clearFailure` before it moves, so an old message does not stay on screen. */
+type StepProps = { clearFailure: () => void };
 
-function AccountStep() {
+function AccountStep({ clearFailure }: StepProps) {
   const { data } = useWizardData<Signup>();
   const { updateData } = useWizardActions<Signup>();
   const { goNext } = useWizardNavigation();
   const { isNavigating } = useWizardLoading();
 
-  const { register, handleSubmit, setError, formState } = useForm<z.infer<typeof accountSchema>>({
+  const { register, handleSubmit, formState } = useForm<z.infer<typeof accountSchema>>({
     resolver: zodResolver(accountSchema),
     defaultValues: { email: data.email, isBusiness: data.isBusiness },
   });
   const { errors, isSubmitting } = formState;
 
   const onSubmit = handleSubmit(async (values) => {
+    clearFailure();
     updateData((current) => ({ ...current, ...values }));
-    try {
-      await goNext();
-    } catch (error) {
-      setError("root", { message: failureMessage(error) });
-    }
+    await goNext();
   });
 
   return (
@@ -140,8 +130,6 @@ function AccountStep() {
         <input type="checkbox" {...register("isBusiness")} /> This is a business account
       </label>
 
-      {errors.root?.message && <p role="alert">{errors.root.message}</p>}
-
       <button type="submit" disabled={isSubmitting || isNavigating}>
         Next
       </button>
@@ -149,13 +137,13 @@ function AccountStep() {
   );
 }
 
-function CompanyStep() {
+function CompanyStep({ clearFailure }: StepProps) {
   const { data } = useWizardData<Signup>();
   const { updateData } = useWizardActions<Signup>();
-  const { goNext, goBack } = useWizardNavigation();
+  const { goNext, goPrevious } = useWizardNavigation();
   const { isNavigating } = useWizardLoading();
 
-  const { register, handleSubmit, setError, formState } = useForm<z.infer<typeof companySchema>>({
+  const { register, handleSubmit, formState } = useForm<z.infer<typeof companySchema>>({
     resolver: zodResolver(companySchema),
     defaultValues: { company: data.company },
   });
@@ -163,12 +151,9 @@ function CompanyStep() {
   const busy = isSubmitting || isNavigating;
 
   const onSubmit = handleSubmit(async (values) => {
+    clearFailure();
     updateData((current) => ({ ...current, ...values }));
-    try {
-      await goNext();
-    } catch (error) {
-      setError("root", { message: failureMessage(error) });
-    }
+    await goNext();
   });
 
   return (
@@ -187,9 +172,7 @@ function CompanyStep() {
         </p>
       )}
 
-      {errors.root?.message && <p role="alert">{errors.root.message}</p>}
-
-      <button type="button" onClick={() => goBack().catch(() => {})} disabled={busy}>
+      <button type="button" onClick={() => goPrevious()} disabled={busy}>
         Back
       </button>
       <button type="submit" disabled={busy}>
@@ -199,20 +182,16 @@ function CompanyStep() {
   );
 }
 
-function ReviewStep() {
+function ReviewStep({ clearFailure }: StepProps) {
   const { data } = useWizardData<Signup>();
-  const { goNext, goBack } = useWizardNavigation();
+  const { goNext, goPrevious } = useWizardNavigation();
   const { isNavigating } = useWizardLoading();
-  const [error, setError] = useState<string>();
 
   // On the last step goNext() runs onComplete, then completes the wizard.
+  // If onComplete throws, goNext() resolves false and the error goes to onError.
   const createAccount = async () => {
-    setError(undefined);
-    try {
-      await goNext();
-    } catch (cause) {
-      setError(failureMessage(cause));
-    }
+    clearFailure();
+    await goNext();
   };
 
   return (
@@ -220,9 +199,7 @@ function ReviewStep() {
       <p>{data.email}</p>
       {data.isBusiness && <p>{data.company}</p>}
 
-      {error && <p role="alert">{error}</p>}
-
-      <button type="button" onClick={() => goBack().catch(() => {})} disabled={isNavigating}>
+      <button type="button" onClick={() => goPrevious()} disabled={isNavigating}>
         Back
       </button>
       <button type="button" onClick={createAccount} disabled={isNavigating}>
@@ -232,7 +209,7 @@ function ReviewStep() {
   );
 }
 
-export function Steps() {
+export function Steps({ clearFailure }: StepProps) {
   const { currentStepId, progress, isCompleted } = useWizardData<Signup>();
 
   if (isCompleted) return <p>Done. Check your inbox.</p>;
@@ -240,20 +217,29 @@ export function Steps() {
   return (
     <>
       <progress aria-label="Signup progress" value={progress.percentage} max={100} />
-      {currentStepId === "account" && <AccountStep />}
-      {currentStepId === "company" && <CompanyStep />}
-      {currentStepId === "review" && <ReviewStep />}
+      {currentStepId === "account" && <AccountStep clearFailure={clearFailure} />}
+      {currentStepId === "company" && <CompanyStep clearFailure={clearFailure} />}
+      {currentStepId === "review" && <ReviewStep clearFailure={clearFailure} />}
     </>
   );
 }
 
 export function SignupForm() {
+  const [failure, setFailure] = useState<string>();
+
   return (
     <WizardProvider
       definition={signup}
       initialData={{ email: "", isBusiness: false, company: "" }}
+      onError={(error) => {
+        // Validation errors also arrive here. They are already shown next to the fields.
+        if (!(error instanceof WizardValidationError)) {
+          setFailure("Something went wrong. Please try again.");
+        }
+      }}
     >
-      <Steps />
+      <Steps clearFailure={() => setFailure(undefined)} />
+      {failure && <p role="alert">{failure}</p>}
     </WizardProvider>
   );
 }
@@ -263,9 +249,10 @@ export function SignupForm() {
 
 - **`WizardProvider`** creates the wizard once and makes it available to the hooks below it.
 - **`updateData` then `goNext()`.** The wizard's data is updated synchronously, so `goNext()` validates the values the user just submitted.
-- **Navigation can fail.** `goNext()` and `goBack()` return promises that reject when a move is refused: invalid data, a second click while a move is in flight, or an error thrown by `onComplete`. The recipe catches every call. Validation failures need no extra message because the fields already show them; other failures get a retry message.
+- **Navigation can fail.** `goNext()` and `goPrevious()` return `Promise<boolean>` and never reject. They resolve `false` when the wizard did not move: invalid data, a second click while a move is in flight, or an error thrown by `onComplete`. A thrown error goes to the provider's `onError`, where the recipe sets a retry message. `onError` also receives validation failures as `WizardValidationError`. Those need no extra message because the fields already show them.
+- **The retry message is cleared on the next attempt.** Each step calls `clearFailure` before it moves.
 - **Buttons are disabled while a move is pending**, using both `formState.isSubmitting` (the resolver is running) and `isNavigating` (the wizard is moving).
-- **`goBack()`** returns to the step the user came from. For a personal account, Back on the review step goes to the account step, not to the skipped company step.
+- **`goPrevious()`** returns to the step the user came from. For a personal account, Back on the review step goes to the account step, not to the skipped company step.
 - **`progress.percentage`** counts only enabled steps: two for a personal account, three for a business one. The count is refreshed when the user moves between steps, not on every keystroke.
 - **Default values** come from the wizard's data, so a step shows the values the user last submitted when they return to it. Text typed into a step but not submitted is lost when the user presses Back, because the form unmounts.
 - **`noValidate`** turns off the browser's built-in email check so Zod's message is the one the user sees.

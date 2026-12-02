@@ -252,9 +252,16 @@ describe.each(variants)("registration wizard — $name", (variant) => {
 	it("5. double-clicking Next while onSubmit is pending navigates once and keeps Next disabled", async () => {
 		const gate = deferred();
 		const companySubmit = vi.fn((_data: RegistrationData) => gate.promise);
-		const { enteredSteps } = setup(variant, { companySubmit });
+		const onActionResult = vi.fn<(moved: boolean) => void>();
+		const { enteredSteps, onError } = setup(
+			variant,
+			{ companySubmit },
+			{ onActionResult },
+		);
 
 		await reachCompany();
+		onActionResult.mockClear();
+		onError.mockClear();
 		await type("Company", "Acme Ltd");
 
 		// Two clicks dispatched back-to-back, before Svelte re-renders.
@@ -267,19 +274,32 @@ describe.each(variants)("registration wizard — $name", (variant) => {
 		expect(companySubmit).toHaveBeenCalledTimes(1);
 		expect(currentStep()).toBe("company");
 		// The second click really reached the machine (not just a disabled
-		// button) and was rejected as busy, surfacing via the caught promise.
-		expect(errorArea()).toMatch(/already in progress/i);
-		// The busy-rejected second click must not release the first one's flag.
+		// button) and was refused as busy: its action resolved `false`, and a
+		// busy refusal is neither shown to the user nor routed to onError.
+		expect(onActionResult.mock.calls).toEqual([[false]]);
+		expect(errorArea()).toBeNull();
+		expect(onError).not.toHaveBeenCalled();
+		// The busy second click must not release the first one's flag.
 		expect(button("Next").disabled).toBe(true);
 
-		await fireEvent.click(button("Next")); // disabled: ignored
+		// A third click on the now-disabled button: whether the DOM swallows it
+		// or it reaches the machine and is refused as busy, nothing moves.
+		await fireEvent.click(button("Next"));
 		await flush();
 		expect(companySubmit).toHaveBeenCalledTimes(1);
+		expect(onActionResult.mock.calls.flat()).not.toContain(true);
+		expect(errorArea()).toBeNull();
+		expect(button("Next").disabled).toBe(true);
 
 		gate.resolve();
 		await expectStep("review");
 		await flush();
 		expect(companySubmit).toHaveBeenCalledTimes(1);
+		// Every refused click resolved false; exactly one action moved, last.
+		const results = onActionResult.mock.calls.flat();
+		expect(results.filter((moved) => moved)).toHaveLength(1);
+		expect(results.at(-1)).toBe(true);
+		expect(onError).not.toHaveBeenCalled();
 		expect(enteredSteps().filter((id) => id === "review")).toHaveLength(1);
 		expect(stepStatus("company")).toBe("completed");
 		expect(button("Finish").disabled).toBe(false);

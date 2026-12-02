@@ -120,6 +120,7 @@ export default defineConfig({
 						{ text: "Core Concepts", link: "/guide/core-concepts" },
 						{ text: "Defining Wizards", link: "/guide/defining-wizards" },
 						{ text: "Plugins", link: "/guide/plugins" },
+						{ text: "Migrating to 2.0", link: "/guide/migrating-to-v2" },
 					],
 				},
 				{

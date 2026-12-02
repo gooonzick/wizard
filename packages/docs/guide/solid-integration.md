@@ -66,21 +66,21 @@ export function SignupWizard() {
 				</Match>
 			</Switch>
 
-			<button onClick={() => void wizard.goPrevious().catch(() => {})} disabled={!wizard.canGoPrevious}>
+			<button onClick={() => wizard.goPrevious()} disabled={!wizard.canGoPrevious}>
 				Back
 			</button>
 			<Show
 				when={wizard.progress.isLastStep}
 				fallback={
 					<button
-						onClick={() => void wizard.goNext().catch(() => {})}
+						onClick={() => wizard.goNext()}
 						disabled={!wizard.canGoNext || wizard.isNavigating}
 					>
 						Next
 					</button>
 				}
 			>
-				<button onClick={() => void wizard.actions.submit().catch(() => {})} disabled={wizard.isSubmitting}>
+				<button onClick={() => wizard.actions.submit()} disabled={wizard.isSubmitting}>
 					Submit
 				</button>
 			</Show>
@@ -108,8 +108,8 @@ The shape matches the Svelte runes API (`@wizardkit/svelte/runes`), so code and 
 - **Per-channel tracking.** The wizard holds four signals: `state`, `navigation`, `validation`, `loading`. Reading `wizard.data.name` subscribes to the whole `state` channel, so any data change re-runs that expression (DOM writes still only happen when the value differs).
 - **Atomic updates.** All four signals are refreshed inside one `batch()`, so an effect never sees a new `currentStepId` together with a stale `canGoNext`.
 - **Navigation flags.** `canGoNext` and `isLastStep` are seeded synchronously from `wizard.progress.isLastStep` when the wizard is created and whenever the current step changes, so they are correct on first render for synchronous graphs. The seed is conservative: a step whose `next` is an async resolver starts as "not last" until the async computation settles one microtask later. `canGoPrevious` and `availableSteps` come only from that async computation: right after creation `canGoPrevious` is `false` and `availableSteps` is empty.
-- **Reference-counted loading flags.** `isNavigating`, `isValidating` and `isSubmitting` stay `true` while any operation that set them is still in flight, so a double-clicked Next rejected as busy, or an overlapping `validate()`, no longer clears another operation's flag. `isLoadingStep` (a lazy step's implementation is loading, see [Lazy Steps](./defining-wizards.md#lazy-steps)) is the exception: it mirrors the machine and is not set by `actions.preloadStep`, which never rejects (safe to fire and forget; failures are reported by the navigation that needs the step).
-- **`canGoNext` is not validity.** It means "a next step exists"; validation runs inside `goNext()`, which rejects (and reports to `onError`) when the current step is invalid.
+- **Reference-counted loading flags.** `isNavigating`, `isValidating` and `isSubmitting` stay `true` while any operation that set them is still in flight, so a double-clicked Next refused as busy, or an overlapping `validate()`, no longer clears another operation's flag. `isLoadingStep` (a lazy step's implementation is loading, see [Lazy Steps](./defining-wizards.md#lazy-steps)) is the exception: it mirrors the machine and is not set by `actions.preloadStep`, which never rejects (safe to fire and forget; failures are reported by the navigation that needs the step).
+- **`canGoNext` is not validity.** It means "a next step exists"; validation runs inside `goNext()`, which resolves `false` (and reports to `onError`) when the current step is invalid.
 - **Non-reactive options.** `definition`, `initialData`, `context` and `plugins` are read once. Recreate the wizard (e.g. inside a keyed `<Show>`) to reconfigure.
 
 ## Binding inputs with `field()`
@@ -166,7 +166,9 @@ Plugins are registered once at creation. See the [plugin contract](/guide/plugin
 ## Error handling
 
 - Machine errors (validation, lifecycle hooks, plugins, `onDataChange` subscribers) go to `onError`.
-- `goNext`, `goPrevious`, `goTo`, `submit` and `cancel` return promises that reject on failure (e.g. `goNext()` on an invalid step). Loading flags are always reset.
+- `goNext`, `goPrevious`, `goTo` and `actions.submit` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: validation failed, the move was refused (another navigation is in flight, there is no step to go to, or the target is disabled), or something threw. Loading flags are always reset.
+- A thrown error (from `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`. Without an `onError` it is logged with `console.error`.
+- `actions.cancel` still returns a promise that rejects if `onCancel` throws.
 - `validate` **resolves** even on an invalid step — the result is reported through `isValid` / `validationErrors`, not through rejection. It rejects only if the operation was already aborted (via an `AbortSignal` passed in context) before the call; a `reset()`/`cancel()` while it is in flight does not reject it — that call is superseded and still resolves, without writing its result into state.
 - `validateAll` also **resolves** with a `ValidationSummary` even when steps are invalid (a throwing step validator counts as invalid, not a rejection). It rejects if the wizard was already aborted, or if a step's `enabled` guard throws. A `reset()` / `cancel()` / `restore()` / `destroy()` fired while it's running does not cancel it, but with `updateStatuses: true` its step statuses are no longer written into the (now post-reset) state.
 - `reset(data)` rewinds to the initial step with `data` and makes it the new reset baseline: a later bare `reset()` (or `cancel()`) returns to that data, not the original `initialData`.
@@ -194,9 +196,9 @@ Plugins are registered once at creation. See the [plugin contract](/guide/plugin
 
 You destructured the wizard (`const { canGoNext } = wizard`) or read a getter outside a tracking scope — outside JSX, `createEffect` or `createMemo`. Read `wizard.<getter>` directly inside the tracked expression instead; see [Reactivity](#reactivity).
 
-### `canGoNext` is true but Next does nothing / `Uncaught (in promise)`
+### `canGoNext` is true but Next does nothing
 
-`canGoNext` means "a next step exists", not "the current step is valid" — validation runs inside `goNext()`, which rejects when the current step is invalid. Render `wizard.validationErrors` and attach `.catch(() => {})` (or handle it via `onError`) to every navigation call, as in the [Quick Start](#quick-start).
+`canGoNext` means "a next step exists", not "the current step is valid". Validation runs inside `goNext()`, which resolves `false` when the current step is invalid. Render `wizard.validationErrors` so the user sees why, as in the [Quick Start](#quick-start).
 
 ### The wizard is never destroyed
 

@@ -219,6 +219,8 @@ await navigation.goBack(n); // Go back n steps (deprecated, use goPrevious)
 await navigation.goTo(id); // Jump to specific step (validates first)
 ```
 
+Each of these returns `Promise<boolean>` and never rejects: `true` when the wizard moved, `false` when it did not. See [Handling Errors](#handling-errors).
+
 #### Loading Slice
 
 ```typescript
@@ -494,8 +496,17 @@ demo and `.../state-persistence-example.vue` for the manual one.
 
 ### Handling Errors
 
+`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not:
+
+- Validation failed. The messages are in `validation.validationErrors.value`.
+- The move was refused: another navigation is in flight, there is no step to go to, or the target is disabled.
+- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set.
+
+`onError` also receives validation failures, as a `WizardValidationError`. Skip those when you show a failure message:
+
 ```typescript
 <script setup lang="ts">
+import { WizardValidationError } from "@wizardkit/core";
 import { ref } from "vue";
 
 const error = ref<string | null>(null);
@@ -506,7 +517,9 @@ const wizard = useWizard({
     /* ... */
   },
   onError: (err) => {
-    error.value = err.message;
+    if (!(err instanceof WizardValidationError)) {
+      error.value = err.message;
+    }
   },
 });
 </script>

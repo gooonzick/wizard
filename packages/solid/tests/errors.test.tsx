@@ -40,7 +40,7 @@ describe("errors", () => {
 			});
 		});
 
-		await expect(wizard.goNext()).resolves.toBeUndefined();
+		await expect(wizard.goNext()).resolves.toBe(true);
 
 		expect(onError).toHaveBeenCalledWith(
 			expect.objectContaining({ message: "boom" }),
@@ -100,7 +100,7 @@ describe("errors", () => {
 			});
 		});
 
-		await expect(wizard.goNext()).resolves.toBeUndefined();
+		await expect(wizard.goNext()).resolves.toBe(true);
 
 		expect(onError).toHaveBeenCalledTimes(1);
 		expect(onError).toHaveBeenCalledWith(
@@ -156,7 +156,7 @@ describe("errors", () => {
 				});
 			});
 
-			await expect(wizard.goNext()).resolves.toBeUndefined();
+			await expect(wizard.goNext()).resolves.toBe(true);
 
 			expect(consoleError).toHaveBeenCalledWith(
 				expect.objectContaining({ message: "unhandled boom" }),

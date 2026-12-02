@@ -106,16 +106,16 @@ export interface UseWizardNavigationState {
  * Navigation slice - step navigation methods
  */
 export interface UseWizardNavigationActions {
-	goNext: () => Promise<void>;
-	goPrevious: () => Promise<void>;
+	goNext: () => Promise<boolean>;
+	goPrevious: () => Promise<boolean>;
 	/**
 	 * @deprecated Use `goPrevious()` instead. `goBack(1)` is equivalent;
 	 * for multiple steps call `goPrevious()` repeatedly.
 	 */
-	goBack: (steps?: number) => Promise<void>;
-	goTo: (stepId: StepId, options?: GoToOptions) => Promise<void>;
+	goBack: (steps?: number) => Promise<boolean>;
+	goTo: (stepId: StepId, options?: GoToOptions) => Promise<boolean>;
 	/** @deprecated Use goTo(stepId) instead */
-	goToStep: (stepId: StepId) => Promise<void>;
+	goToStep: (stepId: StepId) => Promise<boolean>;
 }
 
 export type UseWizardNavigation = UseWizardNavigationState &
@@ -148,7 +148,7 @@ export type ValidateAllFn = (options?: {
 	updateStatuses?: boolean;
 }) => Promise<ValidationSummary>;
 export type CanSubmitFn = () => Promise<boolean>;
-export type SubmitFn = () => Promise<void>;
+export type SubmitFn = () => Promise<boolean>;
 export type ResetFn<T extends WizardData> = (data?: T) => void;
 export type CancelFn = () => Promise<void>;
 export type SerializeFn<T extends WizardData> = () => WizardSerializedState<T>;

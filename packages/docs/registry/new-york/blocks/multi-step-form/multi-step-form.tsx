@@ -35,6 +35,13 @@ export function MultiStepForm() {
 	const { state, navigation, actions, validation, loading } = useWizard({
 		definition: signupWizard,
 		initialData: initialSignupData,
+		// Navigation never rejects. A failed submit request arrives here; so do
+		// validation errors, which are already shown next to the fields.
+		onError: (error) => {
+			if (!(error instanceof WizardValidationError)) {
+				setFailure("Something went wrong. Please try again.");
+			}
+		},
 	});
 
 	const { data, progress } = state;
@@ -42,18 +49,10 @@ export function MultiStepForm() {
 	const step = state.currentStepId;
 	const busy = loading.isNavigating;
 
-	// Navigation promises reject when validation fails or the submit request fails.
-	// Field errors are already in `validation.validationErrors`; anything else
-	// is shown as a form-level message.
-	async function move(go: () => Promise<void>) {
+	// Clear the old message before each move.
+	function move(go: () => Promise<boolean>) {
 		setFailure(undefined);
-		try {
-			await go();
-		} catch (error) {
-			if (!(error instanceof WizardValidationError)) {
-				setFailure("Something went wrong. Please try again.");
-			}
-		}
+		return go();
 	}
 
 	function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -219,8 +218,8 @@ export function MultiStepForm() {
 					<Button
 						type="button"
 						variant="outline"
-						disabled={!navigation.canGoBack || busy}
-						onClick={() => void move(() => navigation.goBack())}
+						disabled={!navigation.canGoPrevious || busy}
+						onClick={() => void move(() => navigation.goPrevious())}
 					>
 						Back
 					</Button>
