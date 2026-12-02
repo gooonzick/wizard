@@ -107,6 +107,7 @@ export default defineConfig({
 				],
 			},
 			{ text: "API", link: "/guide/api/core", activeMatch: "^/guide/api/" },
+			{ text: "Recipes", link: "/recipes/", activeMatch: "^/recipes/" },
 			{ text: "Compare", link: "/compare/", activeMatch: "^/compare/" },
 		],
 
@@ -149,6 +150,26 @@ export default defineConfig({
 				{
 					text: "Development",
 					items: [{ text: "CI/CD", link: "/guide/ci-cd" }],
+				},
+			],
+			"/recipes/": [
+				{
+					text: "Recipes",
+					items: [
+						{ text: "Overview", link: "/recipes/" },
+						{
+							text: "react-hook-form and Zod",
+							link: "/recipes/react-hook-form-zod",
+						},
+						{
+							text: "Next.js App Router",
+							link: "/recipes/nextjs-app-router",
+						},
+						{
+							text: "Save and restore progress",
+							link: "/recipes/persist-progress",
+						},
+					],
 				},
 			],
 			"/compare/": [
