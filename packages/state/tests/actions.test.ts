@@ -1,12 +1,12 @@
 import {
 	createLinearWizard,
-	WizardNavigationError,
 	WizardRestoreError,
 	type WizardSerializedState,
+	WizardValidationError,
 } from "@wizardkit/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWizardActions } from "../src/actions";
-import { createMachineAndManager } from "../src/wiring";
+import { createMachineAndManager, type WizardCallbacks } from "../src/wiring";
 
 type Data = { name: string };
 
@@ -24,16 +24,26 @@ function deferred<R = void>() {
 
 type StepConfig = Parameters<typeof createLinearWizard<Data>>[0]["steps"];
 
-function setup(steps?: StepConfig) {
+interface SetupOptions {
+	/** `definition.onComplete`. */
+	onComplete?: (data: Data) => void | Promise<void>;
+	/** The user callbacks the binding forwards (e.g. `onError`). */
+	callbacks?: WizardCallbacks<Data>;
+	initialData?: Data;
+}
+
+function setup(steps?: StepConfig, options: SetupOptions = {}) {
 	const definition = createLinearWizard<Data>({
 		id: "actions",
 		steps: steps ?? [{ id: "step1" }, { id: "step2" }, { id: "step3" }],
+		onComplete: options.onComplete,
 	});
+	const callbacks = options.callbacks ?? {};
 	const { machine, manager } = createMachineAndManager<Data>({
 		definition,
 		context: {},
-		initialData: { name: "initial" },
-		getCallbacks: () => ({}),
+		initialData: options.initialData ?? { name: "initial" },
+		getCallbacks: () => callbacks,
 	});
 	const reportError = vi.fn();
 	const actions = createWizardActions(manager, reportError);
@@ -61,26 +71,229 @@ afterEach(() => {
 });
 
 describe("createWizardActions", () => {
-	it("keeps isNavigating true until the first goNext settles when a double click is rejected as busy", async () => {
+	it("keeps isNavigating true until the first goNext settles when a busy double click resolves false", async () => {
 		const gate = deferred();
-		const { manager, actions } = setup([
-			{ id: "step1", onSubmit: () => gate.promise },
-			{ id: "step2" },
-		]);
+		const onError = vi.fn();
+		const consoleError = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => {});
+		const { manager, actions } = setup(
+			[{ id: "step1", onSubmit: () => gate.promise }, { id: "step2" }],
+			{ callbacks: { onError } },
+		);
 		await settle();
 
 		const first = actions.goNext();
 		expect(manager.getLoadingSnapshot().isNavigating).toBe(true);
 
 		const second = actions.goNext();
-		await expect(second).rejects.toBeInstanceOf(WizardNavigationError);
-		// The busy rejection must not clear the in-flight navigation's flag.
+		await expect(second).resolves.toBe(false);
+		// The busy refusal must not clear the in-flight navigation's flag.
 		expect(manager.getLoadingSnapshot().isNavigating).toBe(true);
+		// The machine does not route a busy refusal through onError.
+		expect(onError).not.toHaveBeenCalled();
 
 		gate.resolve();
-		await first;
+		await expect(first).resolves.toBe(true);
 		expect(manager.getLoadingSnapshot().isNavigating).toBe(false);
 		expect(manager.getStateSnapshot().currentStepId).toBe("step2");
+
+		await settle();
+		expect(onError).not.toHaveBeenCalled();
+		expect(consoleError).not.toHaveBeenCalled();
+		expect(unhandled).toEqual([]);
+	});
+
+	describe("navigation and submit resolve a boolean and never reject", () => {
+		const nameRequired: StepConfig = [
+			{
+				id: "step1",
+				validate: async (data) =>
+					data.name
+						? { valid: true }
+						: { valid: false, errors: { name: "Name is required" } },
+			},
+			{ id: "step2" },
+		];
+
+		it("goNext resolves false on a validation failure and true on success", async () => {
+			const onError = vi.fn();
+			const { manager, actions } = setup(nameRequired, {
+				initialData: { name: "" },
+				callbacks: { onError },
+			});
+			await settle();
+
+			await expect(actions.goNext()).resolves.toBe(false);
+			expect(manager.getStateSnapshot().currentStepId).toBe("step1");
+			expect(manager.getValidationSnapshot().validationErrors).toEqual({
+				name: "Name is required",
+			});
+			expect(manager.getLoadingSnapshot().isNavigating).toBe(false);
+			expect(onError).toHaveBeenCalledTimes(1);
+			expect(onError.mock.calls[0][0]).toBeInstanceOf(WizardValidationError);
+
+			actions.updateField("name", "ada");
+			await expect(actions.goNext()).resolves.toBe(true);
+			expect(manager.getStateSnapshot().currentStepId).toBe("step2");
+			expect(manager.getLoadingSnapshot().isNavigating).toBe(false);
+			expect(onError).toHaveBeenCalledTimes(1);
+
+			await settle();
+			expect(unhandled).toEqual([]);
+		});
+
+		it("goNext resolves false and calls onError once when definition.onComplete throws", async () => {
+			const boom = new Error("Server unavailable");
+			const onError = vi.fn();
+			const onComplete = vi.fn();
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
+			const { manager, actions } = setup([{ id: "step1" }], {
+				onComplete: () => {
+					throw boom;
+				},
+				callbacks: { onError, onComplete },
+			});
+			await settle();
+
+			await expect(actions.goNext()).resolves.toBe(false);
+
+			expect(onError).toHaveBeenCalledTimes(1);
+			expect(onError).toHaveBeenCalledWith(boom);
+			expect(onComplete).not.toHaveBeenCalled();
+			expect(manager.getStateSnapshot().isCompleted).toBe(false);
+			expect(manager.getStateSnapshot().currentStepId).toBe("step1");
+			expect(manager.getLoadingSnapshot().isNavigating).toBe(false);
+			// onError is registered, so nothing is logged on top of it.
+			expect(consoleError).not.toHaveBeenCalled();
+
+			await settle();
+			expect(onError).toHaveBeenCalledTimes(1);
+			expect(unhandled).toEqual([]);
+		});
+
+		it("without onError, a thrown failure is logged with console.error but a validation failure is not", async () => {
+			const boom = new Error("Server unavailable");
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
+			const { manager, actions } = setup([{ ...nameRequired[0] }], {
+				initialData: { name: "" },
+				onComplete: () => {
+					throw boom;
+				},
+			});
+			await settle();
+
+			// Validation failure: an ordinary refusal, not logged.
+			await expect(actions.goNext()).resolves.toBe(false);
+			await settle();
+			expect(manager.getValidationSnapshot().validationErrors).toEqual({
+				name: "Name is required",
+			});
+			expect(consoleError).not.toHaveBeenCalled();
+
+			// onComplete throws: a real failure, logged exactly once.
+			actions.updateField("name", "ada");
+			await expect(actions.goNext()).resolves.toBe(false);
+			await settle();
+			expect(consoleError).toHaveBeenCalledTimes(1);
+			expect(consoleError).toHaveBeenCalledWith(boom);
+			expect(manager.getStateSnapshot().isCompleted).toBe(false);
+			expect(unhandled).toEqual([]);
+		});
+
+		it("submit resolves false on a validation failure, false when onComplete throws, and true on success", async () => {
+			const boom = new Error("Server unavailable");
+			const onError = vi.fn();
+			const definitionOnComplete = vi
+				.fn<(data: Data) => void>()
+				.mockImplementationOnce(() => {
+					throw boom;
+				});
+			const { manager, actions } = setup([{ ...nameRequired[0] }], {
+				initialData: { name: "" },
+				onComplete: definitionOnComplete,
+				callbacks: { onError },
+			});
+			await settle();
+
+			await expect(actions.submit()).resolves.toBe(false);
+			expect(manager.getValidationSnapshot().validationErrors).toEqual({
+				name: "Name is required",
+			});
+			expect(definitionOnComplete).not.toHaveBeenCalled();
+			expect(onError).toHaveBeenCalledTimes(1);
+			expect(onError.mock.calls[0][0]).toBeInstanceOf(WizardValidationError);
+			expect(manager.getLoadingSnapshot().isSubmitting).toBe(false);
+
+			actions.updateField("name", "ada");
+			await expect(actions.submit()).resolves.toBe(false);
+			expect(definitionOnComplete).toHaveBeenCalledTimes(1);
+			expect(onError).toHaveBeenCalledTimes(2);
+			expect(onError).toHaveBeenLastCalledWith(boom);
+			expect(manager.getStateSnapshot().isCompleted).toBe(false);
+			expect(manager.getLoadingSnapshot().isSubmitting).toBe(false);
+
+			await expect(actions.submit()).resolves.toBe(true);
+			expect(definitionOnComplete).toHaveBeenCalledTimes(2);
+			expect(onError).toHaveBeenCalledTimes(2);
+			expect(manager.getStateSnapshot().isCompleted).toBe(true);
+			expect(manager.getLoadingSnapshot().isSubmitting).toBe(false);
+
+			await settle();
+			expect(unhandled).toEqual([]);
+		});
+
+		it("a busy overlapping submit resolves false without clearing isSubmitting", async () => {
+			const gate = deferred();
+			const onError = vi.fn();
+			const { manager, actions } = setup(
+				[{ id: "step1", onSubmit: () => gate.promise }],
+				{ callbacks: { onError } },
+			);
+			await settle();
+
+			const first = actions.submit();
+			expect(manager.getLoadingSnapshot().isSubmitting).toBe(true);
+
+			await expect(actions.submit()).resolves.toBe(false);
+			expect(manager.getLoadingSnapshot().isSubmitting).toBe(true);
+			expect(onError).not.toHaveBeenCalled();
+
+			gate.resolve();
+			await expect(first).resolves.toBe(true);
+			expect(manager.getLoadingSnapshot().isSubmitting).toBe(false);
+
+			await settle();
+			expect(unhandled).toEqual([]);
+		});
+
+		it("goTo / goToStep / goPrevious / goBack resolve false instead of rejecting when refused", async () => {
+			const onError = vi.fn();
+			const { manager, actions } = setup(undefined, {
+				callbacks: { onError },
+			});
+			await settle();
+
+			// Nothing to go back to on the first step.
+			await expect(actions.goPrevious()).resolves.toBe(false);
+			await expect(actions.goBack()).resolves.toBe(false);
+			// Unknown targets.
+			await expect(actions.goTo("nope")).resolves.toBe(false);
+			await expect(actions.goToStep("nope")).resolves.toBe(false);
+			expect(manager.getStateSnapshot().currentStepId).toBe("step1");
+			expect(manager.getLoadingSnapshot().isNavigating).toBe(false);
+
+			await expect(actions.goTo("step2")).resolves.toBe(true);
+			await expect(actions.goPrevious()).resolves.toBe(true);
+			expect(manager.getStateSnapshot().currentStepId).toBe("step1");
+
+			await settle();
+			expect(unhandled).toEqual([]);
+		});
 	});
 
 	it("goPrevious / goBack / goTo / goToStep navigate and track isNavigating", async () => {

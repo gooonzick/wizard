@@ -24,14 +24,14 @@ export function ContextExample() {
 				<button
 					type="button"
 					class="secondary"
-					onClick={() => void wizard.goPrevious().catch(() => {})}
+					onClick={() => void wizard.goPrevious()}
 					disabled={!wizard.canGoPrevious}
 				>
 					Back
 				</button>
 				<button
 					type="button"
-					onClick={() => void wizard.goNext().catch(() => {})}
+					onClick={() => void wizard.goNext()}
 					disabled={!wizard.canGoNext}
 				>
 					Next

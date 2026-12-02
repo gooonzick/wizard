@@ -238,6 +238,22 @@ await wizard.goBack(2); // deprecated — use goPrevious()
 await wizard.goToStep("summary"); // deprecated — use goTo(stepId)
 ```
 
+Navigation and `wizard.actions.submit()` return `Promise<boolean>` and never reject, so you
+can pass `wizard.goNext` straight to `onclick`. They resolve `true` when the wizard moved
+(or submitted, or completed) and `false` when it did not:
+
+- Validation failed. The messages are in `validationErrors`.
+- The move was refused: another navigation is in flight, there is no step to go to, or the
+  target is disabled.
+- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error
+  goes to your `onError` callback, or to `console.error` when no `onError` is set.
+
+```typescript
+if (await wizard.goNext()) {
+  // the wizard moved
+}
+```
+
 Everything else is under `wizard.actions`:
 
 ```typescript

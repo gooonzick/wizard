@@ -65,14 +65,14 @@ export function Signup() {
 			</Switch>
 			<button
 				type="button"
-				onClick={() => void wizard.goPrevious().catch(() => {})}
+				onClick={() => wizard.goPrevious()}
 				disabled={!wizard.canGoPrevious}
 			>
 				Back
 			</button>
 			<button
 				type="button"
-				onClick={() => void wizard.goNext().catch(() => {})}
+				onClick={() => wizard.goNext()}
 				disabled={wizard.isNavigating}
 			>
 				{/* On the last step goNext() completes the wizard; canGoNext is false there. */}
@@ -93,8 +93,8 @@ export function Signup() {
 
 - `canGoNext` and `isLastStep` are seeded synchronously from `progress.isLastStep` (on creation and on every step change), so they are correct on first render for synchronous graphs; a step whose `next` is an async resolver starts as "not last" until the async computation settles. `canGoPrevious` and `availableSteps` come only from that async computation: right after creation `canGoPrevious` is `false` and `availableSteps` is empty.
 - `canGoNext` means "a next step exists", not "the current step is valid" — validation runs inside `goNext()`.
-- Loading flags (`isNavigating`, `isValidating`, `isSubmitting`) are reference-counted: a flag stays `true` while any operation that set it is still in flight, so a double-clicked Next rejected as busy, or an overlapping `validate()`, no longer clears another operation's flag. `isLoadingStep` (a lazy step's implementation is loading) mirrors the machine and is not set by `actions.preloadStep(stepId)`, which never rejects (safe to fire and forget; failures are reported by the navigation that needs the step).
-- `goNext()`, `goPrevious()`, `goTo()`, `submit()` and `cancel()` reject on failure (for example an invalid step) in addition to reporting to `onError` — `await` them in a `try`, or `.catch(() => {})` when the UI already renders `validationErrors`. `validate()` **resolves** and exposes the result via `isValid` / `validationErrors`, even on an invalid step — it rejects only if the operation was already aborted (via an `AbortSignal` passed in context) before the call; a `reset()`/`cancel()` while it is in flight does not reject it, it just supersedes the result. `validateAll()` also **resolves** with a `ValidationSummary` even when steps are invalid (a throwing step validator counts as invalid) — it rejects if the wizard was already aborted, or if a step's `enabled` guard throws. A `reset()`/`cancel()`/`restore()`/`destroy()` fired while it's running does not cancel it, but with `updateStatuses: true` its step statuses are no longer written into the (now post-reset) state.
+- Loading flags (`isNavigating`, `isValidating`, `isSubmitting`) are reference-counted: a flag stays `true` while any operation that set it is still in flight, so a double-clicked Next refused as busy, or an overlapping `validate()`, no longer clears another operation's flag. `isLoadingStep` (a lazy step's implementation is loading) mirrors the machine and is not set by `actions.preloadStep(stepId)`, which never rejects (safe to fire and forget; failures are reported by the navigation that needs the step).
+- `goNext()`, `goPrevious()`, `goTo()` and `actions.submit()` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: validation failed (see `validationErrors`), the move was refused, or something threw. A thrown error goes to `onError`. `actions.cancel()` still rejects if `onCancel` throws. `validate()` **resolves** and exposes the result via `isValid` / `validationErrors`, even on an invalid step — it rejects only if the operation was already aborted (via an `AbortSignal` passed in context) before the call; a `reset()`/`cancel()` while it is in flight does not reject it, it just supersedes the result. `validateAll()` also **resolves** with a `ValidationSummary` even when steps are invalid (a throwing step validator counts as invalid) — it rejects if the wizard was already aborted, or if a step's `enabled` guard throws. A `reset()`/`cancel()`/`restore()`/`destroy()` fired while it's running does not cancel it, but with `updateStatuses: true` its step statuses are no longer written into the (now post-reset) state.
 
 ## Lifecycle
 
@@ -102,7 +102,7 @@ Created inside a component or `createRoot`, the wizard is destroyed with its own
 
 ## Errors
 
-Machine errors go to `onError`. A `createEffect` that throws while the wizard updates its signals is also reported to `onError` (unless an `<ErrorBoundary>` catches it first): the wizard keeps working, but Solid may leave other effects of that update stale — wrap user effects in `<ErrorBoundary>` or `catchError`. This covers every signal update, including loading-flag changes and the async navigation recompute. Without an `onError`, these effect errors and `reset()` / `restore()` failures are logged with `console.error` instead of being dropped.
+Machine errors go to `onError`. A `createEffect` that throws while the wizard updates its signals is also reported to `onError` (unless an `<ErrorBoundary>` catches it first): the wizard keeps working, but Solid may leave other effects of that update stale — wrap user effects in `<ErrorBoundary>` or `catchError`. This covers every signal update, including loading-flag changes and the async navigation recompute. Without an `onError`, these effect errors, navigation failures other than validation or a refused move, and `reset()` / `restore()` failures are logged with `console.error` instead of being dropped.
 
 ## Documentation
 

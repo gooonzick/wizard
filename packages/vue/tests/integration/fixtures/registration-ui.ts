@@ -1,6 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { StepId, WizardDefinition, WizardPlugin } from "@wizardkit/core";
-import { WizardNavigationError, WizardValidationError } from "@wizardkit/core";
+import { WizardValidationError } from "@wizardkit/core";
 import {
 	defineComponent,
 	h,
@@ -28,9 +28,10 @@ import {
 } from "./registration-definition";
 
 // ─── Error feed ─────────────────────────────────────────────────────────────
-// Fed by the `onError` option AND by errors caught from navigation actions.
-// Validation errors are shown inline next to the fields instead, and a
-// "busy" rejection (double click) is not an error the user needs to see.
+// Fed by the `onError` option (navigation and submit never reject: they
+// resolve a boolean) AND by a rejected `actions.cancel()`.
+// Validation errors are shown inline next to the fields instead. A "busy"
+// double click never reaches `onError`; the action just resolves `false`.
 // Deduped by identity: the machine may report the same Error through several
 // channels (e.g. a throwing guard).
 
@@ -46,9 +47,6 @@ export function createErrorFeed(): ErrorFeed {
 		errors,
 		report(error) {
 			if (error instanceof WizardValidationError) return;
-			if (error instanceof WizardNavigationError && error.reason === "busy") {
-				return;
-			}
 			const err = error instanceof Error ? error : new Error(String(error));
 			if (errors.value.includes(err)) return;
 			errors.value = [...errors.value, err];
@@ -192,23 +190,15 @@ function createHandlers(
 	return {
 		async next() {
 			feed.clear();
-			try {
-				if (navigation.isLastStep.value) {
-					await actions.submit();
-				} else {
-					await navigation.goNext();
-				}
-			} catch (error) {
-				feed.report(error);
+			if (navigation.isLastStep.value) {
+				await actions.submit();
+			} else {
+				await navigation.goNext();
 			}
 		},
 		async back() {
 			feed.clear();
-			try {
-				await navigation.goPrevious();
-			} catch (error) {
-				feed.report(error);
-			}
+			await navigation.goPrevious();
 		},
 		reset() {
 			feed.clear();

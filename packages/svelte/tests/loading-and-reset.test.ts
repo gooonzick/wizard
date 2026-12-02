@@ -1,5 +1,5 @@
 import type { WizardDefinition } from "@wizardkit/core";
-import { createLinearWizard, WizardNavigationError } from "@wizardkit/core";
+import { createLinearWizard } from "@wizardkit/core";
 import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
 import { createWizardStore } from "../src/create-wizard-store";
@@ -18,8 +18,8 @@ import {
  */
 interface Harness {
 	actions: WizardStoreActions<SignupData>;
-	goNext: () => Promise<void>;
-	goBack: (steps?: number) => Promise<void>;
+	goNext: () => Promise<boolean>;
+	goBack: (steps?: number) => Promise<boolean>;
 	currentStepId: () => string;
 	data: () => SignupData;
 	isNavigating: () => boolean;
@@ -87,7 +87,7 @@ describe.each([
 	["createWizardStore", storeHarness],
 	["createWizard (runes)", runesHarness],
 ] as const)("%s: loading flags and reset baseline", (_name, make) => {
-	it("L1: a busy-rejected second goNext keeps isNavigating true until the first settles", async () => {
+	it("L1: a busy second goNext resolves false and keeps isNavigating true until the first settles", async () => {
 		const { definition, releaseAll } = gatedDefinition();
 		const wizard = make(definition);
 		await flush();
@@ -95,14 +95,14 @@ describe.each([
 		const first = wizard.goNext();
 		const second = wizard.goNext();
 
-		await expect(second).rejects.toBeInstanceOf(WizardNavigationError);
+		await expect(second).resolves.toBe(false);
 		await flush();
-		// The rejected double click must not clear the in-flight flag.
+		// The refused double click must not clear the in-flight flag.
 		expect(wizard.isNavigating()).toBe(true);
 		expect(wizard.currentStepId()).toBe("personal");
 
 		releaseAll();
-		await first;
+		await expect(first).resolves.toBe(true);
 
 		expect(wizard.isNavigating()).toBe(false);
 		expect(wizard.currentStepId()).toBe("plan");

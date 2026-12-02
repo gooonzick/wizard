@@ -27,7 +27,7 @@ function LazyStepsWizard(props: { onRecreate: () => void }) {
 
 	const next = () => {
 		setLoadError(null);
-		void wizard.goNext().catch(() => {});
+		void wizard.goNext();
 	};
 	const prefetch = () => {
 		// Skipped while a failure is armed: a silent preload would consume it.
@@ -92,7 +92,7 @@ function LazyStepsWizard(props: { onRecreate: () => void }) {
 				<button
 					type="button"
 					class="secondary"
-					onClick={() => void wizard.goPrevious().catch(() => {})}
+					onClick={() => void wizard.goPrevious()}
 					disabled={!wizard.canGoPrevious || wizard.isNavigating}
 				>
 					Back
@@ -110,10 +110,7 @@ function LazyStepsWizard(props: { onRecreate: () => void }) {
 						</button>
 					}
 				>
-					<button
-						type="button"
-						onClick={() => void wizard.actions.submit().catch(() => {})}
-					>
+					<button type="button" onClick={() => void wizard.actions.submit()}>
 						Finish
 					</button>
 				</Show>

@@ -1,3 +1,4 @@
+import { WizardValidationError } from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { createWizard } from "../src/create-wizard";
 import type { CreateWizardOptions } from "../src/types";
@@ -122,12 +123,13 @@ describe("createWizard", () => {
 		const wizard = makeWizard({ onError });
 		await flush();
 
-		await expect(wizard.goNext()).rejects.toThrow();
+		await expect(wizard.goNext()).resolves.toBe(false);
 
 		expect(wizard.currentStepId).toBe("personal");
 		expect(wizard.isValid).toBe(false);
 		expect(wizard.validationErrors?.name).toBe("Name is required");
-		expect(onError).toHaveBeenCalled();
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0]).toBeInstanceOf(WizardValidationError);
 	});
 
 	it("C7: isNavigating is true while a transition is in flight", async () => {

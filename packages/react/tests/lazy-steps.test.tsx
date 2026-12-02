@@ -41,7 +41,7 @@ describe("useWizard — lazy steps (WIZ-013)", () => {
 		expect(result.current.loading.isLoadingStep).toBe(false);
 		expect(typeof result.current.actions.preloadStep).toBe("function");
 
-		let nav!: Promise<void>;
+		let nav!: Promise<boolean>;
 		act(() => {
 			nav = result.current.navigation.goNext();
 		});
@@ -99,10 +99,11 @@ describe("useWizard — lazy steps (WIZ-013)", () => {
 		expect(onError).not.toHaveBeenCalled();
 
 		await act(async () => {
-			await expect(result.current.navigation.goNext()).rejects.toThrow(
-				/Failed to load step "b"/,
-			);
+			await expect(result.current.navigation.goNext()).resolves.toBe(false);
 		});
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
+		expect(onError.mock.calls[0][0].message).toMatch(/Failed to load step "b"/);
 		expect(result.current.state.currentStepId).toBe("a");
 	});
 
@@ -119,7 +120,7 @@ describe("useWizard — lazy steps (WIZ-013)", () => {
 		);
 		expect(result.current.loading.isLoadingStep).toBe(false);
 
-		let nav!: Promise<void>;
+		let nav!: Promise<boolean>;
 		act(() => {
 			nav = result.current.nav.goNext();
 		});

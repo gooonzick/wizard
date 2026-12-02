@@ -113,7 +113,7 @@ export interface WizardStoreActions<T extends WizardData> {
 		updateStatuses?: boolean;
 	}) => Promise<ValidationSummary>;
 	canSubmit: () => Promise<boolean>;
-	submit: () => Promise<void>;
+	submit: () => Promise<boolean>;
 	/**
 	 * Fire-and-forget (`void manager.runReset(data)`). `reset(X)` makes X the
 	 * new reset baseline; `reset()` returns to the current baseline.
@@ -174,13 +174,13 @@ export interface Wizard<T extends WizardData> {
 
 	readonly actions: WizardStoreActions<T>;
 
-	goNext(): Promise<void>;
-	goPrevious(): Promise<void>;
+	goNext(): Promise<boolean>;
+	goPrevious(): Promise<boolean>;
 	/** @deprecated Use `goPrevious()`. */
-	goBack(steps?: number): Promise<void>;
-	goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+	goBack(steps?: number): Promise<boolean>;
+	goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
 	/** @deprecated Use `goTo(stepId)`. */
-	goToStep(stepId: StepId): Promise<void>;
+	goToStep(stepId: StepId): Promise<boolean>;
 
 	/** `bind:value={f.value}` compatible. Stable reference per key. */
 	field<K extends keyof T>(key: K): WizardField<T[K]>;

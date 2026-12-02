@@ -149,23 +149,30 @@ Three things to notice:
 
 ## Handling navigation errors
 
-`navigation.goNext()` returns a promise that rejects when validation fails or the submit request throws. The block wraps every navigation call so that no rejection goes unhandled:
+`navigation.goNext()` returns `Promise<boolean>` and never rejects. It resolves `false` when validation fails or the submit request throws. A thrown error goes to the `onError` option of `useWizard`, so that is where the failure message is set:
 
 ```tsx
-async function move(go: () => Promise<void>) {
-  setFailure(undefined);
-  try {
-    await go();
-  } catch (error) {
+const [failure, setFailure] = useState<string>();
+
+const { state, navigation, actions, validation, loading } = useWizard({
+  definition: signupWizard,
+  initialData: initialSignupData,
+  onError: (error) => {
     // Field errors are already in validation.validationErrors.
     if (!(error instanceof WizardValidationError)) {
       setFailure("Something went wrong. Please try again.");
     }
-  }
+  },
+});
+
+// Clear the old message before each move.
+function move(go: () => Promise<boolean>) {
+  setFailure(undefined);
+  return go();
 }
 ```
 
-Keep this pattern when you add your own buttons.
+Call `move` from your own buttons too, so an old message does not stay on screen.
 
 ## Compatibility
 

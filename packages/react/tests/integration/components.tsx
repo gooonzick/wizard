@@ -37,34 +37,32 @@ export interface RegistrationWizardProps {
 	onComplete?: (data: Data) => void;
 	onCancel?: (data: Data) => void | Promise<void>;
 	onError?: (error: Error) => void;
-	/** Every rejection caught by a button handler, before filtering. */
-	onActionError?: (error: unknown) => void;
+	/** The boolean a Back/Next/Finish button handler's action resolved with. */
+	onActionResult?: (moved: boolean) => void;
 }
 
 // ── error handling ──────────────────────────────────────────────────
 
 /**
  * Errors the banner deliberately does not show: validation failures are
- * rendered per field, and a busy rejection (double click) is not a user-facing
- * failure — the first navigation is still in flight.
+ * rendered per field. (A busy double click never reaches `onError`; the
+ * action just resolves `false`.)
  */
 function isQuietError(error: unknown): boolean {
-	if (!(error instanceof Error)) return false;
-	if (error.name === "WizardValidationError") return true;
-	return (
-		error.name === "WizardNavigationError" &&
-		(error as Error & { reason?: string }).reason === "busy"
-	);
+	return error instanceof Error && error.name === "WizardValidationError";
 }
 
 function toMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** Banner state fed by BOTH the wizard's onError and caught action rejections. */
+/**
+ * Banner state fed by the wizard's onError. Navigation and submit never
+ * reject (they resolve a boolean); only `actions.cancel` still can.
+ */
 function useErrorBanner(
 	onErrorProp?: (error: Error) => void,
-	onActionError?: (error: unknown) => void,
+	onActionResult?: (moved: boolean) => void,
 ) {
 	const [message, setMessage] = useState("");
 	const clear = useCallback(() => setMessage(""), []);
@@ -79,16 +77,16 @@ function useErrorBanner(
 		[onErrorProp, report],
 	);
 	const run = useCallback(
-		async (action: () => Promise<void>) => {
+		async (action: () => Promise<unknown>) => {
 			clear();
 			try {
-				await action();
+				const moved = await action();
+				if (typeof moved === "boolean") onActionResult?.(moved);
 			} catch (error) {
-				onActionError?.(error);
 				report(error);
 			}
 		},
-		[clear, report, onActionError],
+		[clear, report, onActionResult],
 	);
 	return { message, clear, onError, run };
 }
@@ -350,7 +348,7 @@ function StepFields(props: {
 // ── variant 1: a single useWizard() call ────────────────────────────
 
 export function RegistrationWizardHook(props: RegistrationWizardProps) {
-	const banner = useErrorBanner(props.onError, props.onActionError);
+	const banner = useErrorBanner(props.onError, props.onActionResult);
 	const wizard = useWizard<Data>({
 		definition: props.definition,
 		initialData: props.initialData ?? initialRegistrationData,
@@ -408,7 +406,7 @@ export function RegistrationWizardHook(props: RegistrationWizardProps) {
 
 // ── variant 2: <WizardProvider> + granular hooks per child ──────────
 
-type Run = (action: () => Promise<void>) => Promise<void>;
+type Run = (action: () => Promise<unknown>) => Promise<void>;
 
 function ProviderStepIndicator() {
 	const { currentStepId, stepStatuses, progress } = useWizardData<Data>();
@@ -482,7 +480,7 @@ function ProviderMain(props: {
 }
 
 export function RegistrationWizardProvider(props: RegistrationWizardProps) {
-	const banner = useErrorBanner(props.onError, props.onActionError);
+	const banner = useErrorBanner(props.onError, props.onActionResult);
 	return (
 		<WizardProvider<Data>
 			definition={props.definition}

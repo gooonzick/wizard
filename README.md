@@ -520,9 +520,52 @@ wizard-vite/
 
 ## 🔄 Migration Guide
 
+### Upgrading to 2.0
+
+In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte`, `@wizardkit/solid`), `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` now return `Promise<boolean>` and never reject:
+
+- `true`: the wizard moved, submitted or completed.
+- `false`: it did not. Either validation failed (the messages are in `validationErrors`), the move was refused (another navigation is in flight, there is no step to go to, or the target is disabled), or something threw. A thrown error goes to the `onError` option, or to `console.error` when no `onError` is set.
+
+Remove the `try`/`catch` and `.catch(() => {})` around these calls.
+
+Before:
+
+```tsx
+try {
+  await navigation.goNext();
+  track("step-completed");
+} catch (error) {
+  if (!(error instanceof WizardValidationError)) {
+    setFailure("Something went wrong. Please try again.");
+  }
+}
+```
+
+After:
+
+```tsx
+const wizard = useWizard({
+  definition,
+  initialData,
+  onError: (error) => {
+    // onError also receives validation failures. Those are already in validationErrors.
+    if (!(error instanceof WizardValidationError)) {
+      setFailure("Something went wrong. Please try again.");
+    }
+  },
+});
+
+if (await wizard.navigation.goNext()) {
+  track("step-completed");
+}
+```
+
+`cancel()`, `validate()` and `validateAll()` are unchanged. `WizardMachine` is unchanged too: its methods still throw `WizardValidationError` and `WizardNavigationError`, so keep `try`/`catch` where you call the machine directly. See the [2.0 migration guide](https://wizardkit.dev/guide/migrating-to-v2).
+
 ### Migrating from `@gooonzick/wizard-*`
 
-The packages were renamed; the API is unchanged. Replace the package names in `package.json` and in your imports:
+The packages were renamed. The rename itself did not change the API. Replace the package names in `package.json` and in your imports:
 
 | Old | New |
 | --- | --- |

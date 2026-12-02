@@ -83,13 +83,14 @@ interface UseWizardNavigation {
   availableSteps: ComputedRef<StepId[]>;
   stepHistory: ComputedRef<StepId[]>;
   // Actions
-  goNext(): Promise<void>;
-  goPrevious(): Promise<void>;
+  /** Navigation resolves `true` when the wizard moved and `false` when it did not. It never rejects. */
+  goNext(): Promise<boolean>;
+  goPrevious(): Promise<boolean>;
   /** @deprecated Use goPrevious() instead */
-  goBack(steps?: number): Promise<void>;
-  goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+  goBack(steps?: number): Promise<boolean>;
+  goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
   /** @deprecated Use goTo(stepId) instead */
-  goToStep(stepId: StepId): Promise<void>;
+  goToStep(stepId: StepId): Promise<boolean>;
 }
 
 interface UseWizardLoading {
@@ -107,7 +108,8 @@ interface UseWizardActions<T> {
   validate(): Promise<void>;
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
-  submit(): Promise<void>;
+  /** Resolves `true` when the step was submitted, `false` when it was not. Never rejects. */
+  submit(): Promise<boolean>;
   reset(data?: T): void;
   cancel(): Promise<void>;
   serialize(): WizardSerializedState<T>;
@@ -117,7 +119,9 @@ interface UseWizardActions<T> {
 }
 ```
 
-**Loading flags** mirror the shared `WizardStateManager` (the same manager every binding uses). Flags are reference-counted: a flag stays `true` until the last tracked operation holding it settles. So when a double-clicked Next is rejected as busy, `isNavigating` stays `true` until the first navigation finishes. `reset()`, `restore()` and `cancel()` clear all flags.
+**Navigation results.** `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set.
+
+**Loading flags** mirror the shared `WizardStateManager` (the same manager every binding uses). Flags are reference-counted: a flag stays `true` until the last tracked operation holding it settles. So when a double-clicked Next is refused as busy (the second call resolves `false`), `isNavigating` stays `true` until the first navigation finishes. `reset()`, `restore()` and `cancel()` clear all flags.
 
 **`reset(data?)`** passes `data` to the machine with Vue reactivity stripped (see **Reactive inputs** above). `reset(X)` makes `X` the new reset baseline, so a later `reset()` returns to `X`. `reset()` and `restore()` do not throw. A failure, such as a `WizardRestoreError` from a malformed snapshot, is sent to `onError` on the next microtask, or logged with `console.error` when there is no `onError`.
 

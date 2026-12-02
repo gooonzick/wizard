@@ -3,7 +3,7 @@
 	import type { RegistrationData } from "../registration";
 
 	interface Props {
-		run: (op: () => Promise<void>) => void;
+		run: (op: () => Promise<unknown>) => void;
 		clearError: () => void;
 		presetData?: RegistrationData;
 	}

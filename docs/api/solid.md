@@ -25,7 +25,7 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 | `onComplete` | `(data: T) => void` | — | |
 | `onCancel` | `(data: T) => void \| Promise<void>` | — | |
 | `onReset` | `() => void` | — | |
-| `onError` | `(error: Error) => void` | — | Machine errors and effect errors thrown during signal updates. When omitted, effect errors and `reset`/`restore` failures are logged with `console.error`. |
+| `onError` | `(error: Error) => void` | — | Machine errors and effect errors thrown during signal updates. When omitted, effect errors, navigation failures other than validation or a refused move, and `reset`/`restore` failures are logged with `console.error`. |
 | `onDataChange` | `(prev: T, next: T, changedFields: (keyof T)[]) => void` | — | |
 
 ### `Wizard<T>`
@@ -63,9 +63,11 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 
 | Method | Returns | Notes |
 | ------ | ------- | ----- |
-| `goNext()` | `Promise<void>` | Validates, runs `onSubmit`, moves. Rejects on invalid step. Toggles `isNavigating`. |
-| `goPrevious()` | `Promise<void>` | Toggles `isNavigating`. |
-| `goTo(stepId, options?)` | `Promise<void>` | `GoToOptions`: `skipValidation`, `skipLifecycle`, `skipGuards`. |
+| `goNext()` | `Promise<boolean>` | Validates, runs `onSubmit`, moves. Resolves `false` on an invalid step. Toggles `isNavigating`. |
+| `goPrevious()` | `Promise<boolean>` | Toggles `isNavigating`. |
+| `goTo(stepId, options?)` | `Promise<boolean>` | `GoToOptions`: `skipValidation`, `skipLifecycle`, `skipGuards`. |
+
+Navigation and `actions.submit()` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.
 
 **`actions: WizardStoreActions<T>`**
 
@@ -77,7 +79,7 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 | `validate` | `() => Promise<void>` | Toggles `isValidating`. Resolves on an invalid step; rejects only if aborted. |
 | `validateAll` | `(options?: { updateStatuses?: boolean }) => Promise<ValidationSummary>` | Toggles `isValidating`. Resolves even with invalid steps (a throwing validator counts as invalid); rejects if aborted or if a step's `enabled` guard throws. With `updateStatuses: true`, statuses are not written if `reset()` / `cancel()` / `restore()` / `destroy()` happened while it was running. |
 | `canSubmit` | `() => Promise<boolean>` | |
-| `submit` | `() => Promise<void>` | Toggles `isSubmitting`. |
+| `submit` | `() => Promise<boolean>` | Toggles `isSubmitting`. Resolves `false` when the step was not submitted. |
 | `reset` | `(data?: T) => void` | Fire-and-forget; errors → `onError` (else `console.error`). |
 | `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. |
 | `serialize` | `() => WizardSerializedState<T>` | |

@@ -185,7 +185,7 @@ creation — they are not reactive; recreate the store to reconfigure):
 | `navigation` | `Readable<WizardStoreNavigation>` | `canGoNext`, `canGoPrevious`, `canGoBack`, `isFirstStep`, `isLastStep`, `visitedSteps`, `availableSteps`, `stepHistory` |
 | `loading` | `Readable<WizardStoreLoading>` | `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep` |
 | `actions` | `WizardStoreActions<T>` | see below |
-| `goNext` / `goPrevious` / `goTo` | `() => Promise<void>` | flat navigation methods |
+| `goNext` / `goPrevious` / `goTo` | `() => Promise<boolean>` | flat navigation methods; resolve `false` when the wizard did not move, never reject |
 | `goBack` / `goToStep` | deprecated | use `goPrevious()` / `goTo(stepId)` |
 | `field(key)` | `Writable<T[K]>` | stable reference per key |
 | `getMachine()` / `getManager()` | live instances | escape hatch |
@@ -194,6 +194,9 @@ creation — they are not reactive; recreate the store to reconfigure):
 
 **Actions:** `updateData`, `setData`, `updateField`, `validate`, `validateAll`,
 `canSubmit`, `submit`, `reset`, `cancel`, `serialize`, `restore`, `preloadStep`.
+
+`submit` returns `Promise<boolean>` like the navigation methods. A thrown error goes to
+`onError`, or to `console.error` when no `onError` is set.
 
 `reset` and `restore` return `void`, not `Promise<void>` (exact parity with the React
 binding). They are dispatched fire-and-forget; a rejection — e.g. the

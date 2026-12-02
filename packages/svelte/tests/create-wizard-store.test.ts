@@ -94,10 +94,12 @@ describe("createWizardStore", () => {
 		// Back to an invalid `personal` and jump out of it with skipValidation.
 		const invalid = makeStore();
 		await flush();
-		await expect(invalid.goTo("summary")).rejects.toThrow();
+		await expect(invalid.goTo("summary")).resolves.toBe(false);
 		expect(get(invalid).currentStepId).toBe("personal");
 
-		await invalid.goTo("summary", { skipValidation: true });
+		await expect(
+			invalid.goTo("summary", { skipValidation: true }),
+		).resolves.toBe(true);
 		expect(get(invalid).currentStepId).toBe("summary");
 	});
 

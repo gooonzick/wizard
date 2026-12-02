@@ -70,13 +70,14 @@ interface UseWizardNavigation {
   availableSteps: StepId[];
   stepHistory: StepId[];
   // Actions
-  goNext(): Promise<void>;
-  goPrevious(): Promise<void>;
+  /** Navigation resolves `true` when the wizard moved and `false` when it did not. It never rejects. */
+  goNext(): Promise<boolean>;
+  goPrevious(): Promise<boolean>;
   /** @deprecated Use goPrevious() instead */
-  goBack(steps?: number): Promise<void>;
-  goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+  goBack(steps?: number): Promise<boolean>;
+  goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
   /** @deprecated Use goTo(stepId) instead */
-  goToStep(stepId: StepId): Promise<void>;
+  goToStep(stepId: StepId): Promise<boolean>;
 }
 
 interface UseWizardLoading {
@@ -94,7 +95,8 @@ interface UseWizardActions<T> {
   validate(): Promise<void>;
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
-  submit(): Promise<void>;
+  /** Resolves `true` when the step was submitted, `false` when it was not. Never rejects. */
+  submit(): Promise<boolean>;
   reset(data?: T): void;
   cancel(): Promise<void>;
   serialize(): WizardSerializedState<T>;

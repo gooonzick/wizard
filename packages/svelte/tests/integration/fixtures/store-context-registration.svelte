@@ -19,6 +19,8 @@
 		onCancel?: (data: RegistrationData) => void | Promise<void>;
 		onError?: (error: Error) => void;
 		onStepEnter?: (stepId: StepId, data: RegistrationData) => void;
+		/** The boolean a Back/Next/Finish click's action resolved with. */
+		onActionResult?: (moved: boolean) => void;
 	}
 
 	let {
@@ -30,6 +32,7 @@
 		onCancel,
 		onError,
 		onStepEnter,
+		onActionResult,
 	}: Props = $props();
 
 	let lastError = $state<string | null>(null);
@@ -54,9 +57,13 @@
 		}),
 	);
 
-	const run = (op: () => Promise<void>) => {
+	// Navigation and submit never reject (they resolve a boolean; failures
+	// arrive through onError). Only `actions.cancel()` can still reject.
+	const run = (op: () => Promise<unknown>) => {
 		lastError = null;
-		op().catch(report);
+		op().then((moved) => {
+			if (typeof moved === "boolean") onActionResult?.(moved);
+		}, report);
 	};
 </script>
 

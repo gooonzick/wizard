@@ -359,11 +359,7 @@ describe("useWizard hook integration", () => {
 			);
 
 			await act(async () => {
-				try {
-					await result.current.navigation.goNext();
-				} catch {
-					// expected
-				}
+				await expect(result.current.navigation.goNext()).resolves.toBe(false);
 			});
 
 			await waitFor(() => {
@@ -387,11 +383,7 @@ describe("useWizard hook integration", () => {
 			);
 
 			await act(async () => {
-				try {
-					await result.current.navigation.goNext();
-				} catch {
-					// expected
-				}
+				await expect(result.current.navigation.goNext()).resolves.toBe(false);
 			});
 
 			await waitFor(() => {
@@ -442,11 +434,7 @@ describe("useWizard hook integration", () => {
 
 			// Trigger validation failure
 			await act(async () => {
-				try {
-					await result.current.navigation.goNext();
-				} catch {
-					// expected
-				}
+				await expect(result.current.navigation.goNext()).resolves.toBe(false);
 			});
 
 			await waitFor(() => {

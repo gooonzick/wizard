@@ -1,9 +1,12 @@
-import type {
-	GoToOptions,
-	StepId,
-	ValidationSummary,
-	WizardData,
-	WizardSerializedState,
+import {
+	type GoToOptions,
+	type StepId,
+	type ValidationSummary,
+	WizardAbortError,
+	type WizardData,
+	WizardNavigationError,
+	type WizardSerializedState,
+	WizardValidationError,
 } from "@wizardkit/core";
 import type { WizardStateManager } from "./manager";
 
@@ -19,16 +22,34 @@ export interface WizardBindingActions<T extends WizardData> {
 		updateStatuses?: boolean;
 	}) => Promise<ValidationSummary>;
 	canSubmit: () => Promise<boolean>;
-	submit: () => Promise<void>;
+	/**
+	 * Resolves `true` when the step was submitted, `false` when it was not.
+	 * Never rejects; see {@link WizardBindingActions.goNext}.
+	 */
+	submit: () => Promise<boolean>;
 	reset: (data?: T) => void;
 	cancel: () => Promise<void>;
 	serialize: () => WizardSerializedState<T>;
 	restore: (state: WizardSerializedState<T>) => void;
-	goNext: () => Promise<void>;
-	goPrevious: () => Promise<void>;
-	goBack: (steps?: number) => Promise<void>;
-	goTo: (stepId: StepId, options?: GoToOptions) => Promise<void>;
-	goToStep: (stepId: StepId) => Promise<void>;
+	/**
+	 * Navigation never rejects, so it is safe to call from an event handler
+	 * without `await` or `catch`. It resolves `true` when the wizard moved (or
+	 * completed) and `false` when it did not:
+	 *
+	 * - validation failed: the messages are in `validationErrors`;
+	 * - the move was refused: another navigation is in flight, there is no
+	 *   step to go to, or the target is disabled;
+	 * - something threw (`onComplete`, a hook, a resolver, a lazy step load):
+	 *   the error is delivered to `onError`, or logged with `console.error`
+	 *   when no `onError` is registered.
+	 *
+	 * `WizardMachine` itself keeps throwing; this contract is for the bindings.
+	 */
+	goNext: () => Promise<boolean>;
+	goPrevious: () => Promise<boolean>;
+	goBack: (steps?: number) => Promise<boolean>;
+	goTo: (stepId: StepId, options?: GoToOptions) => Promise<boolean>;
+	goToStep: (stepId: StepId) => Promise<boolean>;
 	/**
 	 * WIZ-013: prefetch a lazy step's implementation (no loading flag).
 	 * Never rejects (including an unknown step id): meant for fire-and-forget
@@ -47,6 +68,9 @@ export interface WizardBindingActions<T extends WizardData> {
  *   navigation holds "isNavigating", all via the reference-counted
  *   `manager.trackLoading()`: a busy-rejected double click does not clear the
  *   flag of the navigation still in flight.
+ * - navigation and submit resolve a boolean and never reject (see
+ *   `WizardBindingActions.goNext`). The machine has already delivered the
+ *   underlying error to `onError` by the time its promise rejects.
  * - reset/restore are fire-and-forget; their failures (e.g. a malformed
  *   snapshot raising WizardRestoreError) go to `reportError` instead of
  *   becoming unhandled rejections. `reset(data)` passes `data` through
@@ -58,10 +82,16 @@ export function createWizardActions<T extends WizardData>(
 ): WizardBindingActions<T> {
 	const machine = manager.getMachine();
 
-	const navigating = (fn: () => Promise<void>): Promise<void> =>
-		manager.trackLoading("isNavigating", fn);
+	const settled = (operation: Promise<void>): Promise<boolean> =>
+		operation.then(
+			() => true,
+			() => false,
+		);
 
-	const goTo = (stepId: StepId, options?: GoToOptions): Promise<void> =>
+	const navigating = (fn: () => Promise<void>): Promise<boolean> =>
+		settled(manager.trackLoading("isNavigating", fn));
+
+	const goTo = (stepId: StepId, options?: GoToOptions): Promise<boolean> =>
 		navigating(() => machine.goTo(stepId, options));
 
 	return {
@@ -75,7 +105,8 @@ export function createWizardActions<T extends WizardData>(
 		validateAll: (options) =>
 			manager.trackLoading("isValidating", () => machine.validateAll(options)),
 		canSubmit: () => machine.canSubmit(),
-		submit: () => manager.trackLoading("isSubmitting", () => machine.submit()),
+		submit: () =>
+			settled(manager.trackLoading("isSubmitting", () => machine.submit())),
 		reset: (data) => {
 			void manager.runReset(data).catch(reportError);
 		},
@@ -91,4 +122,23 @@ export function createWizardActions<T extends WizardData>(
 		goToStep: (stepId) => goTo(stepId, { skipValidation: true }),
 		preloadStep: (stepId) => machine.preloadStep(stepId).catch(() => {}),
 	};
+}
+
+/**
+ * Whether an error is an ordinary "the wizard did not move" outcome rather
+ * than a failure: invalid data, a refused move, or an aborted wizard. The
+ * bindings log every other error when the app registered no `onError`.
+ */
+export function isNavigationRefusal(error: unknown): boolean {
+	if (
+		error instanceof WizardValidationError ||
+		error instanceof WizardAbortError
+	) {
+		return true;
+	}
+	return (
+		error instanceof WizardNavigationError &&
+		error.reason !== "not-found" &&
+		error.reason !== "circular"
+	);
 }

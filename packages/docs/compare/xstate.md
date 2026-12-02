@@ -7,7 +7,7 @@ description: When to build a multi-step form with XState and when to use WizardK
 
 [XState](https://github.com/statelyai/xstate) is a general-purpose state machine and actor library. You can build a wizard with it, and many teams do. WizardKit is a state machine built for one job: step-by-step flows. The question is whether you want the general tool or the specific one.
 
-Compared: WizardKit 1.13 and XState 5.33, checked on 1 December 2026.
+Compared: WizardKit 2.0 and XState 5.33, checked on 1 December 2026.
 
 ## Which one should you choose?
 
@@ -64,7 +64,7 @@ export const signup = createWizard<Signup>("signup")
   .build();
 ```
 
-Call `navigation.goBack()` and the history stack does the rest.
+Call `navigation.goPrevious()` and the history stack does the rest.
 
 **XState**
 

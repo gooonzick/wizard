@@ -33,7 +33,7 @@ const { state, navigation, validation, loading, actions } = useWizard({
 
 function next() {
 	loadError.value = null;
-	void navigation.goNext().catch(() => {});
+	void navigation.goNext();
 }
 
 function prefetch() {
@@ -95,13 +95,13 @@ function armFailure() {
 			<Button
 				variant="outline"
 				:disabled="!navigation.canGoPrevious.value || loading.isNavigating.value"
-				@click="navigation.goPrevious().catch(() => {})"
+				@click="navigation.goPrevious()"
 			>
 				Back
 			</Button>
 			<Button
 				v-if="navigation.isLastStep.value"
-				@click="actions.submit().catch(() => {})"
+				@click="actions.submit()"
 			>
 				Finish
 			</Button>

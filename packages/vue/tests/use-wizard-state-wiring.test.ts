@@ -54,7 +54,7 @@ function mountWizard(options: Parameters<typeof useWizard<D>>[0]): {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("useWizard on the shared state helpers", () => {
-	it("a busy-rejected second goNext does not clear isNavigating of the first", async () => {
+	it("a busy second goNext resolves false and does not clear isNavigating of the first", async () => {
 		const gate = deferred();
 		let gated = false;
 		const definition = createLinearWizard<D>({
@@ -80,8 +80,8 @@ describe("useWizard on the shared state helpers", () => {
 
 		const first = wizard.navigation.goNext();
 		const second = wizard.navigation.goNext();
-		// The second call is rejected (busy) while the first is still in flight.
-		await second.catch(() => {});
+		// The second call is refused (busy) while the first is still in flight.
+		await expect(second).resolves.toBe(false);
 		await nextTick();
 
 		expect(wizard.loading.isNavigating.value).toBe(true);
@@ -89,7 +89,7 @@ describe("useWizard on the shared state helpers", () => {
 		expect(wizard.state.currentStepId.value).toBe("step1");
 
 		gate.resolve();
-		await first;
+		await expect(first).resolves.toBe(true);
 		await nextTick();
 
 		expect(wizard.state.currentStepId.value).toBe("step2");

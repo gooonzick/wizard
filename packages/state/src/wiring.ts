@@ -7,6 +7,7 @@ import type {
 	WizardState,
 } from "@wizardkit/core";
 import { WizardMachine } from "@wizardkit/core";
+import { isNavigationRefusal } from "./actions";
 import { WizardStateManager } from "./manager";
 
 /**
@@ -78,7 +79,14 @@ export function createMachineAndManager<T extends WizardData>(
 				getCallbacks().onReset?.();
 			},
 			onError: (error: Error) => {
-				getCallbacks().onError?.(error);
+				const onError = getCallbacks().onError;
+				if (onError) {
+					onError(error);
+				} else if (!isNavigationRefusal(error)) {
+					// Binding navigation resolves `false` instead of rejecting, so
+					// without this a failure would leave no trace at all.
+					console.error(error);
+				}
 			},
 			onDataChange: (prev: T, next: T, changedFields: (keyof T)[]) => {
 				getCallbacks().onDataChange?.(prev, next, changedFields);

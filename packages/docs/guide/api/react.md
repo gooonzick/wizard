@@ -74,13 +74,14 @@ interface UseWizardNavigation {
   availableSteps: StepId[];
   stepHistory: StepId[];
   // Actions
-  goNext(): Promise<void>;
-  goPrevious(): Promise<void>;
+  /** Navigation resolves `true` when the wizard moved and `false` when it did not. It never rejects. */
+  goNext(): Promise<boolean>;
+  goPrevious(): Promise<boolean>;
   /** @deprecated Use goPrevious() instead */
-  goBack(steps?: number): Promise<void>;
-  goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+  goBack(steps?: number): Promise<boolean>;
+  goTo(stepId: StepId, options?: GoToOptions): Promise<boolean>;
   /** @deprecated Use goTo(stepId) instead */
-  goToStep(stepId: StepId): Promise<void>;
+  goToStep(stepId: StepId): Promise<boolean>;
 }
 
 interface UseWizardLoading {
@@ -98,7 +99,8 @@ interface UseWizardActions<T> {
   validate(): Promise<void>;
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
-  submit(): Promise<void>;
+  /** Resolves `true` when the step was submitted, `false` when it was not. Never rejects. */
+  submit(): Promise<boolean>;
   reset(data?: T): void;
   cancel(): Promise<void>;
   serialize(): WizardSerializedState<T>;
@@ -109,7 +111,8 @@ interface UseWizardActions<T> {
 ```
 
 - `reset(data)` makes `data` the new reset baseline: a later `reset()` (or `cancel()`) restores `data`, not the original `initialData` prop.
-- `isValidating` / `isSubmitting` / `isNavigating` are reference-counted. A second `goNext()` rejected because a navigation is already in flight does not clear `isNavigating` early.
+- `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set.
+- `isValidating` / `isSubmitting` / `isNavigating` are reference-counted. A second `goNext()` refused because a navigation is already in flight resolves `false` and does not clear `isNavigating` early.
 
 **Example:**
 

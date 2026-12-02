@@ -2,7 +2,6 @@ import {
 	createLinearWizard,
 	type ValidationResult,
 	type WizardDefinition,
-	WizardNavigationError,
 } from "@wizardkit/core";
 import { describe, expect, it, vi } from "vitest";
 import { createWizard } from "../src/create-wizard";
@@ -49,7 +48,7 @@ function createControlledWizard() {
 }
 
 describe("loading flags (reference-counted)", () => {
-	it("L1: a double-clicked goNext rejected as busy does not clear isNavigating", async () => {
+	it("L1: a double-clicked goNext resolves false (busy) and does not clear isNavigating", async () => {
 		const { wizard, pending } = createControlledWizard();
 		await flush();
 
@@ -57,19 +56,15 @@ describe("loading flags (reference-counted)", () => {
 		await vi.waitFor(() => expect(pending).toHaveLength(1));
 		expect(wizard.isNavigating).toBe(true);
 
-		const second = wizard.goNext();
-		const error = await second.then(
-			() => null,
-			(e: unknown) => e,
-		);
-		expect(error).toBeInstanceOf(WizardNavigationError);
-		expect((error as WizardNavigationError).reason).toBe("busy");
+		// The busy second call resolves `false` and runs no second validation.
+		await expect(wizard.goNext()).resolves.toBe(false);
+		expect(pending).toHaveLength(1);
 
 		// The first transition is still in flight.
 		expect(wizard.isNavigating).toBe(true);
 
 		pending[0].resolve({ valid: true });
-		await first;
+		await expect(first).resolves.toBe(true);
 
 		expect(wizard.isNavigating).toBe(false);
 		expect(wizard.currentStepId).toBe("plan");
@@ -167,7 +162,7 @@ describe("loading flags (reference-counted)", () => {
 		expect(wizard.isValidating).toBe(false);
 	});
 
-	it("L5: overlapping submit() rejected as busy does not clear isSubmitting", async () => {
+	it("L5: overlapping submit() resolves false (busy) and does not clear isSubmitting", async () => {
 		const { wizard, pending } = createControlledWizard();
 		await flush();
 
@@ -175,13 +170,12 @@ describe("loading flags (reference-counted)", () => {
 		await vi.waitFor(() => expect(pending).toHaveLength(1));
 		expect(wizard.isSubmitting).toBe(true);
 
-		await expect(wizard.actions.submit()).rejects.toBeInstanceOf(
-			WizardNavigationError,
-		);
+		await expect(wizard.actions.submit()).resolves.toBe(false);
+		expect(pending).toHaveLength(1);
 		expect(wizard.isSubmitting).toBe(true);
 
 		pending[0].resolve({ valid: true });
-		await first;
+		await expect(first).resolves.toBe(true);
 		expect(wizard.isSubmitting).toBe(false);
 	});
 });

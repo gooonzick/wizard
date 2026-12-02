@@ -29,7 +29,7 @@ function LazyStepsWizard({ onRecreate }: { onRecreate: () => void }) {
 	const step = state.currentStep;
 	const next = () => {
 		setLoadError(null);
-		void navigation.goNext().catch(() => {});
+		void navigation.goNext();
 	};
 
 	return (
@@ -90,15 +90,13 @@ function LazyStepsWizard({ onRecreate }: { onRecreate: () => void }) {
 			<div className="flex flex-wrap gap-3">
 				<Button
 					variant="outline"
-					onClick={() => void navigation.goPrevious().catch(() => {})}
+					onClick={() => void navigation.goPrevious()}
 					disabled={!navigation.canGoPrevious || loading.isNavigating}
 				>
 					Back
 				</Button>
 				{navigation.isLastStep ? (
-					<Button onClick={() => void actions.submit().catch(() => {})}>
-						Finish
-					</Button>
+					<Button onClick={() => void actions.submit()}>Finish</Button>
 				) : (
 					<Button
 						onClick={next}

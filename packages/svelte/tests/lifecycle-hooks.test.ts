@@ -1,5 +1,5 @@
 import type { WizardDefinition } from "@wizardkit/core";
-import { createLinearWizard } from "@wizardkit/core";
+import { createLinearWizard, WizardValidationError } from "@wizardkit/core";
 import { get } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
 import { createWizardStore } from "../src/create-wizard-store";
@@ -39,8 +39,9 @@ describe("lifecycle hooks", () => {
 		expect(onStepEnter).toHaveBeenCalledWith("personal", expect.anything());
 
 		// A failing validation reports through onError.
-		await expect(wizard.goNext()).rejects.toThrow();
-		expect(onError).toHaveBeenCalled();
+		await expect(wizard.goNext()).resolves.toBe(false);
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0]).toBeInstanceOf(WizardValidationError);
 
 		wizard.actions.updateField("name", "ada");
 		expect(onDataChange).toHaveBeenCalledTimes(1);

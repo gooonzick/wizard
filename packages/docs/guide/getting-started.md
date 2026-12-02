@@ -394,14 +394,14 @@ export function MyForm() {
       </Show>
 
       <button
-        onClick={() => void wizard.goPrevious().catch(() => {})}
+        onClick={() => wizard.goPrevious()}
         disabled={!wizard.canGoPrevious}
       >
         Previous
       </button>
       {/* On the last step goNext() completes the wizard; canGoNext is false there. */}
       <button
-        onClick={() => void wizard.goNext().catch(() => {})}
+        onClick={() => wizard.goNext()}
         disabled={wizard.isNavigating}
       >
         {wizard.isLastStep ? "Complete" : "Next"}

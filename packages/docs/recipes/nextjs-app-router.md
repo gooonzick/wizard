@@ -134,24 +134,25 @@ function SignupWizard() {
     [],
   );
 
+  const [failure, setFailure] = useState<string>();
+
   const { state, actions, navigation, validation, loading } = useWizard({
     definition: signup,
     initialData: { email: "", isBusiness: false, company: "" },
     plugins,
-  });
-  const [failure, setFailure] = useState<string>();
-
-  // goNext() and goBack() reject when a move is refused. Validation errors are
-  // rendered from `validation.validationErrors`; anything else gets a message.
-  const move = async (go: () => Promise<void>) => {
-    setFailure(undefined);
-    try {
-      await go();
-    } catch (error) {
+    // Called when something throws, such as the Server Action. Validation errors
+    // also arrive here; they are rendered from `validation.validationErrors`.
+    onError: (error) => {
       if (!(error instanceof WizardValidationError)) {
         setFailure("Something went wrong. Please try again.");
       }
-    }
+    },
+  });
+
+  // goNext() and goPrevious() never reject. Clear the old message before each move.
+  const move = (go: () => Promise<boolean>) => {
+    setFailure(undefined);
+    void go();
   };
 
   if (state.isCompleted) return <p>Thanks! Your account is ready.</p>;
@@ -221,8 +222,8 @@ function SignupWizard() {
 
       <button
         type="button"
-        onClick={() => move(navigation.goBack)}
-        disabled={!navigation.canGoBack || loading.isNavigating}
+        onClick={() => move(navigation.goPrevious)}
+        disabled={!navigation.canGoPrevious || loading.isNavigating}
       >
         Back
       </button>
@@ -277,7 +278,7 @@ If you do not persist progress, you can drop `useIsClient` and render `<SignupWi
 
 - **Where `"use client"` goes.** Put it in the file the Server Component imports, here `signup-form.tsx`. Files imported from that file, such as `signup.ts`, become part of the client bundle without a directive of their own.
 - **One persistence plugin per wizard.** The plugin holds timers and a reference to its wizard, so create it inside the component with `useMemo`. A plugin created at module level would be shared by every wizard that imports the module.
-- **Handle rejected navigation.** `goNext()` and `goBack()` reject when a move is refused, including when validation fails. The `move` helper catches them: validation errors are shown from `validation.validationErrors`, and other failures, such as the Server Action throwing, get a retry message.
+- **Show a message when a move fails.** `goNext()` and `goPrevious()` resolve `false` when the wizard did not move, and never reject. Validation errors are shown from `validation.validationErrors`. Other failures, such as the Server Action throwing, reach `onError`, which sets a retry message. The `move` helper clears that message before the next attempt.
 - **The Server Action is a public endpoint.** It parses its input with `signupSchema` because the wizard's validation runs in the browser and can be bypassed.
 
 ## One URL per step
