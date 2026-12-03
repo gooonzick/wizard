@@ -922,11 +922,15 @@ type of every field (`data` a plain object that can be cloned, whose prototype
 is `null` or the `Object.prototype` of any realm: a payload parsed in an iframe
 passes, an instance of a class does not, nor an object whose prototype only
 names `Object` as its constructor; it is told by the prototype alone, so a
-`Symbol.toStringTag` of the data's own does not matter; `isValid` and
+`Symbol.toStringTag` of the data's own does not matter, and the copy that is
+installed must be a plain object too, so a `Map` or a `Date` whose prototype
+was swapped for a plain one is refused; `isValid` and
 `isCompleted` booleans, `validationErrors` absent, `null` or a record of
 strings, `history` and `visitedSteps` arrays of step IDs, `history` ending with
-the current step, `stepStatuses` a record of known statuses). A payload that
-fails throws `WizardRestoreError` and **changes nothing at all**: a navigation
+the current step, `stepStatuses` a record of known statuses). Every field, and
+every entry of its lists and records, is read once: what is checked is what is
+installed, also when a getter or a proxy would answer differently the next
+time. A payload that fails throws `WizardRestoreError` and **changes nothing at all**: a navigation
 or a submit in flight is not superseded and goes on, no field is replaced and
 nothing is announced. A payload that passes emits one `onStateChange` of its
 own, and does not replay step lifecycle hooks; when the restored step is a lazy

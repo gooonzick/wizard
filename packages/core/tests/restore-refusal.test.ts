@@ -613,3 +613,147 @@ describe("the notifications of a restore (D5)", () => {
 		expect(states).toHaveLength(1);
 	});
 });
+
+describe("restore() reads its payload once (review round 5, FINDING-84)", () => {
+	/**
+	 * A view of `target` whose every named field answers honestly the first
+	 * time it is read and `42` afterwards (`length` stays honest). It counts
+	 * the reads.
+	 */
+	function shifty<O extends object>(target: O, reads: Map<string, number>): O {
+		return new Proxy(target, {
+			get(object, key, receiver) {
+				if (typeof key !== "string" || key === "length") {
+					return Reflect.get(object, key, receiver);
+				}
+				const count = (reads.get(key) ?? 0) + 1;
+				reads.set(key, count);
+				return count === 1 ? Reflect.get(object, key, receiver) : 42;
+			},
+		});
+	}
+
+	it("a payload whose data changes between reads: the data that was checked is installed", () => {
+		const { machine } = gatedWizard();
+		const honest = snapshotOnB();
+		let reads = 0;
+		const payload = {
+			...honest,
+			get data() {
+				reads++;
+				return reads <= 2 ? { name: "checked" } : 42;
+			},
+		} as unknown as WizardSerializedState<Data>;
+
+		machine.restore(payload);
+
+		expect(reads).toBe(1);
+		expect(machine.snapshot.data).toEqual({ name: "checked" });
+	});
+
+	it("every field of the envelope, and of its lists and records, is read once", () => {
+		const { machine } = gatedWizard();
+		const honest: WizardSerializedState<Data> = {
+			...snapshotOnB(),
+			isValid: false,
+			validationErrors: { name: "required" },
+		};
+		const reads: Array<Map<string, number>> = [];
+		const view = <O extends object>(target: O): O => {
+			const counts = new Map<string, number>();
+			reads.push(counts);
+			return shifty(target, counts);
+		};
+		const payload = view({
+			...honest,
+			history: view([...honest.history]),
+			visitedSteps: view([...honest.visitedSteps]),
+			stepStatuses: view({ ...honest.stepStatuses }),
+			validationErrors: view({ ...honest.validationErrors }),
+		});
+
+		machine.restore(payload);
+
+		expect(machine.serialize()).toEqual(honest);
+		expect(machine.history).toEqual(["a", "b"]);
+		expect(
+			reads.every((counts) => [...counts.values()].every((n) => n === 1)),
+		).toBe(true);
+	});
+
+	it("a payload whose currentStepId changes after the check is installed as checked, or refused", () => {
+		const { machine } = gatedWizard();
+		let reads = 0;
+		const payload = {
+			...snapshotOnB(),
+			get currentStepId() {
+				reads++;
+				return reads === 1 ? "b" : "c";
+			},
+		} as unknown as WizardSerializedState<Data>;
+
+		machine.restore(payload);
+
+		expect(reads).toBe(1);
+		expect(machine.snapshot.currentStepId).toBe("b");
+	});
+});
+
+describe("restore() checks the copy it installs (review round 5, FINDING-85)", () => {
+	// A built-in object keeps what it is under a prototype of a plain
+	// object: a structured clone makes a real Map, Date, … of it again.
+	const disguised: Array<[string, () => object]> = [
+		["a Map without a prototype", () => Object.setPrototypeOf(new Map(), null)],
+		[
+			"a Map with Object.prototype",
+			() => Object.setPrototypeOf(new Map([["name", "x"]]), Object.prototype),
+		],
+		[
+			"a Date with Object.prototype",
+			() => Object.setPrototypeOf(new Date(0), Object.prototype),
+		],
+		["a Set without a prototype", () => Object.setPrototypeOf(new Set(), null)],
+		[
+			"an Error with Object.prototype",
+			() => Object.setPrototypeOf(new Error("x"), Object.prototype),
+		],
+		[
+			"a boxed string without a prototype",
+			// biome-ignore lint/style/useConsistentBuiltinInstantiation: a boxed primitive is the point
+			() => Object.setPrototypeOf(new String("x"), null),
+		],
+	];
+
+	for (const [label, make] of disguised) {
+		it(`refuses ${label} as data, before any change`, () => {
+			const { machine, states } = gatedWizard();
+			const before = observable(machine);
+			const changes = states.length;
+
+			expect(() =>
+				machine.restore({
+					...snapshotOnB(),
+					data: make(),
+				} as unknown as WizardSerializedState<Data>),
+			).toThrow(WizardRestoreError);
+			expect(observable(machine)).toEqual(before);
+			expect(states).toHaveLength(changes);
+		});
+	}
+
+	it("still accepts a plain record of another realm and one without a prototype", async () => {
+		const { machine } = gatedWizard();
+		const specifier = "node:vm";
+		const vm: { runInNewContext(code: string): unknown } = await import(
+			/* @vite-ignore */ specifier
+		);
+		const foreign = vm.runInNewContext(`({ name: "foreign" })`) as Data;
+		machine.restore({ ...snapshotOnB(), data: foreign });
+		expect(machine.snapshot.data).toEqual({ name: "foreign" });
+		expect(Object.getPrototypeOf(machine.snapshot.data)).toBe(Object.prototype);
+
+		const bare = Object.assign(Object.create(null), { name: "bare" });
+		machine.restore({ ...snapshotOnB(), data: bare });
+		expect(machine.snapshot.data).toEqual({ name: "bare" });
+	});
+});

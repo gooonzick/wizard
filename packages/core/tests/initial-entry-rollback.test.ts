@@ -475,20 +475,6 @@ function snapshotOnB(machine: WizardMachine<Data>) {
 	} as typeof saved;
 }
 
-/** Node's `gc()`, without `--expose-gc` on the command line. */
-async function exposedGc(): Promise<() => void> {
-	const v8Specifier = "node:v8";
-	const vmSpecifier = "node:vm";
-	const v8: { setFlagsFromString(flags: string): void } = await import(
-		/* @vite-ignore */ v8Specifier
-	);
-	const vm: { runInNewContext(code: string): unknown } = await import(
-		/* @vite-ignore */ vmSpecifier
-	);
-	v8.setFlagsFromString("--expose-gc");
-	return vm.runInNewContext("gc") as () => void;
-}
-
 describe("the entry goes on only while it is the entry of the state the wizard is in (FINDING-76 to FINDING-78)", () => {
 	it("eager: a restore queued by a listener of the rollback: onStepEnter(a) never fires on b (FINDING-76)", async () => {
 		let armed = false;
@@ -619,64 +605,6 @@ describe("the entry goes on only while it is the entry of the state the wizard i
 		expect(machine.snapshot.isEntering).toBe(false);
 	});
 
-	it("a cancel that is still pending lets go of an entry that waits for the move (FINDING-78)", async () => {
-		const gc = await exposedGc();
-		const enterB = gate();
-		let failA: (() => void) | undefined;
-		let failure: WeakRef<Error> | undefined;
-		const machine = new WizardMachine<Data>(
-			{
-				id: "waiter",
-				initialStepId: "a",
-				// A cancel whose handler never settles: its reset never comes.
-				onCancel: () => new Promise<void>(() => undefined),
-				steps: {
-					a: {
-						id: "a",
-						next: { type: "static", to: "b" },
-						onEnter: () =>
-							new Promise<void>((_resolve, reject) => {
-								failA = () => {
-									const error = new Error("a failed to enter");
-									failure = new WeakRef(error);
-									reject(error);
-								};
-							}),
-					},
-					b: { id: "b", onEnter: () => enterB.promise },
-				},
-			},
-			{},
-			{ name: "" },
-		);
-		const move = machine.goNext();
-		await tick();
-		expect(machine.snapshot.currentStepId).toBe("b");
-		// The entry of a fails while the move is undecided: it waits for the
-		// move, holding on to its failure.
-		failA?.();
-		failA = undefined;
-		await tick();
-
-		void machine.cancel();
-		await tick();
-		enterB.open();
-		await expect(move).resolves.toBe("superseded");
-		await tick();
-
-		// The session the entry belonged to is over: nothing waits any more,
-		// and nothing holds on to what the entry carried. (A `deref()` keeps
-		// its target alive until the end of the job: collect first.)
-		expect(failure).toBeDefined();
-		for (let round = 0; round < 5; round++) {
-			await tick();
-			gc();
-		}
-		await tick();
-		expect(failure?.deref()).toBeUndefined();
-		expect(machine.snapshot.isEntering).toBe(false);
-	});
-
 	it("guards: an answer during the move, a restore queued by a listener of the rollback: nothing of the old entry on b", async () => {
 		const answer = gate<boolean>();
 		let asked = 0;
@@ -791,6 +719,212 @@ describe("the entry goes on only while it is the entry of the state the wizard i
 		expect(machine.snapshot.currentStepId).toBe("a");
 		expect(entered).toEqual([]);
 		expect(errors).toEqual([]);
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+});
+
+describe("user code of the entry that fails synchronously passes the gate too (review round 5, FINDING-82)", () => {
+	/**
+	 * `a` -> `b`. `a`'s `onEnter` runs `act` (once armed) and then throws
+	 * synchronously; a lazy `a` does the same in its loaded `onEnter`.
+	 */
+	function syncFailure(options: { lazy?: boolean } = {}) {
+		let act: (() => void) | undefined;
+		const onEnterA = (): void => {
+			const run = act;
+			if (run === undefined) {
+				return;
+			}
+			act = undefined;
+			run();
+			throw new Error("a failed to enter");
+		};
+		const loadA = gate<Partial<WizardStepDefinition<Data>>>();
+		const changes: string[] = [];
+		const errors: string[] = [];
+		const entered: string[] = [];
+		const machine = new WizardMachine<Data>(
+			{
+				id: "sync-failure",
+				initialStepId: "a",
+				steps: {
+					a: options.lazy
+						? {
+								id: "a",
+								next: { type: "static", to: "b" },
+								load: () => loadA.promise,
+							}
+						: { id: "a", next: { type: "static", to: "b" }, onEnter: onEnterA },
+					b: { id: "b" },
+				},
+			},
+			{},
+			{ name: "" },
+			{
+				onStateChange: (state) =>
+					changes.push(`${state.currentStepId}:${state.isEntering}`),
+				onError: (error) => errors.push(error.message),
+				onStepEnter: (stepId) => entered.push(stepId),
+			},
+		);
+		return {
+			machine,
+			loadA,
+			onEnterA,
+			changes,
+			errors,
+			entered,
+			arm: (run: () => void) => {
+				act = run;
+			},
+		};
+	}
+
+	it("eager: onEnter restores the wizard during reset() and throws: only the restore's state change, nothing reported", async () => {
+		const { machine, changes, errors, entered, arm } = syncFailure();
+		await tick();
+		const saved = snapshotOnB(machine);
+		arm(() => machine.restore(saved));
+		changes.length = 0;
+		entered.length = 0;
+
+		machine.reset();
+		await tick();
+
+		// The reset's own state change on a, then the restore's on b; the
+		// entry the restore ended adds nothing.
+		expect(changes).toEqual(["a:true", "b:false"]);
+		expect(errors).toEqual([]);
+		expect(entered).toEqual([]);
+		expect(machine.snapshot.currentStepId).toBe("b");
+	});
+
+	it("eager: onEnter resets the wizard during reset() and throws: the old entry adds no state change", async () => {
+		const { machine, changes, errors, entered, arm } = syncFailure();
+		await tick();
+		arm(() => machine.reset());
+		changes.length = 0;
+		entered.length = 0;
+
+		machine.reset();
+		await tick();
+
+		// The outer reset, the inner reset, the end of the inner entry.
+		expect(changes).toEqual(["a:true", "a:true", "a:false"]);
+		expect(errors).toEqual([]);
+		expect(entered).toEqual(["a"]);
+	});
+
+	it("eager: onEnter destroys the wizard and throws: nothing more", async () => {
+		const { machine, changes, errors, entered, arm } = syncFailure();
+		await tick();
+		arm(() => machine.destroy());
+		changes.length = 0;
+		entered.length = 0;
+
+		machine.reset();
+		await tick();
+
+		expect(changes).toEqual(["a:true"]);
+		expect(errors).toEqual([]);
+	});
+
+	it("eager: a synchronous failure on its own still ends the entry and is reported", async () => {
+		const { machine, changes, errors, entered, arm } = syncFailure();
+		await tick();
+		arm(() => undefined);
+		changes.length = 0;
+		entered.length = 0;
+
+		machine.reset();
+		// A synchronous failure ends the entry in the call that started it.
+		expect(changes).toEqual(["a:true", "a:false"]);
+		await tick();
+
+		expect(changes).toEqual(["a:true", "a:false"]);
+		expect(errors).toEqual(["a failed to enter"]);
+		expect(entered).toEqual([]);
+	});
+
+	it("lazy: the loaded onEnter restores the wizard and throws: only the restore's state change, nothing reported", async () => {
+		const { machine, loadA, onEnterA, changes, errors, entered, arm } =
+			syncFailure({ lazy: true });
+		const saved = snapshotOnB(machine);
+		arm(() => machine.restore(saved));
+		loadA.open({ onEnter: onEnterA });
+		await tick();
+
+		expect(changes.filter((change) => change.startsWith("b"))).toEqual([
+			"b:false",
+		]);
+		expect(changes.at(-1)).toBe("b:false");
+		expect(errors).toEqual([]);
+		expect(entered).toEqual([]);
+	});
+});
+
+describe("a cancel that is still pending lets go of an entry that waits for the move (review round 5, H5)", () => {
+	// Replaces a test that waited for garbage collection with explicit
+	// `gc()` calls and a `WeakRef`. `v8.queryObjects()` (Node 22+) is made for
+	// leak regression tests: it counts the objects of a class that are still
+	// reachable, after a full collection of its own, synchronously. The
+	// failure is an instance of a class of this test, so nothing else counts.
+	class EntryFailure extends Error {}
+
+	async function liveFailures(): Promise<number> {
+		const specifier = "node:v8";
+		const v8: {
+			queryObjects(
+				ctor: abstract new (...args: never[]) => unknown,
+				options: { format: "count" },
+			): number;
+		} = await import(/* @vite-ignore */ specifier);
+		return v8.queryObjects(EntryFailure, { format: "count" });
+	}
+
+	it("the failure the waiting entry held is no longer reachable (FINDING-78)", async () => {
+		const enterB = gate();
+		let failA: (() => void) | undefined;
+		const machine = new WizardMachine<Data>(
+			{
+				id: "waiter",
+				initialStepId: "a",
+				// A cancel whose handler never settles: its reset never comes.
+				onCancel: () => new Promise<void>(() => undefined),
+				steps: {
+					a: {
+						id: "a",
+						next: { type: "static", to: "b" },
+						onEnter: () =>
+							new Promise<void>((_resolve, reject) => {
+								failA = () => reject(new EntryFailure("a failed to enter"));
+							}),
+					},
+					b: { id: "b", onEnter: () => enterB.promise },
+				},
+			},
+			{},
+			{ name: "" },
+		);
+		const move = machine.goNext();
+		await tick();
+		expect(machine.snapshot.currentStepId).toBe("b");
+		// The entry of a fails while the move is undecided: it waits for the
+		// move, holding on to its failure.
+		failA?.();
+		failA = undefined;
+		await tick();
+		expect(await liveFailures()).toBe(1);
+
+		void machine.cancel();
+		await tick();
+		enterB.open();
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+
+		// The session the entry belonged to is over: nothing waits any more,
+		// and nothing holds on to what the entry carried.
+		expect(await liveFailures()).toBe(0);
 		expect(machine.snapshot.isEntering).toBe(false);
 	});
 });

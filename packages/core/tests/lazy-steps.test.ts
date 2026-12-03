@@ -1868,6 +1868,149 @@ describe("WIZ-013 lazy steps — concurrent operations wait for the initial-entr
 		expect(t.validate).toHaveBeenCalledTimes(2);
 	});
 
+	it("a validate() started inside the replayed onEnter waits for it (FINDING-83)", async () => {
+		const hook = deferred<void>();
+		const validate = vi.fn(() => ({ valid: true }));
+		const onStepEnter = vi.fn();
+		let inner: Promise<unknown> | undefined;
+		let innerSettled = false;
+		let machine!: WizardMachine<Data>;
+		const load = vi
+			.fn<StepLoader<Data>>()
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue({
+				onEnter: () => {
+					inner = machine.validate();
+					void inner.then(() => {
+						innerSettled = true;
+					});
+					return hook.promise;
+				},
+				validate,
+			});
+		({ machine } = createMachine(
+			{
+				id: "replay-inside",
+				initialStepId: "start",
+				steps: {
+					start: { id: "start", load, next: { type: "static", to: "end" } },
+					end: { id: "end" },
+				},
+			},
+			{ onStepEnter },
+		));
+		await flush();
+
+		const outer = machine.validate();
+		await flush();
+		expect(inner).toBeDefined();
+		// The entry is not over: nothing validates yet.
+		expect(validate).not.toHaveBeenCalled();
+		expect(innerSettled).toBe(false);
+
+		hook.resolve();
+		await expect(outer).resolves.toMatchObject({ valid: true });
+		await expect(inner).resolves.toMatchObject({ valid: true });
+		expect(validate).toHaveBeenCalledTimes(2);
+		expect(onStepEnter).toHaveBeenCalledTimes(1);
+		expect(onStepEnter.mock.invocationCallOrder[0]).toBeLessThan(
+			validate.mock.invocationCallOrder[0],
+		);
+	});
+
+	it("a goNext() started inside the replayed onEnter waits for it (FINDING-83)", async () => {
+		const hook = deferred<void>();
+		const onLeave = vi.fn();
+		const validate = vi.fn(() => ({ valid: true }));
+		let inner: Promise<unknown> | undefined;
+		let machine!: WizardMachine<Data>;
+		const load = vi
+			.fn<StepLoader<Data>>()
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue({
+				onEnter: () => {
+					inner = machine.goNext();
+					return hook.promise;
+				},
+				onLeave,
+				validate,
+			});
+		({ machine } = createMachine({
+			id: "replay-inside",
+			initialStepId: "start",
+			steps: {
+				start: { id: "start", load, next: { type: "static", to: "end" } },
+				end: { id: "end" },
+			},
+		}));
+		await flush();
+
+		const outer = machine.validate();
+		await flush();
+		expect(inner).toBeDefined();
+		expect(validate).not.toHaveBeenCalled();
+		expect(onLeave).not.toHaveBeenCalled();
+		expect(machine.snapshot.currentStepId).toBe("start");
+
+		hook.resolve();
+		await outer;
+		await expect(inner).resolves.toBe("done");
+		expect(onLeave).toHaveBeenCalledTimes(1);
+		expect(machine.snapshot.currentStepId).toBe("end");
+	});
+
+	it("a replayed onEnter that restores the wizard and throws at once: nothing of the replay comes after (FINDING-82)", async () => {
+		const onStepEnter = vi.fn();
+		const onError = vi.fn();
+		const changes: string[] = [];
+		let machine!: WizardMachine<Data>;
+		let saved: WizardSerializedState<Data> | undefined;
+		const load = vi
+			.fn<StepLoader<Data>>()
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue({
+				onEnter: () => {
+					if (saved) {
+						machine.restore(saved);
+					}
+					throw new Error("start failed to enter");
+				},
+			});
+		({ machine } = createMachine(
+			{
+				id: "replay-sync",
+				initialStepId: "start",
+				steps: {
+					start: { id: "start", load, next: { type: "static", to: "end" } },
+					end: { id: "end" },
+				},
+			},
+			{
+				onStepEnter,
+				onError,
+				onStateChange: (state) => changes.push(state.currentStepId),
+			},
+		));
+		await flush();
+		saved = {
+			...machine.serialize(),
+			currentStepId: "end",
+			history: ["start", "end"],
+			visitedSteps: ["start", "end"],
+		};
+		onError.mockClear();
+		changes.length = 0;
+
+		await machine.validate();
+		await flush();
+
+		expect(machine.snapshot.currentStepId).toBe("end");
+		expect(onError).not.toHaveBeenCalled();
+		expect(onStepEnter).not.toHaveBeenCalled();
+		expect(changes.filter((step) => step === "end")).toEqual(["end"]);
+		expect(changes.at(-1)).toBe("end");
+	});
+
 	it("operations of a new generation do not wait for a superseded replay", async () => {
 		const t = setup();
 		await flush();

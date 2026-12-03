@@ -321,12 +321,91 @@ interface ProvisionalMove<T> {
 }
 
 /**
+ * What the entry of the first step yields to its driver (`driveEntry()`): a
+ * wait, as the call that starts it (the user code: a load, a part of
+ * `onEnter`, the guards), which the driver makes and awaits; or nothing, to
+ * pass the gate after user code that ran in the entry itself (a listener).
+ */
+type EntryStep = (() => unknown) | undefined;
+
+/** The body of an entry of the first step (`driveEntry()`). */
+type EntryBody = Generator<EntryStep, void, unknown>;
+
+/**
  * What `Function.prototype.toString` gives for the intrinsic `Object` of a
  * realm, and for no function written in JavaScript (`restore()`'s check of
  * plain data from another realm).
  */
 const INTRINSIC_OBJECT_SOURCE =
 	/^function Object\(\) \{\s*\[native code\]\s*\}$/;
+
+/**
+ * Whether `value` is a record (`restore()`'s envelope, `validationErrors`,
+ * `stepStatuses`). Never throws: a value that cannot be looked at (a revoked
+ * proxy, on which `Array.isArray` throws) is no record.
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	try {
+		return (
+			typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value) &&
+			// Realm-safe: a payload parsed in another realm (an iframe) has
+			// another `Object.prototype`.
+			Object.prototype.toString.call(value) === "[object Object]"
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether `value` is plain data for `restore()`. The data is installed as a
+ * copy of its own fields: it must be a plain object, or its prototype (a
+ * class's methods, getters, inherited fields) would be silently dropped
+ * (FINDING-72). Plain: no prototype, or the `Object.prototype` of any realm.
+ * Told by the prototype alone, not by `Object.prototype.toString`, which a
+ * `Symbol.toStringTag` of the data's own changes (FINDING-80). Another
+ * realm's `Object.prototype` ends its chain, and its own `constructor` is
+ * that realm's intrinsic `Object`, whose own `prototype` is it; a prototype
+ * that only names `Object` as its constructor is not it (FINDING-79). A
+ * built-in object under such a prototype passes here and is refused by the
+ * check of its copy (FINDING-85). Never throws: a value that cannot be looked
+ * at is not plain.
+ */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	try {
+		if (typeof value !== "object" || value === null || Array.isArray(value)) {
+			return false;
+		}
+		const proto: unknown = Object.getPrototypeOf(value);
+		if (proto === null || proto === Object.prototype) {
+			return true;
+		}
+		if (
+			typeof proto !== "object" ||
+			proto === null ||
+			Object.getPrototypeOf(proto) !== null
+		) {
+			return false;
+		}
+		const ctor: unknown = Object.getOwnPropertyDescriptor(
+			proto,
+			"constructor",
+		)?.value;
+		return (
+			typeof ctor === "function" &&
+			Object.getOwnPropertyDescriptor(ctor, "prototype")?.value === proto &&
+			INTRINSIC_OBJECT_SOURCE.test(Function.prototype.toString.call(ctor))
+		);
+	} catch {
+		return false;
+	}
+}
+
+function isStepIdList(value: unknown[]): value is StepId[] {
+	return value.every((stepId) => typeof stepId === "string");
+}
 
 /** Shared synchronous `ready` result: the no-load fast path allocates nothing. */
 const PREPARE_READY: PrepareResult = Object.freeze({ status: "ready" });
@@ -670,7 +749,7 @@ export class WizardMachine<T extends WizardData> {
 	 * awaits an older replay.
 	 */
 	private initialEntryReplay:
-		| { readonly gen: number; promise: Promise<void> }
+		| { readonly gen: number; readonly promise: Promise<void> }
 		| undefined;
 	/**
 	 * The move whose target is being entered, while it can still be taken
@@ -817,13 +896,10 @@ export class WizardMachine<T extends WizardData> {
 	 * the step's `onEnter`, `onStepEnter`, the refresh of function guards and
 	 * the state change that ends it (`snapshot.isEntering`, FINDING-4).
 	 *
-	 * The entry is written as a generator (`firstStepEntry()`) that yields
-	 * what it waits for, and this driver is its only continuation: after
-	 * every wait it passes the gate (`entryTurn()`) before it hands the
-	 * outcome back, in the same synchronous run in which the entry goes on to
-	 * call user code or announce anything. The gate lets the entry go on only
-	 * while it is the entry of the wizard's state: the session it began in
-	 * (FIX 2: a superseded reset / cancel does not fire `onStepEnter` or
+	 * The entry is a generator (`firstStepEntry()`) run by `driveEntry()`
+	 * through its gate (`entryTurn()`), which lets the entry go on only while
+	 * it is the entry of the wizard's state: the session it began in (FIX 2:
+	 * a superseded reset / cancel does not fire `onStepEnter` or
 	 * `onStateChange`), the wizard alive, and its identity (`initialEntry`)
 	 * still in place.
 	 *
@@ -839,9 +915,9 @@ export class WizardMachine<T extends WizardData> {
 	 * settled in place (FINDING-70); a move that is kept, or a session that
 	 * ends meanwhile, ends the entry. One gate for every wait, so that no
 	 * continuation can resume on a state it does not belong to (FINDING-76,
-	 * FINDING-77).
+	 * FINDING-77), also after user code that failed at once (FINDING-82).
 	 */
-	private async initializeFirstStep(): Promise<void> {
+	private initializeFirstStep(): void {
 		const gen = this.generation;
 		// `snapshot.isEntering` is on until this entry ends, when it has
 		// something to wait for. A reset() has set it already, before its own
@@ -851,27 +927,47 @@ export class WizardMachine<T extends WizardData> {
 		}
 		const entry = {};
 		this.initialEntry = entry;
-		const body = this.firstStepEntry(gen, entry);
+		void this.driveEntry(this.firstStepEntry(gen, entry), () =>
+			this.entryTurn(gen, entry),
+		);
+	}
+
+	/**
+	 * Runs an entry of the first step (`initializeFirstStep()`, and the
+	 * replay of an entry a failed load skipped: `replayInitialEntry()`), and
+	 * is its only continuation. Every piece of user code the entry waits for
+	 * is called here, under one `try`, and whatever it does, settles,
+	 * rejects or throws at once, the outcome reaches the entry only through
+	 * the gate `turn`: `true` while the entry may go on, `false` once it is
+	 * over (the generator is returned: its `finally` runs), or a promise to
+	 * wait for before asking again. The gate is passed in the same
+	 * synchronous run in which the entry goes on to call user code or
+	 * announce anything. An entry that yields nothing passes the gate after
+	 * user code it called itself (a listener).
+	 */
+	private async driveEntry(
+		body: EntryBody,
+		turn: () => boolean | Promise<void>,
+	): Promise<void> {
 		let next = body.next();
 		while (!next.done) {
-			let outcome: { value: unknown } | { error: unknown };
-			try {
-				outcome = { value: await next.value };
-			} catch (error) {
-				outcome = { error };
+			const wait = next.value;
+			let outcome: { value: unknown } | { error: unknown } = {
+				value: undefined,
+			};
+			if (wait) {
+				try {
+					outcome = { value: await wait() };
+				} catch (error) {
+					outcome = { error };
+				}
 			}
-			for (
-				let turn = this.entryTurn(gen, entry);
-				turn !== true;
-				turn = this.entryTurn(gen, entry)
-			) {
-				if (turn === false) {
-					// Over: the entry stops where it waited (its `finally` runs).
+			for (let pass = turn(); pass !== true; pass = turn()) {
+				if (pass === false) {
 					body.return();
-					this.endEntering(gen);
 					return;
 				}
-				await turn;
+				await pass;
 			}
 			next =
 				"error" in outcome
@@ -913,15 +1009,22 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * The steps of the entry of the first step, for `initializeFirstStep()`:
-	 * every `yield` is a wait, and the code after it runs only once the gate
-	 * has let the entry go on (the outcome of the wait comes back as the
-	 * value of the `yield`, or is thrown there).
+	 * The steps of the entry of the first step, for `driveEntry()`: every
+	 * `yield` hands the driver the user code to wait for (or nothing, to pass
+	 * the gate after a listener), and the code after it runs only once the
+	 * gate has let the entry go on (the outcome of the wait comes back as the
+	 * value of the `yield`, or is thrown there). However the entry ends, its
+	 * `isEntering` ends with it (`finally`).
 	 */
-	private *firstStepEntry(
-		gen: number,
-		entry: object,
-	): Generator<unknown, void, unknown> {
+	private *firstStepEntry(gen: number, entry: object): EntryBody {
+		try {
+			yield* this.firstStepEntrySteps(gen, entry);
+		} finally {
+			this.endEntering(gen);
+		}
+	}
+
+	private *firstStepEntrySteps(gen: number, entry: object): EntryBody {
 		const initialStepId = this.definition.initialStepId;
 		// WIZ-013: load a lazy initial step first. On failure the error is
 		// reported (phase "load") and onEnter/onStepEnter are skipped, but the
@@ -935,17 +1038,12 @@ export class WizardMachine<T extends WizardData> {
 		const left = () =>
 			!this.ownsEntry(gen, entry) || this.state.currentStepId !== initialStepId;
 		let entered = true;
-		for (;;) {
-			if (this.needsLoad(initialStepId)) {
-				this.initialLoadInFlightGen = gen;
-			}
-			const prep = this.prepareSteps([initialStepId], [], left, false);
-			if (!isPromiseLike(prep)) {
-				break;
-			}
+		while (this.needsLoad(initialStepId)) {
+			this.initialLoadInFlightGen = gen;
 			let prepared: PrepareResult;
 			try {
-				prepared = (yield prep) as PrepareResult;
+				prepared = (yield () =>
+					this.prepareSteps([initialStepId], [], left, false)) as PrepareResult;
 			} finally {
 				if (this.initialLoadInFlightGen === gen) {
 					this.initialLoadInFlightGen = undefined;
@@ -966,50 +1064,18 @@ export class WizardMachine<T extends WizardData> {
 		}
 
 		if (entered) {
-			const initialStep = this.resolvedStep(initialStepId);
-			const hook = initialStep.onEnter;
-			if (hook) {
-				// The parts of a composed hook (skeleton + loaded) are waits of
-				// their own: the next part runs only once the gate lets the
-				// entry go on (FINDING-77). Both are handed the same data.
-				const parts = getComposedHookParts(hook);
-				const data = this.state.data;
-				try {
-					if (parts) {
-						for (const part of parts) {
-							yield part(data, this.context);
-						}
-					} else {
-						yield hook.call(initialStep, data, this.context);
-					}
-				} catch (error) {
-					// The entry has ended, failed: the flag goes off with a state
-					// change of its own, before the error is reported.
-					this.endEntering(gen);
-					this.notifyStateChange();
-					if (this.generation === gen) {
-						this.handleError(error, "lifecycle");
-					}
-					return;
-				}
-			}
-			// An observer: a throw is reported and the entry goes on to its
-			// end (the guards, the state change that turns isEntering off).
-			const enterFailure = this.callObserver(() =>
-				this.events.onStepEnter?.(initialStepId, this.state.data),
-			);
-			// The listener may have ended this session: nothing more of its
-			// entry is asked or announced.
-			if (this.generation !== gen) {
+			try {
+				yield* this.enterHookWaits(this.resolvedStep(initialStepId));
+			} catch (error) {
+				// The entry has ended, failed: the flag goes off with a state
+				// change of its own, before the error is reported.
+				this.endEntering(gen);
+				this.notifyStateChange();
+				yield;
+				this.handleError(error, "lifecycle");
 				return;
 			}
-			if (enterFailure) {
-				this.handleError(enterFailure.error, "lifecycle");
-				if (this.generation !== gen) {
-					return;
-				}
-			}
-			this.debug(`Entered initial step: ${initialStepId}`);
+			yield* this.announceEntry(initialStepId);
 		}
 		// Recompute "skipped" for function `enabled` guards against the initial
 		// data (constructor and reset re-entry). Folded into the notify below.
@@ -1020,9 +1086,10 @@ export class WizardMachine<T extends WizardData> {
 		if (this.hasFunctionGuards) {
 			for (;;) {
 				let lost = false;
-				const refresh = (yield this.refreshGuardStatuses(
-					() => (lost ||= !this.ownsEntry(gen, entry)),
-				)) as GuardRefresh | undefined;
+				const refresh = (yield () =>
+					this.refreshGuardStatuses(
+						() => (lost ||= !this.ownsEntry(gen, entry)),
+					)) as GuardRefresh | undefined;
 				if (!lost) {
 					guardRefresh = refresh;
 					break;
@@ -1034,9 +1101,50 @@ export class WizardMachine<T extends WizardData> {
 		// It is the state change that ends the entry: `isEntering` is off.
 		this.endEntering(gen);
 		this.notifyStateChange();
-		if (guardRefresh?.failure && this.ownsEntry(gen, entry)) {
+		if (guardRefresh?.failure) {
+			yield;
 			this.handleError(guardRefresh.failure.error, "transition");
 		}
+	}
+
+	/**
+	 * The waits of a step's `onEnter` in an entry of the first step: one per
+	 * part of a composed hook (skeleton + loaded, FINDING-77), so that the
+	 * next part runs only once the gate lets the entry go on. Both parts are
+	 * handed the same data.
+	 */
+	private *enterHookWaits(step: WizardStepDefinition<T>): EntryBody {
+		const hook = step.onEnter;
+		if (!hook) {
+			return;
+		}
+		const data = this.state.data;
+		const parts = getComposedHookParts(hook);
+		if (parts) {
+			for (const part of parts) {
+				yield () => part(data, this.context);
+			}
+		} else {
+			yield () => hook.call(step, data, this.context);
+		}
+	}
+
+	/**
+	 * `onStepEnter` of the first step in an entry. An observer: a throw is
+	 * reported and the entry goes on to its end. The listener, and the report,
+	 * may have ended the entry: each is followed by the gate, so that nothing
+	 * more of it is asked or announced then.
+	 */
+	private *announceEntry(stepId: StepId): EntryBody {
+		const enterFailure = this.callObserver(() =>
+			this.events.onStepEnter?.(stepId, this.state.data),
+		);
+		yield;
+		if (enterFailure) {
+			this.handleError(enterFailure.error, "lifecycle");
+			yield;
+		}
+		this.debug(`Entered initial step: ${stepId}`);
 	}
 
 	/**
@@ -1333,11 +1441,15 @@ export class WizardMachine<T extends WizardData> {
 	 * and the type of every field (`version`, a known `currentStepId`, `data`
 	 * a plain object that can be cloned, whose prototype is `null` or the
 	 * `Object.prototype` of any realm, told by the prototype alone: an
-	 * instance of a class is refused, a `Symbol.toStringTag` does not matter;
-	 * `isValid` and `isCompleted` booleans, `validationErrors` absent, `null`
-	 * or a record of strings, `history` and `visitedSteps` arrays of known
-	 * step ids, `history` ending with the current step, `stepStatuses` a
-	 * record of known statuses of known steps). A payload that fails throws `WizardRestoreError` (for data
+	 * instance of a class is refused, a `Symbol.toStringTag` does not matter,
+	 * and the copy that is installed must be a plain object too: a `Map` or a
+	 * `Date` under a plain prototype is refused; `isValid` and `isCompleted`
+	 * booleans, `validationErrors` absent, `null` or a record of strings,
+	 * `history` and `visitedSteps` arrays of known step ids, `history` ending
+	 * with the current step, `stepStatuses` a record of known statuses of
+	 * known steps). Every field, and every entry of its lists and records, is
+	 * read once: what is checked is what is installed. A payload that fails
+	 * throws `WizardRestoreError` (for data
 	 * that cannot be cloned, with the original error as `cause`) and changes
 	 * nothing at all: the work in flight is not superseded and goes on, no
 	 * field of the state is replaced, nothing is announced.
@@ -3785,7 +3897,7 @@ export class WizardMachine<T extends WizardData> {
 		this.debug(`Wizard reset to initial step: ${initialStepId}`);
 
 		// Re-fire onEnter for the initial step (fire-and-forget, mirrors constructor).
-		void this.initializeFirstStep();
+		this.initializeFirstStep();
 	}
 
 	/**
@@ -4549,58 +4661,56 @@ export class WizardMachine<T extends WizardData> {
 
 	/**
 	 * WIZ-013: runs the initial step's skipped entry (loaded `onEnter`, then
-	 * `events.onStepEnter`) at most once. A throwing `onEnter` is reported
-	 * (phase "lifecycle") and skips `onStepEnter`; the caller's operation
-	 * continues either way. Nothing more runs when superseded (new generation
-	 * or destroyed) or when the wizard left the initial step during `onEnter`.
-	 * The replay is published as `initialEntryReplay` (synchronously, before
-	 * `onEnter` runs) so concurrent operations wait for it.
+	 * `events.onStepEnter`) at most once, through the same driver and waits
+	 * as the entry it replays (`driveEntry()`). A throwing `onEnter` is
+	 * reported (phase "lifecycle") and skips `onStepEnter`; the caller's
+	 * operation continues either way. Its gate lets it go on only in the
+	 * session that started it, on a live wizard still on the initial step:
+	 * otherwise nothing more runs.
+	 *
+	 * The replay is published as `initialEntryReplay`, with a promise that
+	 * settles when it ends, before `onEnter` is called: an operation started
+	 * meanwhile, also from inside the hook, waits for it (FINDING-83).
 	 */
 	private replayInitialEntry(): Promise<void> {
 		this.pendingInitialEntryGen = undefined;
-		const replay = { gen: this.generation, promise: Promise.resolve() };
+		const gen = this.generation;
+		const initialStepId = this.definition.initialStepId;
+		let settle!: () => void;
+		const replay = {
+			gen,
+			promise: new Promise<void>((resolve) => {
+				settle = resolve;
+			}),
+		};
 		this.initialEntryReplay = replay;
-		replay.promise = this.runInitialEntryReplay(replay);
+		void this.driveEntry(
+			this.replayedEntry(initialStepId, () => {
+				if (this.initialEntryReplay === replay) {
+					this.initialEntryReplay = undefined;
+				}
+				settle();
+			}),
+			() =>
+				this.generation === gen &&
+				!this.isDestroyed &&
+				this.state.currentStepId === initialStepId,
+		);
 		return replay.promise;
 	}
 
-	private async runInitialEntryReplay(replay: {
-		readonly gen: number;
-	}): Promise<void> {
-		const isStale = () => this.generation !== replay.gen || this.isDestroyed;
-		const initialStepId = this.definition.initialStepId;
-		const step = this.resolvedStep(initialStepId);
+	/** The steps of a replayed entry (`replayInitialEntry()`). */
+	private *replayedEntry(stepId: StepId, ended: () => void): EntryBody {
 		try {
 			try {
-				if (step.onEnter) {
-					await this.runLifecycleHook(
-						step,
-						"onEnter",
-						() => isStale() || this.state.currentStepId !== initialStepId,
-					);
-				}
+				yield* this.enterHookWaits(this.resolvedStep(stepId));
 			} catch (error) {
-				if (!isStale()) {
-					this.handleError(error, "lifecycle");
-				}
+				this.handleError(error, "lifecycle");
 				return;
 			}
-			if (isStale() || this.state.currentStepId !== initialStepId) {
-				return;
-			}
-			// An observer: a throw is reported, and the caller's operation
-			// goes on.
-			const enterFailure = this.callObserver(() =>
-				this.events.onStepEnter?.(initialStepId, this.state.data),
-			);
-			if (enterFailure && !isStale()) {
-				this.handleError(enterFailure.error, "lifecycle");
-			}
-			this.debug(`Entered initial step: ${initialStepId}`);
+			yield* this.announceEntry(stepId);
 		} finally {
-			if (this.initialEntryReplay === replay) {
-				this.initialEntryReplay = undefined;
-			}
+			ended();
 		}
 	}
 
@@ -4706,38 +4816,44 @@ export class WizardMachine<T extends WizardData> {
 		history: StepId[];
 		visited: Set<StepId>;
 	} {
-		this.assertRestorableState(serializedState);
+		const payload = this.readRestorePayload(serializedState);
 		let data: T;
 		try {
-			data = this.cloneData(serializedState.data);
+			data = this.cloneData(payload.data as T);
 		} catch (error) {
 			throw new WizardRestoreError("Serialized data cannot be cloned", {
 				cause: error,
 			});
 		}
-		const history = [...serializedState.history];
-		const errors = serializedState.validationErrors;
+		// What is installed is the copy, and a structured clone keeps what a
+		// built-in object is under the prototype of a plain one (a Map, a
+		// Date): the copy itself must be a plain object of this realm
+		// (FINDING-85). A plain record of another realm, or without a
+		// prototype, is copied into one.
+		if (Object.getPrototypeOf(data) !== Object.prototype) {
+			throw new WizardRestoreError("Serialized `data` must be a plain object");
+		}
+		const { currentStepId, history, isCompleted, validationErrors } = payload;
 		return {
 			history,
-			visited: new Set([
-				...serializedState.visitedSteps,
-				serializedState.currentStepId,
-			]),
+			visited: new Set([...payload.visitedSteps, currentStepId]),
 			state: {
-				currentStepId: serializedState.currentStepId,
+				currentStepId,
 				data,
-				isValid: serializedState.isValid,
-				isCompleted: serializedState.isCompleted,
+				isValid: payload.isValid,
+				isCompleted,
 				// FIX 6: a restored state sitting on the initial step is not
 				// canGoBack, matching the first-step definition used elsewhere in
 				// the machine. Neither is a completed one: Back is refused there.
 				canGoBack:
-					!serializedState.isCompleted &&
-					serializedState.currentStepId !== this.definition.initialStepId &&
+					!isCompleted &&
+					currentStepId !== this.definition.initialStepId &&
 					history.length > 1,
-				// `null` is taken for "no errors", like a missing field.
-				validationErrors: errors ? { ...errors } : undefined,
-				stepStatuses: this.normalizeRestoredStepStatuses(serializedState),
+				validationErrors,
+				stepStatuses: this.normalizeRestoredStepStatuses(
+					currentStepId,
+					payload.stepStatuses,
+				),
 			},
 		};
 	}
@@ -4748,166 +4864,127 @@ export class WizardMachine<T extends WizardData> {
 	 * draft, a server) cannot put a value of the wrong type into the state.
 	 * Untrusted values are described with `describeValue()`, which cannot
 	 * throw.
+	 *
+	 * Every field of the payload, and every entry of its lists and records,
+	 * is read once, and what is checked is what comes back: copies of the
+	 * lists and records, the data as it was read (FINDING-84). A getter or a
+	 * proxy that answers differently the next time cannot slip in a value
+	 * that was not checked.
 	 */
-	private assertRestorableState(
-		serializedState: WizardSerializedState<T>,
-	): void {
-		// Never throws: a value that cannot be looked at (a revoked proxy, on
-		// which `Array.isArray` throws) is no record.
-		const isRecord = (value: unknown): value is Record<string, unknown> => {
-			try {
-				return (
-					typeof value === "object" &&
-					value !== null &&
-					!Array.isArray(value) &&
-					// Realm-safe: a payload parsed in another realm (an iframe) has
-					// another `Object.prototype`.
-					Object.prototype.toString.call(value) === "[object Object]"
-				);
-			} catch {
-				return false;
-			}
-		};
-		// The data is installed as a copy of its own fields: it must be a plain
-		// object, or its prototype (a class's methods, getters, inherited
-		// fields) would be silently dropped (FINDING-72). Plain: no prototype,
-		// or the `Object.prototype` of any realm. Told by the prototype alone,
-		// not by `Object.prototype.toString`, which a `Symbol.toStringTag` of
-		// the data's own changes (FINDING-80). Another realm's
-		// `Object.prototype` ends its chain, and its own `constructor` is that
-		// realm's intrinsic `Object`, whose own `prototype` is it; a prototype
-		// that only names `Object` as its constructor is not it (FINDING-79).
-		// Never throws: a value that cannot be looked at is not plain.
-		const isPlainObject = (
-			value: unknown,
-		): value is Record<string, unknown> => {
-			try {
-				if (
-					typeof value !== "object" ||
-					value === null ||
-					Array.isArray(value)
-				) {
-					return false;
-				}
-				const proto: unknown = Object.getPrototypeOf(value);
-				if (proto === null || proto === Object.prototype) {
-					return true;
-				}
-				if (
-					typeof proto !== "object" ||
-					proto === null ||
-					Object.getPrototypeOf(proto) !== null
-				) {
-					return false;
-				}
-				const ctor: unknown = Object.getOwnPropertyDescriptor(
-					proto,
-					"constructor",
-				)?.value;
-				return (
-					typeof ctor === "function" &&
-					Object.getOwnPropertyDescriptor(ctor, "prototype")?.value === proto &&
-					INTRINSIC_OBJECT_SOURCE.test(Function.prototype.toString.call(ctor))
-				);
-			} catch {
-				return false;
-			}
-		};
-		const isStepIdList = (value: unknown): value is StepId[] =>
-			Array.isArray(value) &&
-			value.every((stepId) => typeof stepId === "string");
-
+	private readRestorePayload(serializedState: WizardSerializedState<T>): {
+		currentStepId: StepId;
+		data: Record<string, unknown>;
+		isValid: boolean;
+		isCompleted: boolean;
+		validationErrors: Record<string, string> | undefined;
+		history: StepId[];
+		visitedSteps: StepId[];
+		stepStatuses: Array<[StepId, StepStatus]>;
+	} {
 		if (!isRecord(serializedState)) {
 			throw new WizardRestoreError("Serialized state must be an object");
 		}
+		const {
+			version,
+			currentStepId,
+			data,
+			isValid,
+			isCompleted,
+			validationErrors,
+			history,
+			visitedSteps,
+			stepStatuses,
+		} = serializedState as Record<keyof WizardSerializedState<T>, unknown>;
 
-		if (serializedState.version !== SERIALIZED_STATE_VERSION) {
+		if (version !== SERIALIZED_STATE_VERSION) {
 			throw new WizardRestoreError(
-				`Unsupported serialized wizard state version: ${describeValue(serializedState.version)}`,
+				`Unsupported serialized wizard state version: ${describeValue(version)}`,
 			);
 		}
 
 		if (
-			typeof serializedState.currentStepId !== "string" ||
-			!this.isKnownStepId(serializedState.currentStepId)
+			typeof currentStepId !== "string" ||
+			!this.isKnownStepId(currentStepId)
 		) {
 			throw new WizardRestoreError(
-				`Serialized current step "${describeValue(serializedState.currentStepId)}" does not exist`,
+				`Serialized current step "${describeValue(currentStepId)}" does not exist`,
 			);
 		}
 
 		// FIX 5: data must be present, otherwise cloneData(undefined) yields an
 		// undefined state.data and a downstream crash. And it must be an object
 		// (FINDING-62): every write spreads it.
-		if (serializedState.data === undefined) {
+		if (data === undefined) {
 			throw new WizardRestoreError(
 				"Serialized state is missing required `data`",
 			);
 		}
-		if (!isPlainObject(serializedState.data)) {
+		if (!isPlainObject(data)) {
 			throw new WizardRestoreError("Serialized `data` must be a plain object");
 		}
 
-		if (typeof serializedState.isValid !== "boolean") {
+		if (typeof isValid !== "boolean") {
 			throw new WizardRestoreError("Serialized `isValid` must be a boolean");
 		}
-		if (typeof serializedState.isCompleted !== "boolean") {
+		if (typeof isCompleted !== "boolean") {
 			throw new WizardRestoreError(
 				"Serialized `isCompleted` must be a boolean",
 			);
 		}
 
-		const errors: unknown = serializedState.validationErrors;
-		if (errors !== undefined && errors !== null) {
+		// `null` is taken for "no errors", like a missing field.
+		let errors: Record<string, string> | undefined;
+		if (validationErrors !== undefined && validationErrors !== null) {
+			const entries = isRecord(validationErrors)
+				? Object.entries(validationErrors)
+				: undefined;
 			if (
-				!isRecord(errors) ||
-				!Object.values(errors).every((message) => typeof message === "string")
+				entries === undefined ||
+				!entries.every(([, message]) => typeof message === "string")
 			) {
 				throw new WizardRestoreError(
 					"Serialized `validationErrors` must map fields to messages",
 				);
 			}
+			errors = Object.fromEntries(entries) as Record<string, string>;
 		}
 
-		if (!Array.isArray(serializedState.history)) {
+		if (!Array.isArray(history)) {
 			throw new WizardRestoreError("Serialized history must be an array");
 		}
-		if (!isStepIdList(serializedState.history)) {
+		const historyList: unknown[] = Array.from(history);
+		if (!isStepIdList(historyList)) {
 			throw new WizardRestoreError(
 				"Serialized history must list step ids (strings)",
 			);
 		}
 
-		if (serializedState.history.length === 0) {
+		if (historyList.length === 0) {
 			throw new WizardRestoreError("Serialized history must not be empty");
 		}
 
-		if (
-			serializedState.history[serializedState.history.length - 1] !==
-			serializedState.currentStepId
-		) {
+		if (historyList[historyList.length - 1] !== currentStepId) {
 			throw new WizardRestoreError(
 				"Serialized history must end with the current step",
 			);
 		}
 
-		if (!Array.isArray(serializedState.visitedSteps)) {
+		if (!Array.isArray(visitedSteps)) {
 			throw new WizardRestoreError("Serialized visitedSteps must be an array");
 		}
-		if (!isStepIdList(serializedState.visitedSteps)) {
+		const visitedList: unknown[] = Array.from(visitedSteps);
+		if (!isStepIdList(visitedList)) {
 			throw new WizardRestoreError(
 				"Serialized visitedSteps must list step ids (strings)",
 			);
 		}
 
-		if (!isRecord(serializedState.stepStatuses)) {
+		if (!isRecord(stepStatuses)) {
 			throw new WizardRestoreError("Serialized stepStatuses must be an object");
 		}
+		const statuses = Object.entries(stepStatuses);
 
-		for (const stepId of [
-			...serializedState.history,
-			...serializedState.visitedSteps,
-		]) {
+		for (const stepId of [...historyList, ...visitedList]) {
 			if (!this.isKnownStepId(stepId)) {
 				throw new WizardRestoreError(
 					`Serialized step "${stepId}" does not exist`,
@@ -4915,9 +4992,7 @@ export class WizardMachine<T extends WizardData> {
 			}
 		}
 
-		for (const [stepId, status] of Object.entries(
-			serializedState.stepStatuses,
-		)) {
+		for (const [stepId, status] of statuses) {
 			if (!this.isKnownStepId(stepId)) {
 				throw new WizardRestoreError(
 					`Serialized step status references unknown step "${stepId}"`,
@@ -4932,6 +5007,17 @@ export class WizardMachine<T extends WizardData> {
 				);
 			}
 		}
+
+		return {
+			currentStepId,
+			data,
+			isValid,
+			isCompleted,
+			validationErrors: errors,
+			history: historyList,
+			visitedSteps: visitedList,
+			stepStatuses: statuses as Array<[StepId, StepStatus]>,
+		};
 	}
 
 	/**
@@ -4943,13 +5029,12 @@ export class WizardMachine<T extends WizardData> {
 	 * it (`"active"` for the current step).
 	 */
 	private normalizeRestoredStepStatuses(
-		serializedState: WizardSerializedState<T>,
+		currentStepId: StepId,
+		serialized: Array<[StepId, StepStatus]>,
 	): Record<StepId, StepStatus> {
-		const statuses = this.initializeStepStatuses(serializedState.currentStepId);
-		for (const [stepId, status] of Object.entries(
-			serializedState.stepStatuses,
-		)) {
-			statuses[stepId as StepId] = status as StepStatus;
+		const statuses = this.initializeStepStatuses(currentStepId);
+		for (const [stepId, status] of serialized) {
+			statuses[stepId] = status;
 		}
 		return statuses;
 	}
