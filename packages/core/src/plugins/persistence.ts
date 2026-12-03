@@ -42,13 +42,16 @@ export interface WizardPersistenceAdapter<TData> {
 	 * draft of the one it replaces.
 	 *
 	 * The built-in Web Storage adapters set it, to an identity of their
-	 * storage object and key. Give a custom adapter a `key` when a new adapter
+	 * storage object and key, and to `null` where there is no storage (on
+	 * the server): `null` says that the adapter addresses no record at the
+	 * moment, and the plugins then share nothing through it, also when they
+	 * share the adapter object. Give a custom adapter a `key` when a new adapter
 	 * object is created for every mount (an adapter object that is shared by
 	 * the mounts needs none), and make it name the record and nothing else:
 	 * `` `draft:${userId}:${formId}` ``, not `"draft"`. Two wizards that are
 	 * handed the same key are handed the same record.
 	 */
-	readonly key?: string | object;
+	readonly key?: string | object | null;
 	load():
 		| PersistedWizardSnapshot<TData>
 		| null
@@ -170,6 +173,15 @@ interface StoredRecord {
 	jobs: number;
 	/** The plugin sessions that hold a write back, in the order they began to. */
 	holders: Set<RecordHolder>;
+	/**
+	 * Counts the writes that were scheduled for the record. A load remembers
+	 * it, and throws a record away (an expired, foreign, malformed or
+	 * completed one) only while nobody has scheduled a write since: that
+	 * write is newer than what the load found (FINDING-47).
+	 */
+	revision: number;
+	/** Loads of the record that have not been applied yet. */
+	loads: number;
 }
 
 /** A session that holds a write of a record back, as the others see it. */
@@ -186,8 +198,8 @@ interface RecordHolder {
 
 /**
  * Keyed by the identity of the record: `adapter.key`, or the adapter object
- * when it has none. An entry lives only while somebody holds a write back or
- * a call is under way.
+ * when it has none. An entry lives only while somebody holds a write back, a
+ * call is under way or queued, or a load is out.
  */
 const storedRecords = new Map<unknown, StoredRecord>();
 
@@ -228,9 +240,10 @@ const storedRecords = new Map<unknown, StoredRecord>();
  * So a wizard that replaces another one in the same task finds the draft of
  * its predecessor, whichever of the two the framework handles first: Vue,
  * Svelte and Solid tear the old wizard down before they build the new one,
- * React builds the new one first (while it renders) and runs the cleanup of
- * the old one afterwards. The write itself stays with the wizard that held
- * it back, at its teardown, so nothing is written while React renders. And a
+ * React attaches the plugins of the new one first (a layout effect of its
+ * commit) and runs the cleanup of the old one afterwards (a passive effect).
+ * The write itself stays with the wizard that held it back, at its teardown,
+ * so nothing is written to start the new one. And a
  * write that is held back is dropped as soon as another wizard schedules a
  * newer write of the record: a draft that the new wizard discarded is not
  * written back by the teardown of the old one.
@@ -252,6 +265,19 @@ export function createPersistencePlugin<TData>(
 		flushOnUnload = false,
 	} = config;
 
+	// `ready` is a per-onInit deferred: onInit re-arms it (a fresh, unsettled
+	// promise) whenever the current one has already settled, so a re-used plugin
+	// instance (React StrictMode probe, a remount with a hoisted plugin) reports
+	// the NEW machine's restore outcome. It never rejects. Each session settles
+	// only the deferred it holds (`Session.ready`): a session that is over,
+	// whose code is still running (a restore callback that built the next
+	// wizard), cannot settle the one of the next life (FINDING-48).
+	type Deferred = {
+		promise: Promise<PersistenceRestoreOutcome<TData>>;
+		resolve: (o: PersistenceRestoreOutcome<TData>) => void;
+		settled: boolean;
+	};
+
 	/** One life of the plugin on a wizard: from `onInit` to `destroy()`. */
 	interface Session {
 		/** Null for hooks that are called before any `onInit` (nothing to serialize). */
@@ -271,6 +297,13 @@ export function createPersistencePlugin<TData>(
 		unloadHandler: (() => void) | null;
 		/** The session as the other plugins of its record see it. */
 		readonly holder: RecordHolder;
+		/**
+		 * The `ready` this session settles; `null` once it was handed on to the
+		 * next session unsettled.
+		 */
+		ready: Deferred | null;
+		/** `StoredRecord.revision` when the load of this session began. */
+		loadRevision: number;
 	}
 
 	/** The session of the latest `onInit`; it stays here after its `destroy()`. */
@@ -278,15 +311,6 @@ export function createPersistencePlugin<TData>(
 	let warnedRestore = false;
 	let warnedSave = false;
 
-	// `ready` is a per-onInit deferred: onInit re-arms it (a fresh, unsettled
-	// promise) whenever the current one has already settled, so a re-used plugin
-	// instance (React StrictMode probe, a remount with a hoisted plugin) reports
-	// the NEW machine's restore outcome. It never rejects.
-	type Deferred = {
-		promise: Promise<PersistenceRestoreOutcome<TData>>;
-		resolve: (o: PersistenceRestoreOutcome<TData>) => void;
-		settled: boolean;
-	};
 	const createDeferred = (): Deferred => {
 		let resolve!: (o: PersistenceRestoreOutcome<TData>) => void;
 		const promise = new Promise<PersistenceRestoreOutcome<TData>>((res) => {
@@ -294,11 +318,16 @@ export function createPersistencePlugin<TData>(
 		});
 		return { promise, resolve, settled: false };
 	};
+	/** The `ready` of the latest session (or of the first one, before it). */
 	let deferred = createDeferred();
-	const settleOnce = (o: PersistenceRestoreOutcome<TData>): void => {
-		if (deferred.settled) return;
-		deferred.settled = true;
-		deferred.resolve(o);
+	const settleOnce = (
+		session: Session,
+		o: PersistenceRestoreOutcome<TData>,
+	): void => {
+		const ready = session.ready;
+		if (!ready || ready.settled) return;
+		ready.settled = true;
+		ready.resolve(o);
 	};
 
 	const toError = (e: unknown): Error =>
@@ -351,12 +380,12 @@ export function createPersistencePlugin<TData>(
 		}
 	}
 
-	function skip(reason: PersistenceSkipReason): void {
+	function skip(session: Session, reason: PersistenceSkipReason): void {
 		safe(
 			() => config.onRestoreSkipped?.(reason),
 			(e) => reportRestoreError(e, undefined),
 		);
-		settleOnce({ status: "skipped", reason });
+		settleOnce(session, { status: "skipped", reason });
 	}
 
 	// ── the stored record ────────────────────────────────────────────
@@ -372,7 +401,10 @@ export function createPersistencePlugin<TData>(
 			key = undefined;
 		}
 		if (typeof key === "string") return `key:${key}`;
-		return typeof key === "object" && key !== null ? key : adapter;
+		// No record (a Web Storage adapter without a storage): a record of the
+		// session's own, shared with nobody (FINDING-45).
+		if (key === null) return {};
+		return typeof key === "object" ? key : adapter;
 	}
 
 	function record(recordId: unknown): StoredRecord {
@@ -383,18 +415,24 @@ export function createPersistencePlugin<TData>(
 				inFlight: null,
 				jobs: 0,
 				holders: new Set(),
+				revision: 0,
+				loads: 0,
 			};
 			storedRecords.set(recordId, found);
 		}
 		return found;
 	}
 
-	/** Forgets a record nobody is writing: nothing held back, in flight or queued. */
+	/**
+	 * Forgets a record nobody is writing or loading: nothing held back, in
+	 * flight or queued, and no load out.
+	 */
 	function release(recordId: unknown, rec: StoredRecord): void {
 		if (
 			rec.holders.size === 0 &&
 			rec.inFlight === null &&
 			rec.jobs === 0 &&
+			rec.loads === 0 &&
 			storedRecords.get(recordId) === rec
 		) {
 			storedRecords.delete(recordId);
@@ -410,6 +448,7 @@ export function createPersistencePlugin<TData>(
 		session.pendingOp = op;
 		if (op !== null) {
 			const rec = record(session.recordId);
+			rec.revision++;
 			// Its own entry first: the record must not look abandoned, and be
 			// forgotten, while the others leave it.
 			rec.holders.add(session.holder);
@@ -446,6 +485,13 @@ export function createPersistencePlugin<TData>(
 	 * Calls the adapter for what `session` holds back. Only while no call for
 	 * the record is in flight. Never throws; returns a promise (that never
 	 * rejects) when the adapter did, and that call is then the one in flight.
+	 *
+	 * The record is **reserved before any user code runs** (`beforeSave`,
+	 * `save`, `clear`): a write that such code asks for meanwhile (a
+	 * `plugin.clear()` from inside `save()`) finds a call in flight and is
+	 * queued behind this one, instead of reaching the adapter across it
+	 * (FINDING-46). The reservation ends on every way out: when the call
+	 * returned something other than a promise, threw, or its promise settled.
 	 */
 	function issue(
 		session: Session,
@@ -457,30 +503,42 @@ export function createPersistencePlugin<TData>(
 		// lets go of it (`release`): the adapter is user code.
 		session.pendingOp = null;
 		rec.holders.delete(session.holder);
+		let endReservation!: () => void;
+		const reservation = new Promise<void>((resolve) => {
+			endReservation = resolve;
+		});
+		rec.inFlight = reservation;
+		const end = (): void => {
+			if (rec.inFlight === reservation) {
+				rec.inFlight = null;
+			}
+			endReservation();
+		};
 		let result: unknown;
 		try {
 			if (op === "clear") {
 				result = adapter.clear();
 			} else {
 				const payload = buildSnapshot(session);
-				if (payload === null) return undefined; // no machine, or beforeSave returned null
+				if (payload === null) {
+					end();
+					return undefined; // no machine, or beforeSave returned null
+				}
 				result = adapter.save(payload);
 			}
 		} catch (err) {
+			end();
 			reportSaveError(err);
 			return undefined;
 		}
-		if (!isPromise(result)) return undefined;
-		const settled: Promise<void> = result
-			.then(undefined, reportSaveError)
-			.then(() => {
-				if (rec.inFlight === settled) {
-					rec.inFlight = null;
-				}
-				release(session.recordId, rec);
-			});
-		rec.inFlight = settled;
-		return settled;
+		if (!isPromise(result)) {
+			end();
+			return undefined;
+		}
+		return result.then(undefined, reportSaveError).then(() => {
+			end();
+			release(session.recordId, rec);
+		});
 	}
 
 	/**
@@ -562,9 +620,26 @@ export function createPersistencePlugin<TData>(
 		return drain(session);
 	}
 
-	function createSession(view: MachineView<TData> | null): Session {
+	/**
+	 * Throws away the record the load of `session` found (it is expired, of
+	 * another version, malformed or of a completed wizard), unless a write of
+	 * the record was scheduled since that load began: that write is newer
+	 * than what was found, and replaces it anyway (FINDING-47).
+	 */
+	function discardLoaded(session: Session): void {
+		const rec = storedRecords.get(session.recordId);
+		if ((rec?.revision ?? 0) !== session.loadRevision) return;
+		void hardClear(session);
+	}
+
+	function createSession(
+		view: MachineView<TData> | null,
+		ready: Deferred | null,
+	): Session {
 		const session: Session = {
 			view,
+			ready,
+			loadRevision: 0,
 			recordId: identifyRecord(),
 			ended: false,
 			movedOn: false,
@@ -602,7 +677,7 @@ export function createPersistencePlugin<TData>(
 	function sessionOfHook(): Session {
 		// Hooks before any onInit (a hand-driven plugin): a session with nothing
 		// to serialize, so a save writes nothing and a clear still clears.
-		current ??= createSession(null);
+		current ??= createSession(null, deferred);
 		return current;
 	}
 
@@ -633,9 +708,7 @@ export function createPersistencePlugin<TData>(
 	function endSession(session: Session): void | Promise<void> {
 		session.ended = true;
 		unregisterUnload(session);
-		if (session === current) {
-			settleOnce({ status: "skipped", reason: "destroyed" });
-		}
+		settleOnce(session, { status: "skipped", reason: "destroyed" });
 		return writeNow(session); // bypasses the `ended` guard in schedule()
 	}
 
@@ -646,11 +719,19 @@ export function createPersistencePlugin<TData>(
 		// init's write suppression or settle its `ready`.
 		if (session !== current) return;
 		session.restorePending = false;
-		settleOnce({ status: "failed", error: toError(err) });
+		settleOnce(session, { status: "failed", error: toError(err) });
 		if (session.pendingOp !== null) void drain(session);
 	}
 
 	function load(session: Session): void {
+		// The record is kept, with its revision, while the load is out.
+		const rec = record(session.recordId);
+		rec.loads++;
+		session.loadRevision = rec.revision;
+		const done = (): void => {
+			rec.loads--;
+			release(session.recordId, rec);
+		};
 		let loaded: unknown;
 		try {
 			// A session that ended while it waited for a write of the record
@@ -658,17 +739,24 @@ export function createPersistencePlugin<TData>(
 			loaded = session.ended ? null : adapter.load();
 		} catch (err) {
 			failLoad(session, err);
+			done();
 			return;
 		}
 		if (isPromise(loaded)) {
 			session.restorePending = true;
-			loaded.then(
-				(v) => applyLoaded(v, session),
-				(err) => failLoad(session, err),
-			);
+			loaded
+				.then(
+					(v) => applyLoaded(v, session),
+					(err) => failLoad(session, err),
+				)
+				.finally(done);
 			return;
 		}
-		applyLoaded(loaded, session);
+		try {
+			applyLoaded(loaded, session);
+		} finally {
+			done();
+		}
 	}
 
 	function applyLoaded(raw: unknown, session: Session): void {
@@ -685,12 +773,12 @@ export function createPersistencePlugin<TData>(
 		session.restorePending = false;
 		const m = session.view;
 		if (session.ended || !m) {
-			skip("destroyed");
+			skip(session, "destroyed");
 			return;
 		}
 		try {
 			if (raw === null || raw === undefined) {
-				skip("empty");
+				skip(session, "empty");
 				return;
 			}
 			const env = raw as PersistedWizardSnapshot<TData>;
@@ -705,8 +793,8 @@ export function createPersistencePlugin<TData>(
 				);
 			}
 			if (env.version !== version) {
-				void hardClear(session);
-				skip("version-mismatch");
+				discardLoaded(session);
+				skip(session, "version-mismatch");
 				return;
 			}
 			if (
@@ -714,21 +802,21 @@ export function createPersistencePlugin<TData>(
 				typeof env.savedAt === "number" &&
 				Date.now() - env.savedAt > maxAgeMs
 			) {
-				void hardClear(session);
-				skip("expired");
+				discardLoaded(session);
+				skip(session, "expired");
 				return;
 			}
 			if (env.state.isCompleted && clearOnComplete) {
-				void hardClear(session);
-				skip("completed");
+				discardLoaded(session);
+				skip(session, "completed");
 				return;
 			}
 			if (session.movedOn || m.isBusy === true) {
-				skip("stale");
+				skip(session, "stale");
 				return;
 			}
 			if (!m.restore) {
-				skip("unsupported");
+				skip(session, "unsupported");
 				return;
 			}
 			m.restore(env.state); // may throw WizardRestoreError
@@ -736,11 +824,11 @@ export function createPersistencePlugin<TData>(
 				() => config.onRestored?.(env.state),
 				(e) => reportRestoreError(e, raw),
 			);
-			settleOnce({ status: "restored", state: env.state });
+			settleOnce(session, { status: "restored", state: env.state });
 		} catch (err) {
 			reportRestoreError(err, raw);
-			void hardClear(session); // drop the poison record
-			settleOnce({ status: "failed", error: toError(err) });
+			discardLoaded(session); // drop the poison record
+			settleOnce(session, { status: "failed", error: toError(err) });
 		} finally {
 			if (session.pendingOp !== null) void drain(session); // release suppressed writes
 		}
@@ -787,26 +875,30 @@ export function createPersistencePlugin<TData>(
 			// destroy() first; for a caller that does not, it ends here, with its
 			// pending write (and without settling `ready`: see below).
 			const previous = current;
-			const session = createSession(view);
+			// Re-arm `ready` only when the previous attempt already settled; an
+			// unsettled deferred is carried over to this init, and the previous
+			// session no longer settles it.
+			if (deferred.settled) {
+				deferred = createDeferred();
+			}
+			if (previous?.ready === deferred) {
+				previous.ready = null;
+			}
+			const session = createSession(view, deferred);
 			current = session;
 			if (previous && !previous.ended) {
 				void endSession(previous);
 			}
-			// Re-arm `ready` only when the previous attempt already settled; an
-			// unsettled deferred is simply carried over to this init.
-			if (deferred.settled) {
-				deferred = createDeferred();
-			}
 			registerUnload(session); // no-op unless flushOnUnload
 			if (!restoreOnInit) {
-				skip("disabled");
+				skip(session, "disabled");
 				return;
 			}
 			if (
 				typeof view.serialize !== "function" ||
 				typeof view.restore !== "function"
 			) {
-				skip("unsupported");
+				skip(session, "unsupported");
 				return;
 			}
 			// The record as another wizard has it in its hands, not yet written
@@ -814,6 +906,8 @@ export function createPersistencePlugin<TData>(
 			// that. Its write stays its own, at its teardown.
 			const held = heldBackElsewhere(session);
 			if (held) {
+				session.loadRevision =
+					storedRecords.get(session.recordId)?.revision ?? 0;
 				applyLoaded(held.raw, session);
 				return;
 			}

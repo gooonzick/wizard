@@ -138,8 +138,10 @@ export interface WizardEvents<T> {
 	 * reached every watcher and plugin. The same holds for a write from a
 	 * field watcher, from a plugin's `onDataChange` and from the
 	 * `onStateChange` of a write. Listeners that answer every change with
-	 * another one are cut off after 1000 changes and reported through
-	 * `onError` (phase "data").
+	 * another one are stopped: a write that is the 101st link of a chain of
+	 * writes, each made in response to the one before, is not made, and
+	 * `onError` is told (phase "data"). Any number of writes made side by
+	 * side in response to one change is fine.
 	 */
 	onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
 }
@@ -162,11 +164,14 @@ export interface GoToOptions {
 const SERIALIZED_STATE_VERSION = 1;
 
 /**
- * How many data changes one write may set off before the wizard takes the
- * listeners for a loop (see `deliverDataChanges`). A real cascade of
- * dependent fields is a handful of writes.
+ * How long a chain of writes may be, each made in response to the one before
+ * (from `onDataChange`, a field watcher, a plugin or the `onStateChange` of
+ * the write), before the wizard takes the listeners for a loop and refuses
+ * the next write (see `writeData`). It is a depth, not a count: a listener
+ * may make any number of writes side by side in response to one change. A
+ * real cascade of dependent fields is a handful of links.
  */
-const MAX_DATA_CHANGE_CASCADE = 1000;
+const MAX_DATA_CHANGE_DEPTH = 100;
 
 const VALID_STEP_STATUSES = new Set<StepStatus>([
 	"pristine",
@@ -489,9 +494,19 @@ export class WizardMachine<T extends WizardData> {
 		next: T;
 		changedFields: (keyof T)[];
 		gen: number;
+		/** How many writes caused this one, itself included (`writeData`). */
+		depth: number;
 	}[] = [];
 	/** True while `deliverDataChanges` is working the queue off. */
 	private deliveringDataChanges = false;
+	/**
+	 * The depth of the write whose state change or data change is being
+	 * announced right now (0 when none is): a write made meanwhile is caused
+	 * by it and is one deeper (`MAX_DATA_CHANGE_DEPTH`).
+	 */
+	private dataChangeDepth = 0;
+	/** A refused write is being reported: a refusal inside that report is not. */
+	private reportingRefusedWrite = false;
 	/**
 	 * "Stop" for the questions that are asked outside an operation
 	 * (`getNextStepId()` and its kin): they are about one data object and
@@ -846,20 +861,28 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Registers a plugin (chainable). Throws WizardConfigurationError on a
-	 * duplicate name. The plugin's `onInit` fires immediately (fire-and-forget)
-	 * and may run concurrently with any in-progress step lifecycle — plugins must
-	 * not assume `onInit` has completed before their first hook fires.
+	 * Registers one or more plugins (chainable). Throws
+	 * WizardConfigurationError, registering none of them, on a duplicate
+	 * name. The plugins are registered first and then initialised, in order,
+	 * as the plugins passed to the constructor are: each `onInit` fires
+	 * immediately (fire-and-forget) and may run concurrently with any
+	 * in-progress step lifecycle — plugins must not assume `onInit` has
+	 * completed before their first hook fires.
 	 *
 	 * A plugin object serves one wizard at a time. One that is still attached
 	 * to another wizard is **taken over**: that wizard calls the plugin's
 	 * `destroy()` and goes on without it, and then the plugin is initialised
-	 * here. The same holds for the plugins passed to the constructor (see
+	 * here. Several plugins that are taken from one wizard are torn down
+	 * there in the reverse of that wizard's registration order. A plugin
+	 * that is registered on yet another wizard from inside such a
+	 * `destroy()` stays there and is not registered here (the registration
+	 * made last wins); a wizard that is destroyed meanwhile registers
+	 * nothing. The same holds for the plugins passed to the constructor (see
 	 * `WizardPlugin`).
 	 */
-	use(plugin: WizardPlugin<T>): this {
-		this.pluginHost.add(plugin);
-		this.pluginHost.dispatchInitOne(plugin, this.readonlyFacade);
+	use(plugin: WizardPlugin<T>, ...more: WizardPlugin<T>[]): this {
+		const registered = this.pluginHost.addAll([plugin, ...more]);
+		this.pluginHost.dispatchInit(this.readonlyFacade, registered);
 		return this;
 	}
 
@@ -1185,8 +1208,21 @@ export class WizardMachine<T extends WizardData> {
 	 * listeners write that way has been committed and announced when the
 	 * outermost write returns, which is why such a dependent field counts as
 	 * part of the write that caused it (`applyOperationPatch`).
+	 *
+	 * **Loops.** Listeners that answer every change with another write never
+	 * settle. Each write is one deeper than the write it was made in response
+	 * to (`dataChangeDepth`); one that would be deeper than
+	 * `MAX_DATA_CHANGE_DEPTH` is refused before anything is written, and
+	 * reported (phase "data"). Every write that is made is therefore
+	 * announced, and an `onStateChange` that writes on every call (which is
+	 * called before the queue is) cannot exhaust the stack.
 	 */
 	private writeData(prev: T, next: T, changedFields: (keyof T)[]): void {
+		const depth = this.dataChangeDepth + 1;
+		if (depth > MAX_DATA_CHANGE_DEPTH) {
+			this.refuseWrite();
+			return;
+		}
 		this.markDataChanged(changedFields);
 		this.state = {
 			...this.state,
@@ -1199,10 +1235,35 @@ export class WizardMachine<T extends WizardData> {
 				next,
 				changedFields,
 				gen: this.generation,
+				depth,
 			});
 		}
-		this.notifyStateChange();
+		const outer = this.dataChangeDepth;
+		this.dataChangeDepth = depth;
+		try {
+			this.notifyStateChange();
+		} finally {
+			this.dataChangeDepth = outer;
+		}
 		this.deliverDataChanges();
+	}
+
+	/** Reports a write that `writeData` refused for its depth (once per report). */
+	private refuseWrite(): void {
+		if (this.reportingRefusedWrite) {
+			return;
+		}
+		this.reportingRefusedWrite = true;
+		try {
+			this.handleError(
+				new WizardError(
+					`More than ${MAX_DATA_CHANGE_DEPTH} data changes were made in response to one another: an onDataChange listener, a field watcher, a plugin or an onStateChange listener keeps writing in response to its own writes. The last write was not made`,
+				),
+				"data",
+			);
+		} finally {
+			this.reportingRefusedWrite = false;
+		}
 	}
 
 	/**
@@ -1211,18 +1272,15 @@ export class WizardMachine<T extends WizardData> {
 	 * delivers what was queued meanwhile once the change it is announcing has
 	 * reached everyone. A change of a session that is over is dropped.
 	 *
-	 * A set of listeners that answers every change with another write never
-	 * settles. The queue would then run for ever where the nested calls it
-	 * replaces overflowed the stack, so it gives up after
-	 * `MAX_DATA_CHANGE_CASCADE` deliveries in one go: the changes that are
-	 * still queued are dropped and the loop is reported (phase "data").
+	 * A write a recipient makes is caused by the change it is told of, and is
+	 * one deeper (`writeData` refuses a loop before it writes).
 	 */
 	private deliverDataChanges(): void {
 		if (this.deliveringDataChanges) {
 			return;
 		}
 		this.deliveringDataChanges = true;
-		let delivered = 0;
+		const outer = this.dataChangeDepth;
 		try {
 			for (
 				let change = this.dataNotifications.shift();
@@ -1232,16 +1290,7 @@ export class WizardMachine<T extends WizardData> {
 				if (change.gen !== this.generation) {
 					continue;
 				}
-				if (++delivered > MAX_DATA_CHANGE_CASCADE) {
-					this.dataNotifications.length = 0;
-					this.handleError(
-						new WizardError(
-							`More than ${MAX_DATA_CHANGE_CASCADE} data changes were made in response to one another: an onDataChange listener, a field watcher or a plugin keeps writing in response to its own writes`,
-						),
-						"data",
-					);
-					return;
-				}
+				this.dataChangeDepth = change.depth;
 				this.emitDataChange(
 					change.prev,
 					change.next,
@@ -1250,6 +1299,7 @@ export class WizardMachine<T extends WizardData> {
 				);
 			}
 		} finally {
+			this.dataChangeDepth = outer;
 			this.deliveringDataChanges = false;
 		}
 	}
@@ -3090,6 +3140,10 @@ export class WizardMachine<T extends WizardData> {
 	 * `notifyStateChange()` covers it). The merge is made against the statuses
 	 * and the current step AT WRITE TIME.
 	 *
+	 * The answers are written only while the data is what the guards were
+	 * handed: a write made while one of them was deciding throws them away,
+	 * and the guards are asked again about the data as it is then.
+	 *
 	 * The first guard that throws/rejects is RETURNED as `failure` (never
 	 * thrown) so the caller can report it once at a safe point. Returns
 	 * `undefined`, having written nothing, when `isStale()` turns true during
@@ -3100,9 +3154,19 @@ export class WizardMachine<T extends WizardData> {
 		isStale: () => boolean,
 	): Promise<GuardRefresh | undefined> {
 		const seq = ++this.guardRefreshSeq;
-		const answers = await this.askGuards(isStale);
-		if (isStale() || seq !== this.guardRefreshSeq) {
-			return undefined;
+		let answers: GuardAnswers;
+		for (;;) {
+			// Answers are about the data they were asked about: when the data
+			// changed while a guard was deciding, they are thrown away and the
+			// guards are asked again about the data as it is (FINDING-41).
+			const revision = this.dataRevision;
+			answers = await this.askGuards(isStale);
+			if (isStale() || seq !== this.guardRefreshSeq) {
+				return undefined;
+			}
+			if (this.dataRevision === revision) {
+				break;
+			}
 		}
 
 		const current = this.state.stepStatuses;
@@ -3127,7 +3191,8 @@ export class WizardMachine<T extends WizardData> {
 	 * function guard that was `"skipped"` still is; the function guards are
 	 * then asked again with the current data, as after `reset()`
 	 * (asynchronously), and a second `onStateChange` follows only when an
-	 * answer differs from that. A guard that throws there is reported once
+	 * answer differs from that. An answer about data that has been written
+	 * since the guard was asked is not used: the guards are asked again. A guard that throws there is reported once
 	 * (phase `"transition"`) and leaves its step as it is.
 	 *
 	 * Also forgets which `"error"` marks belonged to

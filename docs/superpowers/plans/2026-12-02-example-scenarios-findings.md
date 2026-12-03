@@ -35,6 +35,8 @@ The findings are fixed in groups, by root cause (see "Proposed fix order"). Each
 
 - **Group 5, 2026-12-03: navigation outcome and availability.** FINDING-2, FINDING-3, FINDING-21, FINDING-17 and FINDING-18, by decisions 12, 2 (with 20) and 1. (1) In `packages/core/src/machine/wizard-machine.ts` the outcome of an operation is public: the navigation methods and `submit()` resolve `NavigationOutcome` (`"done" | "vetoed" | "superseded" | "outdated"`), and `settled()` in `packages/state/src/actions.ts` resolves `true` for `"done"` only (2, 3). An operation whose move or completion has been announced (`op.announced`) is `"done"` whatever ends the session afterwards, which revises one line of the precedence of FINDING-39.10. (2) `navigateToStep()` records what its commit changes and takes it back when the target's `onEnter` fails, while the operation still owns the session (`rollBackMove()`, 21). (3) `goPrevious()` / `goBack()` refuse a completed wizard, `canGoBack` is `false` there, and the navigation slice says `canGoPrevious: false`, `canGoNext: false` (17). (4) `WizardStateManager` computes the navigation slice latest-wins, and commits the answers that are in a task after the first when one question is still waiting (18). The headless driver of the catalog checks the machine's outcome of every navigation now. The fix found that `url-synced / blocked-navigation` and `blocked-then-onwards` asserted FINDING-21 as it was without being listed; no marker of another finding changed.
 
+- **Review follow-up for groups 3 and 4, 2026-12-03: commit boundaries, re-entrant ownership, record coordination, causal depth.** FINDING-41 to FINDING-50, the ten points an independent review of `9db82e2` and `4ca6ee3` raised; each was reproduced by a library test that failed on `a3a2c54` (FINDING-49 by a GC script against the built packages; its test pins the new identity). (1) In `packages/react` the machine is built without plugins while rendering and `machine.use(...plugins)` runs in a layout effect at the commit (`useCommitPlugins`), so a render React does not commit takes nothing (50); `machine.use()` accepts several plugins. (2) In `packages/core/src/plugins/plugin-host.ts` a take-over reserves its plugins before any teardown (`acquisitions`, the registration made last wins), verifies after the teardowns before it installs, installs nothing on a wizard destroyed meanwhile (43), and each losing host tears its plugins down in its own reverse registration order (44). (3) In `packages/core/src/plugins/persistence.ts` a stored record is reserved before any adapter or `beforeSave` code runs (46), counts the writes scheduled for it so that a late load clears only what nobody has replaced (47), and is kept while a load is out; each session settles its own `ready` (48); a built-in adapter without a storage names no record (`key: null`, 45) and its identity is a string with no per-key state (49). (4) In `packages/core/src/machine/wizard-machine.ts` the cascade limit is a causal depth of 100 applied before a write is committed (42), and the guard refresh throws away answers about data that changed meanwhile and asks again (41). No marker or pin changed; one group-4 test counted the old cap and now counts the chain.
+
 ## Revision of the closing pass
 
 An independent reviewer audited this log and the harness on 2026-12-02. Their conclusions were checked against the code and the reproductions before anything was changed; where a re-run added to an entry or disagreed with it, the entry says so in a paragraph that starts with "**Revised.**".
@@ -94,14 +96,24 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 14 | core | Defect | all | **Low.** A second `{field}` in a message template is shown as it stands. | verified | nothing |
 | 1 | core | Docs | TypeScript users | **Low.** The JSDoc of `WizardData` shows an `interface` as wizard data; it does not compile. | verified with `tsc` | nothing |
 | 37 (fixed) | core | Defect | all | **Low.** A plugin hook nobody awaits (`onInit`, `onDataChange`, `onReset`, `onComplete`) that fails after a reset is reported with the step and the data of the session after it, and after `destroy()` it still reaches `onError`. | verified by the script in the entry; found by the fix of group 1 | **Fixed.** Tests: `packages/core/tests/plugin-lifecycle.test.ts`. Never had a marker; two steps of `paywall-step` state the new order of a hook that throws |
+| 50 (fixed) | react | Defect | React: a transition to a component that suspends, a discarded or throwing render, React 18 StrictMode's first render | **High.** A render React never commits takes the plugin objects from the wizard on screen: its edits reach no persistence or analytics plugin, silently. | verified in React plain and StrictMode, `useWizard` and `WizardProvider`; found by the review of group 4 | **Fixed.** Tests: `packages/react/tests/plugin-commit.test.tsx` |
+| 45 (fixed) | core (storage adapters, persistence plugin) | Defect | a server without Web Storage, one adapter object for the process | **High.** One request's unsaved draft is the starting state of the next request's wizard. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` |
+| 46 (fixed) | core (persistence plugin) | Defect | an adapter or `beforeSave` that calls the plugin back | **High.** A draft the application cleared is written back by the save it was cleared from. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` |
+| 47 (fixed) | core (persistence plugin) | Defect | two wizards over one record, an asynchronous load | **High.** A late load that finds an expired, foreign, malformed or completed record clears the newer draft another wizard holds. | verified for all four kinds; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` |
+| 43 (fixed) | core (plugin host) | Defect | a plugin registered elsewhere from inside its own `destroy()` during a take-over | **High.** Two wizards dispatch into one plugin object; a plugin is initialised twice or torn down in its new life. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/plugin-takeover.test.ts` |
+| 41 (fixed) | core | Defect | wizards with asynchronous function guards | **Medium.** `clearHistory()` (and the refresh after a navigation) writes a guard answer about data that changed while the guard was deciding. | verified; found by the review of group 3 | **Fixed.** Tests: `packages/core/tests/clear-history.test.ts` |
+| 42 (fixed) | core | Defect | all | **Medium.** The cascade cap counted sibling writes and left the write that crossed it unannounced; an `onStateChange` that writes on every call overflowed the stack. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/data-change-order.test.ts` |
+| 44 (fixed) | core (plugin host) | Defect | a take-over of several plugins in another order | **Medium.** The old wizard tore its plugins down in the new wizard's order, not in the reverse of its own. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/plugin-takeover.test.ts` |
+| 48 (fixed) | core (persistence plugin) | Defect | a restore callback that builds the next wizard from the same plugin | **Medium.** `plugin.ready` of the next life reports the outcome of the last one. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` |
+| 49 (fixed) | core (storage adapters) | Defect | many distinct keys over one storage | **Low.** An identity object per key is kept for ever. | verified with a GC script; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` (the new identity) |
 
 `*` in a walkthrough id stands for `zod` and `valibot`: every walkthrough of `schema-registration` exists once per schema library. A "pin" is a dedicated test with `expectKnownMismatch`.
 
 **Kinds.** *Defect*: the behaviour contradicts what the library documents, or cannot be defended. *Defect or docs*: the code and a text contradict each other, and the decision named says which of them gives way. *Contract gap*: nothing documents the behaviour, the entry's "expected" is its author's choice, and a decision has to come before a fix. *Docs*, *Types and docs*: the code is right and a text, an example or a type is not.
 
-**Numbers.** 40 findings: 10 High, 23 Medium, 7 Low. By kind: 22 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). After the review follow-up (FINDING-39): the same 61 steps and 10 pins; 39 never had a marker, and its fix changed none (the dropped step of `identity-verification / double-click-during-a-check` keeps the marker of FINDING-3 and asserts more: the patch of the dropped move is not applied). After group 4 (with FINDING-30 and FINDING-40 of group 6): 58 steps carry a marker (55 in the catalog, 3 in the probes), for 10 findings (29 and 30 have none left: three steps lost theirs), and there are 3 pins, for 3 findings (3, 26, 27; the two pins of 29, the two of 30, the one of 31 and the two of 36 are plain tests). After group 5: 7 steps carry a marker, all in the catalog, for 5 findings (12, 13, 26, 27, 28; 2, 3, 17, 18 and 21 have none left: 51 steps lost theirs, 48 in the catalog and the 3 of the probes), and there are 2 pins, for 2 findings (26, 27; the pin of 3 is a plain assertion). Seven open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 38 was found by a fix and is recorded with its reproduction only.
+**Numbers.** 50 findings: 15 High, 27 Medium, 8 Low. By kind: 32 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). After the review follow-up (FINDING-39): the same 61 steps and 10 pins; 39 never had a marker, and its fix changed none (the dropped step of `identity-verification / double-click-during-a-check` keeps the marker of FINDING-3 and asserts more: the patch of the dropped move is not applied). After group 4 (with FINDING-30 and FINDING-40 of group 6): 58 steps carry a marker (55 in the catalog, 3 in the probes), for 10 findings (29 and 30 have none left: three steps lost theirs), and there are 3 pins, for 3 findings (3, 26, 27; the two pins of 29, the two of 30, the one of 31 and the two of 36 are plain tests). After group 5: 7 steps carry a marker, all in the catalog, for 5 findings (12, 13, 26, 27, 28; 2, 3, 17, 18 and 21 have none left: 51 steps lost theirs, 48 in the catalog and the 3 of the probes), and there are 2 pins, for 2 findings (26, 27; the pin of 3 is a plain assertion). After the review follow-up for groups 3 and 4 (FINDING-41 to FINDING-50): the same 7 steps and 2 pins; the ten findings never had a marker, and their fix changed none. Seven open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 38 was found by a fix and is recorded with its reproduction only.
 
-**Status.** 12 are open; 28 are fixed (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; 39: the review follow-up for groups 1 and 2; 29, 36, 31, 37: group 4; 30, 40: the re-entrant half of group 6, done with group 4; 2, 3, 21, 17, 18: group 5; see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
+**Status.** 12 are open; 38 are fixed (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; 39: the review follow-up for groups 1 and 2; 29, 36, 31, 37: group 4; 30, 40: the re-entrant half of group 6, done with group 4; 2, 3, 21, 17, 18: group 5; 41 to 50: the review follow-up for groups 3 and 4; see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
 
 ## Decisions needed
 
@@ -2262,6 +2274,8 @@ The vanilla runner and the headless run must pass the step, and do. The two step
 
 ## FINDING-19: `clearHistory()` forgets which steps a function guard disables
 
+**Amended** (2026-12-03, review follow-up for groups 3 and 4). The refresh throws away answers about data that changed while a guard was deciding and asks again (FINDING-41).
+
 **Status: fixed** (2026-12-03, group 3). Both halves of the suggested fix. `clearHistory()` keeps "skipped" for a step with a function guard that was "skipped" (never the current step), so the one state change of the call already has the closed steps closed; and it then asks the function guards again with the current data, as the entry of the first step does after `reset()` (`refreshGuardsInPlace()`), and announces a second state change only if an answer differs. A navigation that starts meanwhile overtakes that refresh, a `reset()` / `cancel()` / `restore()` / `destroy()` ends it, and a guard that fails is reported once. A status set by hand on a step without a guard is still reset. Wizards without function guards behave as before.
 
 Tests: `packages/core/tests/clear-history.test.ts`. The two pins are plain tests ("keeps the steps off the trail closed" in `scenarios/tests/support-triage.test.ts`, "keeps a step that its guard disables out of the progress" in `scenarios/tests/review-and-edit.test.ts`), each with a second test for the guards being asked again; the test that asserted the defect as it was ("what clearHistory() leaves of the skipped step is put right by the next navigation") is replaced by the second of them.
@@ -3235,6 +3249,8 @@ after goNext():   wizard on "role", report on "role", timings {"welcome":3000,"r
 
 ## FINDING-29: on a synchronous remount, plugins are destroyed after they were initialised again
 
+**Amended** (2026-12-03, review follow-up for groups 3 and 4). The take-over is re-entrant-safe and keeps the losing wizard's order (FINDING-43, FINDING-44), and React no longer registers plugins while rendering: they are attached at the commit (FINDING-50), so "React leaves wizards behind that nobody destroys" no longer costs the wizard on screen its plugins. The keyed remount still takes the plugins over (layout effect of the new wizard before the passive cleanup of the old one).
+
 **Status: fixed** (2026-12-03, group 4, decision 18). In `packages/core/src/plugins/plugin-host.ts` a plugin's life on a wizard is `onInit` … `destroy`, and the hosts never let two lives of one plugin object overlap. (1) `destroyAll()` calls every `destroy()` before it returns, in reverse registration order, and only awaits what they returned; `machine.destroy()` and a binding's cleanup therefore leave every plugin torn down although nothing waits for them. (2) A module-level registry knows which host each plugin object is attached to; a host that registers a plugin object which is still attached to another host **takes it over**, the other host calling the plugin's `destroy()` first (`surrender`). (2) is what the reproduction did not cover and the keyed remount needs: React renders the new component, and builds its wizard, *before* the cleanup of the old one runs, so there the second `onInit` precedes the first `destroy()` whatever `destroyAll()` does. Vue, Svelte and Solid take the old wizard down first. Two live wizards sharing one plugin object at once is not supported and not refused (React leaves wizards behind that nobody destroys: the first render of a StrictMode mount under React 18, a discarded render): the wizard built last has the plugin, the other goes on without it; documented. An asynchronous `destroy()` that resumes after the next `onInit` cannot be stopped by a host: the rule for plugin authors is documented (use after the first `await` only what was captured before it), and the built-in plugins follow it. `createPersistencePlugin` keeps everything it knows about a wizard in a session per `onInit` (`plugins/persistence.ts`), so a teardown that is still writing writes the draft of the wizard it belongs to and drops nothing of the next; `createAnalyticsPlugin` and `createLoggingPlugin` have a synchronous `destroy()` and needed no change beyond their comments. Tests: `packages/core/tests/plugin-lifecycle.test.ts` ("a wizard that is destroyed and built again in the same task", "a destroy() that is still working when the plugin is initialised again", "a plugin object that is registered on a second wizard while the first is alive": the order for three plugins, both orders of build and destroy, the three built-in plugins in each position, the take-over, a refused registration, `removePlugin()` and `use()` again), `packages/state/tests/plugin-remount.test.ts`, and `tests/plugin-remount.test.*` in React (plain and StrictMode, `useWizard` and `WizardProvider`), Vue (`useWizard` and `WizardProvider`), Svelte (stores and runes) and Solid, each with a keyed remount of one set of plugin objects. In the catalog: the marker of `onboarding-funnel / resumed-session` is gone and the walkthrough runs to its end under React StrictMode (its two markers of FINDING-28 hold there as announced, unchanged); the test that asserted the wrong order as it was and the pin in `scenarios/tests/onboarding-funnel.test.ts` are plain tests, with one more for the order of a React commit and one for the analytics report; the pin in `react-examples/tests/paywall-step.test.tsx` is a plain test of the whole order, next to a new one for a keyed remount; `price-calculator` registers its persistence plugin first; the paywall plugin lets go of the machine view in `destroy`; the two README rules about registering a stateful plugin last are rewritten.
 
 **Reported as:** FINDING-F5 (author F, `onboarding-funnel`) and FINDING-G4 (author G, `paywall-step`), independently, with the same cause, the same fix and the same broken plugin. The text is author F's; author G's script shows the bare order of the hooks.
@@ -3415,6 +3431,8 @@ Effect on scenario authors: under StrictMode a scenario with more than one plugi
 ---
 
 ## FINDING-30: plugins and field watchers hear a cascade in reverse order, the last time with stale data
+
+**Amended** (2026-12-03, review follow-up for groups 3 and 4). The cap of 1000 deliveries is replaced by a causal depth of 100, checked before a write is committed (FINDING-42).
 
 **Status: fixed** (2026-12-03, with group 4, decision 19 (a)). `writeData()` in `packages/core/src/machine/wizard-machine.ts` commits a write at once (the data, the data revision, `onStateChange`) and queues its data change before anything is announced; `deliverDataChanges()` announces the queue oldest first, each change to `events.onDataChange`, the watchers of its fields and the plugins with the `prev` and `next` of that change, and does nothing when an announcement is already under way further up the stack. A write from inside an announcement (the `onStateChange` of the write itself included) is therefore announced after the one it was made in has reached everyone, and everything has been announced when the outermost write returns, which keeps a dependent field "part of the write" for an operation that is deciding (`applyOperationPatch` and the validation-coherence tests rely on it). For "everyone" to include the plugins, `PluginHost.dispatchDataChange()` calls every plugin synchronously (it awaited plugin by plugin; a slow first plugin could also reorder what the second one heard). A change of a session that is over is dropped from the queue. Listeners that answer every change with another one never settle: where the nested calls overflowed the stack, the queue gives up after 1000 changes in one go and reports the loop (phase `"data"`). Tests: `packages/core/tests/data-change-order.test.ts` (the cascade of the guide for all three kinds of recipient; the data each is handed; a write from a watcher, from a plugin, from `onStateChange`, with `setData()` and `updateData()`; a listener that throws; the write being immediate; an `onSubmit` patch with a derived field; reset and destroy from a listener; the loop), `packages/state/tests/plugin-remount.test.ts` (through the wiring of a binding). In the catalog: the two markers of `price-calculator / plugin-hears-every-change` are gone (the expected lists were written for this order), and the two pins are three plain tests. **One showcase had to change:** `react-examples/src/showcase/product-configurator` marked its own writes with a flag around `updateData()` (`cascading`), which relied on the nested announcement arriving inside that call; it remembers the object it wrote instead (`nextData` of an `updateData` is the object the updater returned). The migration guide has this case.
 
@@ -3997,6 +4015,8 @@ No second `reset()`, no `cancel()` and no `restore()` frees the wizard. Only a n
 
 ## FINDING-36: a wizard remounted in the same task starts without the draft its predecessor still had pending
 
+**Amended** (2026-12-03, review follow-up for groups 3 and 4). The record coordination now reserves the record before user code (FINDING-46), keeps it and its write revision while a load is out (FINDING-47), names no record for a built-in adapter without a storage (FINDING-45), keeps no state per key in the built-in adapters (FINDING-49), and settles `ready` per session (FINDING-48). In React the new wizard's plugin loads at the commit, not in render (FINDING-50).
+
 **Status: fixed** (2026-12-03, group 4, decision 18). In `packages/core/src/plugins/persistence.ts`, in three parts. (1) `destroy()`, `flush()` and `clear()` call the adapter **before they return** when no call for the record is in flight: a synchronous storage has been written, an asynchronous one has been sent the request (`writeNow`). Scheduled writes keep their timing (the debounce; one microtask after a transition, a completion or a reset). (2) That alone does not help React, which builds the new wizard while it renders, *before* the cleanup of the old one runs, so the new plugin loads while the old one still holds its save back. The plugins of a page therefore share what they know about a stored record (`storedRecords`): a plugin that loads a record starts from the snapshot another plugin of the same record still holds back (as that plugin would write it, `beforeSave` included), without calling an adapter, and the write stays with the wizard that held it back, at its teardown; nothing is written while React renders. When instead a write of the record is in flight (the teardown of the old wizard over an asynchronous adapter), the load waits for it. No two adapter calls for one record overlap, across plugins. (3) "Not resurrected": the last write that was scheduled for a record wins across wizards, so a held-back save is dropped when another wizard schedules a newer write (a save, the clear of a reset), and the teardown of the old wizard cannot write a draft back that the new one discarded. Which plugins keep the same record is said by the new optional `WizardPersistenceAdapter.key`; without one it is the adapter object. The built-in adapters set it to an identity of their storage **object** and key, not to the key alone: with the key alone, a wizard of one test that was never destroyed handed its unsaved data to the next test's wizard over another fake storage. **What is not achievable**, and is documented: two custom adapter objects without a common `key` are two records to the plugin, and over an asynchronous backend the load of the new wizard and the last save of the old one are then sent side by side, as before. A storage that is wrapped per mount is likewise another storage per mount. Tests: `packages/core/tests/persistence-remount.test.ts` (synchronous and asynchronous storage, both orders of build and destroy, a discarded draft, a newer save, `clear()`, a save scheduled by a transition, another key and another storage, a custom key, a load that is still out, `flush()` / `clear()` / the `pagehide` listener, one plugin object for two wizards in a row), `packages/state/tests/plugin-remount.test.ts`, `tests/plugin-remount.test.*` in the four bindings (a plugin per mount under a new key; unmounting writes at once). In the catalog: the pin in `scenarios/tests/job-application.test.ts` is three plain tests (destroy first; build first; a discarded draft is not written back) and the one in `react-examples/tests/job-application-remount.test.tsx` a plain test, plain and StrictMode. **The showcase's "Restart"**, where the finding came from, is tested in `showcase-job-application.test.tsx` (the example under a new key inside the debounce window: the new wizard asks to resume and holds what was typed; a draft discarded afterwards does not come back) and in `showcase-view.test.tsx` through the button itself. The example's draft tracker wrapped the storage per mount, which made a storage of its own per mount: it now shares one watched view per storage (`draft-tracker.ts`).
 
 **Found in:** the closing pass, by the author of the hand-written React examples (`examples/react-examples/src/showcase/job-application`). Kind: defect of the persistence plugin, showing through every binding. Each wizard has its own, single plugin, so this is not FINDING-29.
@@ -4571,6 +4591,152 @@ data: {"x":2,"y":0}
 **Pinned by.** Nothing: recorded with its reproduction for the group that takes it.
 
 **Verified.** Run on 2026-12-03 against the packages built with the fix of FINDING-39: the output above is what it printed. The behaviour is older than that fix (`updateData()` has diffed against its own copy since the field diff was introduced).
+
+---
+
+## FINDING-41: `clearHistory()` writes a guard answer about data that has changed since
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 8). `refreshGuardStatuses()` in `packages/core/src/machine/wizard-machine.ts` remembers the data revision (`dataRevision`, group 2) before it asks the guards, and when the data was written while a guard was deciding it throws the answers away and asks again about the data as it is; only answers about the current data are merged. The same function serves the refresh after a navigation and after the entry of the first step, which had the same hole. Tests: `packages/core/tests/clear-history.test.ts`, "an answer about data that has changed since (FINDING-41)".
+
+**Found in:** the review of group 3 (point 8). Kind: defect. Severity: Medium.
+
+**What I did.** A wizard on the step `plan`, `billing` behind an asynchronous guard `plan === "pro"`, the plan `"free"`. Called `clearHistory()`; while the guard's answer about `"free"` was pending, set the plan to `"pro"`; then the answer `false` arrived.
+
+**What happened.** `billing` stayed `"skipped"` although the data says it is open: the refresh checked only that the session was the same, and merged an answer about the old data. In the mirror case (`"pro"` → `"free"`) a late `true` left the closed step open. Nothing asks the guards again until the next navigation.
+
+**What I expected.** The statuses the guards give for the data as it is.
+
+**Reproduction.** The two tests named above, which failed on `a3a2c54` (`expected [] to include 'pro'`, `expected [] to include 'free'`: the guards were never asked again).
+
+---
+
+## FINDING-42: the cap on data-change cascades counts siblings, drops an announcement, and does not stop an `onStateChange` loop
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 9). `writeData()` gives every write a causal depth: one more than the write whose state change or data change is being announced when it is made (`dataChangeDepth`, set around `notifyStateChange()` and around each delivery of `deliverDataChanges()`). A write that would be deeper than `MAX_DATA_CHANGE_DEPTH` (100) is refused **before** it is committed and reported once (phase `"data"`; a refusal inside that report is not reported again). The count of deliveries is gone. So any number of writes made side by side in response to one change is accepted and announced, every write that is made is announced, and an `onStateChange` that writes on every call (which runs before the queue is set up) stops at depth 100 instead of exhausting the stack. Tests: `packages/core/tests/data-change-order.test.ts`, "how far a cascade may go (FINDING-42)"; the test of group 4 that counted 1000 announcements ("gives up on listeners that answer every change with another one") now counts a chain of 100 and asserts that the last write made is the last one announced.
+
+**Found in:** the review of group 4 (point 9). Kind: defect. Severity: Medium.
+
+**What I did.** (1) One `onDataChange` that made 1500 independent writes in response to one change. (2) An `onDataChange` that answered every change with another one. (3) An `onStateChange` that wrote on every call.
+
+**What happened.** (1) After 1000 deliveries (the initiating change counted) the queue was dropped and the loop reported: the last 500 writes were committed and never announced. (2) The write that crossed the cap was committed (`seats` 1003) and never announced (the last announcement said 1002). (3) `RangeError: Maximum call stack size exceeded`: the recursion through `notifyStateChange()` happens before `deliverDataChanges()` sets its guard.
+
+**What I expected.** A limit on loops, not on fan-out; no committed write without its announcement; no stack overflow.
+
+**Reproduction.** The three tests named above, which failed on `a3a2c54` with the cap error, `expected 1002 to be 1003`, and the stack overflow.
+
+---
+
+## FINDING-43: a plugin registered again from inside the `destroy()` of its take-over ends up with two hosts
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 5). `PluginHost.addAll()` in `packages/core/src/plugins/plugin-host.ts` reserves every plugin before any teardown runs (`acquisitions`: plugin → the registration taking it); a registration made from inside a `destroy()` replaces the reservation (**the registration made last wins**); the old host asks before each `destroy()` whether the plugin is still wanted (`surrender(plugins, stillWanted)`); and after the teardowns have returned, the registering host installs only the plugins that are still its own, and nothing once it has been destroyed meanwhile. `addAll()` returns what it installed, and only those are initialised (`dispatchInit(view, registered)`). Tests: `packages/core/tests/plugin-takeover.test.ts`, "a plugin registered again from inside the destroy() of its take-over".
+
+**Found in:** the review of group 4 (point 5). Kind: defect. Severity: High (two wizards dispatch into one plugin object, which group 4 set out to prevent).
+
+**What I did.** Wizard A with plugin P; wizard B built with P, so A surrenders P; P's `destroy()` builds wizard C with P.
+
+**What happened.** C installed and initialised P from inside the teardown; when it returned, B overwrote the owner, pushed P and initialised it again: `p.destroy, p.onInit, p.onInit`, and both B and C dispatched to P. With two plugins (B takes `[q, p]` from A, and `p.destroy()` builds C with `q`), `q` was torn down twice, once in its new life on C.
+
+**What I expected.** One life at a time.
+
+**Reproduction.** The tests named above, which failed on `a3a2c54` (`['p.destroy', 'p.onInit', 'p.onInit']`; `q.destroy` twice; a wizard destroyed during its own take-over still initialised the plugin).
+
+---
+
+## FINDING-44: a take-over tears the plugins down in the order of the wizard that takes them
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 6). `addAll()` groups the plugins it takes by the host that has them, and each host ends their lives in the reverse of its own registration order (`surrender`). Tests: `packages/core/tests/plugin-takeover.test.ts`, "a take-over tears the plugins down in the order of the wizard that loses them" (a reordered subset; plugins of two wizards).
+
+**Found in:** the review of group 4 (point 6). Kind: defect. Severity: Medium (a plugin that depends on another one being torn down after it, as the teardown of its own wizard guarantees, sees the other order).
+
+**What I did.** Wizard A with `[a, b, c]`; wizard B with `[c, a]`.
+
+**What happened.** `a.destroy` before `c.destroy`: the reverse of B's array, where A's own teardown says `c` then `a`. The lifecycle test of group 4 used the same array for both wizards and could not see it.
+
+**Reproduction.** The test named above, which failed on `a3a2c54`: `expected [ 'a.destroy', 'c.destroy' ] to deeply equal [ 'c.destroy', 'a.destroy' ]`.
+
+---
+
+## FINDING-45: a Web Storage adapter without a storage shares one request's draft with another
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 2). `localStorageAdapter` / `sessionStorageAdapter` (`packages/core/src/plugins/storage-adapters.ts`) answer `key: null` when there is no storage, and the persistence plugin takes `null` for "no record": the session gets a record identity of its own and shares nothing through the adapter (`identifyRecord()` in `persistence.ts`). `WizardPersistenceAdapter.key` is `string | object | null`. A custom adapter without a `key` keeps the adapter object as its identity. Tests: `packages/core/tests/persistence-records.test.ts`, "a Web Storage adapter without a storage (FINDING-45)".
+
+**Found in:** the review of group 4 (point 2). Kind: defect. Severity: High (one user's data shown to another on a server).
+
+**What I did.** No `localStorage` (a server), one `localStorageAdapter("draft")` for the process and a persistence plugin per request. Request one typed (the save held back by the debounce); request two built its wizard.
+
+**What happened.** Request two started with request one's data: the adapter's `key` was `undefined`, so both plugins used the adapter object as the identity of the record, and the second plugin started from the snapshot the first one held back.
+
+**Reproduction.** The test named above, which failed on `a3a2c54`: `expected 'secret of request one' to be ''`.
+
+---
+
+## FINDING-46: an adapter or `beforeSave` that calls the plugin back writes across the call in progress
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 3). `issue()` in `packages/core/src/plugins/persistence.ts` reserves the record (`inFlight` is a reservation promise) **before** it runs any user code (`beforeSave`, `save`, `clear`), so a write asked for meanwhile finds a call in flight and is queued behind it; the reservation ends on every way out (a value, a throw, `beforeSave` returning `null`, the settling of the promise). Tests: `packages/core/tests/persistence-records.test.ts`, "an adapter that calls the plugin back while it writes (FINDING-46)" (from `save()` over an asynchronous adapter, from `beforeSave` over a synchronous storage, and a `save()` that throws).
+
+**Found in:** the review of group 4 (point 3). Kind: defect. Severity: High (a draft the application cleared comes back).
+
+**What I did.** An adapter whose `save()` calls `plugin.clear()` and returns a promise that writes a task later; and, over a synchronous storage, a `beforeSave` that calls `plugin.clear()`.
+
+**What happened.** The nested clear reached the adapter at once (the record was marked in flight only after `save()` returned), and the older save landed afterwards: `save sent, clear, save landed`, and the cleared draft was back. The same with `beforeSave`.
+
+**Reproduction.** The tests named above, which failed on `a3a2c54`.
+
+---
+
+## FINDING-47: a late load clears the newer draft of another wizard
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 4). Every stored record counts the writes scheduled for it (`StoredRecord.revision`, bumped by `hold()`), and a load keeps the record and remembers the revision when it begins (`loads`, `Session.loadRevision`). A record the load throws away (of another version, expired, malformed, or of a completed wizard) is cleared only while the revision is unchanged (`discardLoaded()`); otherwise the newer write replaces it anyway. Tests: `packages/core/tests/persistence-records.test.ts`, "a late load that finds a record to throw away (FINDING-47)", for all four kinds, and the same four still cleared when nobody wrote meanwhile.
+
+**Found in:** the review of group 4 (point 4). Kind: defect. Severity: High (what was typed is lost).
+
+**What I did.** Wizard A over an asynchronous record whose load was still out; wizard B over the same record loaded, found nothing, and the user typed (save held back by the debounce); then A's load answered with a record to throw away.
+
+**What happened.** A's `hardClear()` superseded B's held-back save, cancelled its timer and cleared the storage: B's draft was never written.
+
+**Reproduction.** The four tests named above, which failed on `a3a2c54` (`expected [ 'clear' ] to not include 'clear'`).
+
+---
+
+## FINDING-48: a restore callback settles the `ready` of the plugin's next life
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 7). Each session of `createPersistencePlugin` holds the deferred it settles (`Session.ready`); `onInit` hands an unsettled deferred on to the new session and takes it away from the previous one, and every settle names its session. Code of a life that is over can no longer settle the `ready` of the next one. Tests: `packages/core/tests/persistence-records.test.ts`, "a restore callback that starts the next life of the plugin (FINDING-48)".
+
+**Found in:** the review of group 4 (point 7). Kind: defect. Severity: Medium.
+
+**What I did.** A plugin whose `onRestored` builds the next wizard from the same plugin (a synchronous first load, an asynchronous second one).
+
+**What happened.** The take-over ended A's life and re-armed `ready` for B; when A's callback returned, A settled the new deferred with its own snapshot: `await plugin.ready` reported A's restore before B's load had answered.
+
+**Reproduction.** The test named above, which failed on `a3a2c54` (`ready` resolved `{ status: "restored", state: { data: { name: "first" } } }` with B's load still out).
+
+---
+
+## FINDING-49: the built-in adapters keep a record identity per key for ever
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 10). The identity is a string now, `wizardkit:web-storage#<n>:<key>`, with a number per storage object in a `WeakMap`; nothing is kept per key, and the plugins keep the identity only while they coordinate writes of the record (`storedRecords` drops an idle record, as before). Tests: `packages/core/tests/persistence-records.test.ts`, "the record identity of the built-in adapters (FINDING-49)" (equal for the same storage and key, different otherwise, not a custom key).
+
+**Found in:** the review of group 4 (point 10). Kind: defect. Severity: Low (memory).
+
+**What I did / what happened.** Read `adapter.key` of 20 000 adapters with distinct keys over one storage object that stays alive, then forced a garbage collection (`node --expose-gc`, against the built packages, a `WeakRef` per identity object): on `a3a2c54` all 20 000 identities were still alive (one inner-`Map` entry per key; with `localStorage` the outer `WeakMap` bounds nothing). With the fix there are no identity objects at all. The library test cannot observe retention; it pins the new identity.
+
+---
+
+## FINDING-50: an abandoned React render takes the plugins away from the wizard on screen
+
+**Status: fixed** (2026-12-03, review follow-up for groups 3 and 4, point 1). `useWizard` and `WizardProvider` (`packages/react`) build the machine without its plugins while they render and attach them at the commit: `useCommitPlugins()` (`packages/react/src/commit-plugins.ts`) calls `machine.use(...plugins)` in a layout effect, once per machine, and renders once more when that changed the state (a draft restored from a synchronous storage is in the first paint). `machine.use()` takes several plugins for this, registered together and initialised in order like the constructor's. A render that React does not commit takes and initialises nothing. The keyed remount keeps its order (the layout effect of the new wizard runs before the passive cleanup of the old one: the take-over of FINDING-29 and the held-back snapshot of FINDING-36 still apply); under StrictMode the plugins see `onInit`, `destroy`, `onInit` as before. Vue, Svelte and Solid are unchanged. Tests: `packages/react/tests/plugin-commit.test.tsx` (a transition to a keyed wizard that suspends, then an edit of the wizard on screen; a render that throws; `useWizard` and `WizardProvider`, plain and StrictMode; the restored state in the first commit), next to `plugin-remount.test.tsx`, which still passes unchanged.
+
+**Found in:** the review of group 4 (point 1). Kind: defect. Severity: High (edits reach no persistence or analytics plugin, silently).
+
+**What I did.** Wizard A on screen with a set of plugin objects; a transition rendered keyed wizard B with the same objects, and B suspended (`use()` of a pending promise) after its `useWizard` (or, with `WizardProvider`, below the provider) had built the machine. Then typed into A, which was still on screen.
+
+**What happened.** B's construction had taken the plugins over: `audit.destroy, audit.onInit` during a render React never committed, and A's edit reached no plugin. The same with a render that throws (the wizard behind the error boundary held the plugins).
+
+**What I expected.** The wizard on screen keeps its plugins until a wizard that replaces it commits.
+
+**Reproduction.** The tests named above: 8 of them failed on `a3a2c54` (`expected [ 'audit.destroy', 'audit.onInit' ] to deeply equal []`).
+
+**What changes for users** (migration guide, "React attaches the plugins when the wizard commits"): plugins are not initialised during a server render; code that reads the restored state in the very first render pass sees it in the re-render before the paint; the restore callbacks run during the commit.
 
 ---
 

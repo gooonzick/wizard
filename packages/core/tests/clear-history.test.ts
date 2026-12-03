@@ -356,6 +356,92 @@ describe("clearHistory() while the guards are being asked", () => {
 		expect(states).toHaveLength(1);
 	});
 
+	describe("an answer about data that has changed since (FINDING-41)", () => {
+		/** `billing` answers when the test says so; each question names the plan it was asked about. */
+		function asking(data: Partial<Plan> = {}) {
+			const gate = { on: false };
+			const asked: (Asked & { plan: string })[] = [];
+			const built = build(
+				definitionOf({
+					billing: (plan) => {
+						if (!gate.on) {
+							return plan.plan === "pro";
+						}
+						return new Promise<boolean>((resolve, reject) => {
+							asked.push({ plan: plan.plan, answer: resolve, fail: reject });
+						});
+					},
+				}),
+				data,
+			);
+			/** Answers every open question truthfully, about the plan it was asked about. */
+			const answerAll = () => {
+				for (const question of asked.splice(0)) {
+					question.answer(question.plan === "pro");
+				}
+			};
+			return { ...built, gate, asked, answerAll };
+		}
+
+		it("is not written: the guards are asked again about the data as it is", async () => {
+			const { machine, gate, asked, states, answerAll } = asking({
+				plan: "free",
+			});
+			await tick();
+			expect(machine.snapshot.stepStatuses.billing).toBe("skipped");
+			gate.on = true;
+			machine.clearHistory();
+			const question = asked.find((q) => q.plan === "free");
+			expect(question).toBeDefined();
+			asked.splice(asked.indexOf(question as Asked & { plan: string }), 1);
+
+			// The user upgrades while the question about "free" is open.
+			machine.updateField("plan", "pro");
+			answerAll();
+			await tick();
+			states.length = 0;
+			question?.answer(false);
+			await tick();
+
+			// "Closed" was about "free": it is not written, and the guard is
+			// asked again, about "pro".
+			expect(asked.map((q) => q.plan)).toContain("pro");
+			answerAll();
+			await tick();
+			expect(machine.snapshot.stepStatuses.billing).toBe("pristine");
+			expect(states).toHaveLength(1);
+			expect(states[0].stepStatuses.billing).toBe("pristine");
+		});
+
+		it("the answer about the data as it is, when it comes, is written once", async () => {
+			const { machine, gate, asked, states, answerAll } = asking({
+				plan: "pro",
+			});
+			await tick();
+			expect(machine.snapshot.stepStatuses.billing).toBe("pristine");
+			gate.on = true;
+			machine.clearHistory();
+			const question = asked.find((q) => q.plan === "pro");
+			asked.splice(asked.indexOf(question as Asked & { plan: string }), 1);
+
+			// The user downgrades while the question about "pro" is open.
+			machine.updateField("plan", "free");
+			answerAll();
+			await tick();
+			states.length = 0;
+			question?.answer(true); // "open", about "pro"
+			await tick();
+			expect(machine.snapshot.stepStatuses.billing).toBe("pristine");
+			expect(states).toEqual([]);
+
+			expect(asked.map((q) => q.plan)).toContain("free");
+			answerAll(); // "closed", about "free"
+			await tick();
+			expect(machine.snapshot.stepStatuses.billing).toBe("skipped");
+			expect(states).toHaveLength(1);
+		});
+	});
+
 	it("does nothing on a destroyed machine", async () => {
 		const { machine, states } = gated();
 		await tick();

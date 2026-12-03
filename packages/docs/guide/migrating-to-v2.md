@@ -432,7 +432,7 @@ In 2.0:
 
 In 1.x `clearHistory()` reset every status to `"pristine"` (or `"active"`, or `"skipped"` for a static `enabled: false`) and did not ask the function guards: a step whose guard says no counted in the progress until the next navigation.
 
-In 2.0 such a step stays `"skipped"` in the state change of the call, and the function guards are asked again with the current data right after, as after `reset()`. A second `onStateChange` follows only if an answer differs from what the statuses said.
+In 2.0 such a step stays `"skipped"` in the state change of the call, and the function guards are asked again with the current data right after, as after `reset()`. A second `onStateChange` follows only if an answer differs from what the statuses said. An answer about data that was written while the guard was deciding is not used: the guards are asked again about the data as it is.
 
 **What to change:** nothing, unless you counted on exactly one `onStateChange` per `clearHistory()` in a wizard with function guards whose data changed since the last navigation.
 
@@ -461,7 +461,8 @@ In 1.x `machine.destroy()` awaited each plugin's `destroy()` before it called th
 In 2.0:
 
 - **`machine.destroy()` and `removePlugin()` have called `destroy()` when they return**, in reverse registration order. The promise waits only for what those calls returned.
-- **A wizard that is built from a plugin object another wizard still holds takes it over.** The first wizard calls the plugin's `destroy()` and goes on without it. This is the order of a keyed remount in React, where the new wizard is built while the component renders and the old one is destroyed afterwards.
+- **A wizard that is built from a plugin object another wizard still holds takes it over.** The first wizard calls the plugin's `destroy()` and goes on without it; several plugins taken from one wizard are torn down there in the reverse of that wizard's registration order. This is the order of a keyed remount in React, where the new wizard gets its plugins when it commits and the old one is destroyed afterwards. A plugin that a `destroy()` registers on yet another wizard stays there: the registration made last wins, and the one it interrupted goes on without that plugin.
+- `machine.use()` takes several plugins (`machine.use(a, b, c)`): they are registered together and then initialised in order, as the plugins passed to the constructor are.
 - So a plugin sees `onInit`, hooks, `destroy`, `onInit`, hooks, `destroy`, … and never two wizards at once, whatever its place in the list.
 
 **What to change:**
@@ -470,6 +471,18 @@ In 2.0:
 - A plugin whose `destroy()` is `async` must use, after its first `await`, only what it captured before it: the plugin may have been initialised for the next wizard by then. See [An Asynchronous `destroy()`](./plugins.md#an-asynchronous-destroy).
 - If you registered a stateful plugin **last** to make it survive StrictMode, you can register it where it belongs.
 - A second `await machine.destroy()` resolves at once, as before; only the first one waits for the plugins.
+
+### React attaches the plugins when the wizard commits
+
+In 1.x `useWizard` and `WizardProvider` passed the plugins to the machine they built while rendering. React builds wizards it never shows: a render that suspends or is discarded (a transition to a component that suspends), a render that throws, the first render of a StrictMode mount under React 18. With the take-over above, such a wizard took the plugin objects away from the wizard on screen, whose edits then reached no persistence or analytics plugin, and nobody ever destroyed it.
+
+In 2.0 (`@wizardkit/react`) the machine is built without its plugins while rendering, and they are attached (`machine.use(...plugins)`) in a layout effect when the component commits. A render that React does not commit takes and initialises nothing. A plugin that changes the wizard in its `onInit` (the persistence plugin restoring a draft from a synchronous storage) is shown in the first paint: the hook renders once more, before the browser paints, when the state changed. Vue, Svelte and Solid are unchanged.
+
+**What to change:**
+
+- Plugins are not initialised during the server render any more (layout effects do not run there). A plugin that did work on the server in `onInit` does it on the client.
+- Code that read the restored state **during the first render pass** (a `useState` initializer that reads `state.data`) sees the initial data in that pass; the restored data arrives in the re-render before the paint. Derive from `state` on every render, or read it in an effect.
+- `onInit` of the plugins, and the restore callbacks of the persistence plugin over a synchronous storage, run during the commit rather than during the render.
 
 ### Notification hooks are called synchronously, and fail quietly once their session is over
 
@@ -512,7 +525,7 @@ In 2.0 every write is still made at once, and the changes are announced one at a
   ```
 
 - A watcher or a plugin that **compensated for the reversed order** (it read `machine.snapshot` and ignored its arguments) can use the arguments. Reading the snapshot still works: it holds every write that was made.
-- Listeners that answer every change with another one, without ever settling, overflowed the stack in 1.x. In 2.0 the wizard stops announcing after 1000 changes and reports the loop through `onError` (phase `"data"`).
+- Listeners that answer every change with another one, without ever settling, overflowed the stack in 1.x. In 2.0 a write that would be the 101st link of a chain of writes, each made in response to the one before (from `onDataChange`, a field watcher, a plugin or `onStateChange`), is not made, and the loop is reported through `onError` (phase `"data"`). Every write that is made is announced. A listener may make any number of writes side by side in response to one change: the limit is on the depth of the chain, not on the number of writes.
 
 ### A write from inside an `updateData` updater is announced as what it is
 
@@ -530,7 +543,9 @@ In 2.0:
 
 - `destroy()` calls the adapter before it returns: a synchronous storage has been written, an asynchronous one has been sent the request. `plugin.flush()` and `plugin.clear()` do the same.
 - A plugin that loads a record first looks at the other persistence plugins of the page that keep **the same record**: it starts from the snapshot one of them still holds back, and waits for a write that is in flight. A held-back write is dropped once another wizard schedules a newer write of the record, so a draft that the new wizard discarded is not written back by the teardown of the old one.
-- Which plugins keep the same record is said by the new optional `WizardPersistenceAdapter.key`. The built-in Web Storage adapters set it, for the same storage object and key.
+- Which plugins keep the same record is said by the new optional `WizardPersistenceAdapter.key`. The built-in Web Storage adapters set it, for the same storage object and key, and set it to `null` where there is no storage (on the server): such an adapter names no record, and two plugins that share it share nothing, so one request's draft never reaches another.
+- No two adapter calls for a record overlap, also when the adapter or `beforeSave` calls the plugin back (a `plugin.clear()` from inside `save()` is made after that save).
+- A record that a load throws away (of another version, expired, malformed, or of a completed wizard) is cleared only while nobody has scheduled a write of it since that load began.
 
 **What to change:**
 

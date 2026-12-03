@@ -33,7 +33,15 @@ export type PluginErrorReporter<TData = unknown> = (
 
 /** What the registry below needs of a host, whatever its data type. */
 interface PluginOwner {
-	surrender(plugin: object): void;
+	/**
+	 * Ends the life of `plugins` on this host, in the reverse of this host's
+	 * registration order, skipping each one that `stillWanted` no longer
+	 * says yes to when its turn comes.
+	 */
+	surrender(
+		plugins: readonly object[],
+		stillWanted: (plugin: object) => boolean,
+	): void;
 }
 
 /**
@@ -47,6 +55,16 @@ interface PluginOwner {
  * first (`surrender`).
  */
 const attachments = new WeakMap<object, PluginOwner>();
+
+/**
+ * The registration a plugin object is being taken over by, while the wizard
+ * that has it is tearing it down. The teardown is user code (`destroy()`),
+ * and may register the same object somewhere else: **the registration made
+ * last wins**. It replaces the entry here, and the registration it
+ * interrupted finds, when the teardown returns, that the plugin is no longer
+ * its to install (FINDING-43).
+ */
+const acquisitions = new WeakMap<object, object>();
 
 function isPromiseLike(value: unknown): value is Promise<unknown> {
 	return (
@@ -101,23 +119,29 @@ export class PluginHost<TData> {
 		return this.destroyed;
 	}
 
-	/**
-	 * Registers a plugin. Throws on duplicate name or after destroyAll().
-	 *
-	 * A plugin object that is still attached to another wizard is taken over:
-	 * that wizard calls the plugin's `destroy()` and goes on without it, and
-	 * then the plugin belongs to this one (see `attachments`).
-	 */
-	add(plugin: WizardPlugin<TData>): void {
-		this.addAll([plugin]);
+	/** Registers one plugin (see `addAll`); `false` when it was not registered. */
+	add(plugin: WizardPlugin<TData>): boolean {
+		return this.addAll([plugin]).length > 0;
 	}
 
 	/**
-	 * Registers several plugins, in order. Nothing is registered when one of
-	 * them cannot be. Plugins that are taken over from another wizard are
-	 * torn down there in reverse order, as that wizard's own teardown would.
+	 * Registers several plugins, in order, and returns the ones that were
+	 * registered. Throws, registering nothing, on a duplicate name or after
+	 * destroyAll().
+	 *
+	 * A plugin object that is still attached to another wizard is taken
+	 * over: that wizard calls the plugin's `destroy()` and goes on without
+	 * it, and then the plugin belongs to this one (see `attachments`). The
+	 * plugins taken from one wizard are torn down there in the reverse of
+	 * *that* wizard's registration order, as its own teardown would
+	 * (FINDING-44).
+	 *
+	 * A teardown is user code. A plugin that is registered somewhere else
+	 * while it runs (from inside a `destroy()`) stays there, and is not
+	 * registered here; nothing is registered once this wizard has been
+	 * destroyed meanwhile (`acquisitions`, FINDING-43).
 	 */
-	addAll(plugins: readonly WizardPlugin<TData>[]): void {
+	addAll(plugins: readonly WizardPlugin<TData>[]): WizardPlugin<TData>[] {
 		const names = new Set(this.plugins.map((p) => p.name));
 		for (const plugin of plugins) {
 			if (this.destroyed) {
@@ -132,17 +156,54 @@ export class PluginHost<TData> {
 			}
 			names.add(plugin.name);
 		}
-		for (const plugin of [...plugins].reverse()) {
+		// Reserve every plugin before any teardown runs, so that a
+		// registration made from inside one of them is seen to be later.
+		const claim = {};
+		for (const plugin of plugins) {
+			acquisitions.set(plugin, claim);
+		}
+		const owners = new Map<PluginOwner, WizardPlugin<TData>[]>();
+		for (const plugin of plugins) {
 			const owner = attachments.get(plugin);
 			if (owner && owner !== this) {
-				owner.surrender(plugin);
+				const taken = owners.get(owner);
+				if (taken) {
+					taken.push(plugin);
+				} else {
+					owners.set(owner, [plugin]);
+				}
 			}
 		}
+		for (const [owner, taken] of owners) {
+			owner.surrender(
+				taken,
+				(plugin) =>
+					!this.destroyed &&
+					acquisitions.get(plugin) === claim &&
+					attachments.get(plugin) === owner,
+			);
+		}
+		// The teardowns have returned: install what is still this
+		// registration's to install.
+		const registered: WizardPlugin<TData>[] = [];
 		for (const plugin of plugins) {
+			if (acquisitions.get(plugin) !== claim) {
+				continue;
+			}
+			acquisitions.delete(plugin);
+			if (
+				this.destroyed ||
+				attachments.has(plugin) ||
+				this.plugins.some((p) => p.name === plugin.name)
+			) {
+				continue;
+			}
 			attachments.set(plugin, this);
 			this.registrations.set(plugin, {});
 			this.plugins.push(plugin);
+			registered.push(plugin);
 		}
+		return registered;
 	}
 
 	/**
@@ -160,16 +221,26 @@ export class PluginHost<TData> {
 	}
 
 	/**
-	 * Another wizard registered `plugin`: its life on this one ends here, with
-	 * its `destroy()`, as if it had been removed.
+	 * Another wizard registered `plugins`: their life on this one ends here,
+	 * each with its `destroy()`, as if they had been removed, in the reverse
+	 * of the order they were registered here in. Each `destroy()` is user
+	 * code: `stillWanted` is asked again before every plugin.
 	 */
-	surrender(plugin: object): void {
-		const index = this.plugins.indexOf(plugin as WizardPlugin<TData>);
-		if (index === -1) {
-			return;
+	surrender(
+		plugins: readonly object[],
+		stillWanted: (plugin: object) => boolean,
+	): void {
+		const ordered = this.plugins
+			.filter((plugin) => plugins.includes(plugin))
+			.reverse();
+		for (const plugin of ordered) {
+			const index = this.plugins.indexOf(plugin);
+			if (index === -1 || !stillWanted(plugin)) {
+				continue;
+			}
+			this.plugins.splice(index, 1);
+			void this.endLife(plugin);
 		}
-		const [surrendered] = this.plugins.splice(index, 1);
-		void this.endLife(surrendered);
 	}
 
 	/** Ordered (registration-order) snapshot of registered plugins. */
@@ -180,11 +251,16 @@ export class PluginHost<TData> {
 	/**
 	 * Fire-and-forget onInit dispatch; rejections routed to the error reporter.
 	 * A plugin that tears the wizard down (or removes a later plugin) from its
-	 * `onInit` is the last one initialised.
+	 * `onInit` is the last one initialised. `plugins` (default: every plugin)
+	 * are the ones to initialise, in their order: those that `addAll()` has
+	 * just registered.
 	 */
-	dispatchInit(view: WizardMachineReadonly<TData>): void {
+	dispatchInit(
+		view: WizardMachineReadonly<TData>,
+		plugins: readonly WizardPlugin<TData>[] = this.plugins,
+	): void {
 		const failures: (() => void)[] = [];
-		for (const plugin of [...this.plugins]) {
+		for (const plugin of [...plugins]) {
 			if (!this.isLive(plugin)) {
 				continue;
 			}
@@ -201,7 +277,8 @@ export class PluginHost<TData> {
 	}
 
 	/**
-	 * Fire-and-forget onInit for a single plugin.
+	 * Calls `plugin.onInit`. When it throws, returns the report of that
+	 * failure for the caller to make (a rejection is reported when it arrives).
 	 *
 	 * A failure is reported (phase "lifecycle") and changes nothing else: the
 	 * plugin stays registered, its other hooks are called and its `destroy()`
@@ -209,17 +286,6 @@ export class PluginHost<TData> {
 	 * not to a session, so a rejection is reported across a `reset()`; it is
 	 * dropped once that life is over (the plugin was removed or taken over, or
 	 * the wizard was destroyed).
-	 */
-	dispatchInitOne(
-		plugin: WizardPlugin<TData>,
-		view: WizardMachineReadonly<TData>,
-	): void {
-		this.initialise(plugin, view)?.();
-	}
-
-	/**
-	 * Calls `plugin.onInit`. When it throws, returns the report of that
-	 * failure for the caller to make (a rejection is reported when it arrives).
 	 */
 	private initialise(
 		plugin: WizardPlugin<TData>,

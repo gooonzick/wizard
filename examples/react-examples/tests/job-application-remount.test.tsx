@@ -81,10 +81,10 @@ describe.each(
 		// Typed, and not written yet: the debounce holds the save back.
 		expect(storedName()).toBeNull();
 
-		// A new key: React builds the second wizard while it renders, and
-		// runs the cleanup of the first one afterwards. The plugin of the
-		// second wizard makes the first one write what it holds back before
-		// it loads the record (FINDING-36).
+		// A new key: React attaches the plugin of the second wizard when it
+		// commits (a layout effect), and runs the cleanup of the first one
+		// afterwards (a passive effect). The plugin of the second wizard
+		// starts from what the first one holds back (FINDING-36).
 		view.rerender(page("second"));
 		const second = createDomDriver(scenario, { runner });
 		const shown = (await second.read()).data.fullName;

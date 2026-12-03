@@ -222,7 +222,7 @@ Created inside a component, the wizard is destroyed with its owner and the plugi
 A plugin's life on a wizard begins with `onInit` and ends with `destroy`, and **a plugin object serves one wizard at a time**. No hook but `onInit` says which wizard is calling, so two wizards calling into one object could not be told apart by it. The wizards see to it that this never happens:
 
 - **`machine.destroy()` calls every plugin's `destroy()` before it returns**, in reverse registration order. The promise it returns only waits for what those calls returned (a flush to a server). A framework binding cannot await it (the cleanup of an effect is synchronous) and does not have to: a wizard that is built from the same plugin objects right afterwards, in the same task, finds every one of them torn down. That is what React StrictMode does, which mounts, unmounts and mounts again, and what any remount does with a `plugins` array that is defined outside the component. Each plugin sees `onInit`, `destroy`, `onInit`, whatever its place in the list.
-- **Registering a plugin object that is still attached to another wizard takes it over.** That wizard calls the plugin's `destroy()` and goes on without it; then the plugin is initialised on the new wizard. React builds the new wizard of a keyed remount while it renders, before the cleanup of the old one has run, and a render that React discards leaves a wizard behind that nobody destroys. In both cases the plugin still sees `onInit`, `destroy`, `onInit`, and no hook of the wizard it has left.
+- **Registering a plugin object that is still attached to another wizard takes it over.** That wizard calls the plugin's `destroy()` and goes on without it; then the plugin is initialised on the new wizard. Several plugins taken from one wizard are torn down there in the reverse of *that* wizard's registration order, as its own teardown would. A `destroy()` is user code: a plugin that is registered on yet another wizard from inside it stays there, and the registration that was taking it over goes on without it (the registration made last wins); a wizard that is destroyed during its own take-over registers nothing. In React the new wizard of a keyed remount gets its plugins when it commits, before the cleanup of the old one has run: the plugin still sees `onInit`, `destroy`, `onInit`, and no hook of the wizard it has left. A render that React does not commit (it suspends, is discarded or throws) takes no plugin at all.
 
 Two wizards that are on screen at the same time therefore need a plugin object each: with one shared array, the wizard that was built last has the plugins and the other one has none. Create the plugins per mount (`useMemo` in React; inside `setup` or the component function in Vue, Svelte and Solid) unless only one wizard at a time uses them.
 
@@ -320,7 +320,7 @@ updateField("plan", "pro")                       ← the user
 
 `prevData` and `nextData` are the data before and after the change the call is about. The wizard itself may already be further (`machine.snapshot.data` holds every write that was made), so a plugin that mirrors the data keeps the `nextData` of the last call, which is always the data the wizard settled in. All of it has happened when the first `updateField()` returns.
 
-A write that a plugin makes from its own `onDataChange` comes back to it as a later change. Listeners that answer every change with another one never settle: the wizard cuts them off after 1000 changes and reports the loop through `onError` (phase `"data"`).
+A write that a plugin makes from its own `onDataChange` comes back to it as a later change. Listeners that answer every change with another one never settle: a write that would be the 101st link of a chain of writes, each made in response to the one before, is not made, and the loop is reported through `onError` (phase `"data"`). Every write that is made is announced. Any number of writes made side by side in response to one change is fine.
 
 ### The `skipLifecycle` Rule
 
@@ -618,7 +618,9 @@ hoisted plugin after `destroy()` settled `{ status: "skipped", reason: "destroye
 re-armed with a fresh promise. Read `plugin.ready` **after** the `WizardMachine` constructor /
 `use()` call; a reference captured earlier may still report the previous machine. A
 superseded init's late load never settles the current `ready` and never releases the current
-init's write suppression.
+init's write suppression; nor does code of a previous init that is still running (an
+`onRestored` callback that builds the next wizard from the same plugin): each init settles
+its own `ready`.
 
 ### Adapters
 
@@ -639,7 +641,10 @@ interface WizardPersistenceAdapter<TData> {
 **`key` names the record.** Two adapters that are the same object, or whose `key` is the
 same value, read and write the same record, and the plugins that use them then work
 together across wizards (see "A wizard that replaces another one" below). The built-in
-adapters set it, to an identity of their storage object and key. Give a custom adapter a
+adapters set it, to an identity of their storage object and key (a string), and to `null`
+where there is no storage (on the server): `null` says that the adapter addresses no
+record, and the plugins share nothing through it, not even when they share the adapter
+object. Give a custom adapter a
 `key` when a new adapter object is created for every mount, and make it name the record
 and nothing else: `` `draft:${userId}:${formId}` ``, not `"draft"`.
 
@@ -693,7 +698,9 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
 - **Debounce.** Trailing edge only: N rapid `updateField` calls inside the window produce one
   write. The payload is built at flush time, not at schedule time, so the stored value is
   always the newest state. Writes are coalesced into a single-slot queue with a serialized
-  tail — adapter calls never overlap and the last scheduled operation wins.
+  tail — adapter calls never overlap and the last scheduled operation wins. That holds for
+  a write asked for from inside an adapter call or `beforeSave` as well (a `plugin.clear()`
+  from inside `save()`): it is made after the call it was asked for in.
 - **Flush on destroy.** `destroy()` writes **only if a write is pending** (never
   speculatively), and it calls the adapter **before it returns**: with a synchronous adapter
   the record is written when `machine.destroy()` has been called, awaited or not; with an
@@ -708,8 +715,8 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
   it replaces, also inside the debounce window, when what was typed last has not been
   written yet. Two things make that hold in every binding. Vue, Svelte and Solid take the
   old wizard down first: its `destroy()` writes the pending save before the new wizard
-  loads. React builds the new wizard while it renders, before the cleanup of the old one
-  runs: the plugin of the new wizard then starts from the snapshot the old one still holds
+  loads. React attaches the plugins of the new wizard when it commits, before the cleanup of
+  the old one runs: the plugin of the new wizard then starts from the snapshot the old one still holds
   back (as that plugin would write it, `beforeSave` included), without calling an adapter,
   and the old wizard writes it when it is taken down. A write that is held back is dropped
   as soon as another wizard schedules a newer write of the record, so a draft the new
@@ -730,7 +737,10 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
   (`localStorageAdapter(key, { storage })`) keeps the tests apart as well.
 - **Versioning and TTL.** Bump `config.version` on a deploy that changes `TData`'s shape or
   the step graph: old records are discarded (`"version-mismatch"`) and cleared. `maxAgeMs`
-  expires stale records (`"expired"`). The inner `WizardSerializedState.version` is the
+  expires stale records (`"expired"`). A record that a load throws away (of another version,
+  expired, malformed, or of a completed wizard) is cleared only while nobody has scheduled a
+  write of it since that load began: a wizard over the same record that saved meanwhile
+  keeps its draft. The inner `WizardSerializedState.version` is the
   library format version and is enforced by `machine.restore()`.
 - **Failures are swallowed.** A corrupt, stale or unknown-step record is reported via
   `onRestoreError`, the record is cleared so it cannot re-fail on every mount, and the wizard

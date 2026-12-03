@@ -536,14 +536,119 @@ describe("sessions and the queue (FINDING-30)", () => {
 
 		machine.updateField("seats", 3);
 
-		expect(told).toBe(1000);
+		// A chain of 100 writes, each in response to the one before: the
+		// 101st is refused (FINDING-42).
+		expect(told).toBe(100);
+		expect(machine.snapshot.data.seats).toBe(102);
 		expect(errors).toHaveLength(1);
-		expect(errors[0]).toMatch(/More than 1000 data changes/);
+		expect(errors[0]).toMatch(/More than 100 data changes/);
 
 		// The wizard still works, and the next write is announced.
 		told = 0;
 		machine.updateField("plan", "pro");
 		expect(told).toBeGreaterThan(0);
+	});
+});
+
+describe("how far a cascade may go (FINDING-42)", () => {
+	it("announces every one of many writes that one listener makes in response to one change", () => {
+		let announced = 0;
+		let last = -1;
+		const machine: WizardMachine<Quote> = open({
+			onDataChange: (_prev, next, changed) => {
+				announced++;
+				last = next.seats;
+				if (changed.includes("plan")) {
+					// 1500 writes side by side, each a reply to the change of the plan.
+					for (let seats = 1; seats <= 1500; seats++) {
+						machine.updateField("seats", seats);
+					}
+				}
+			},
+			onError: (error) => {
+				throw error;
+			},
+		});
+
+		machine.updateField("plan", "pro");
+
+		expect(machine.snapshot.data.seats).toBe(1500);
+		expect(announced).toBe(1 + 1500);
+		expect(last).toBe(1500);
+	});
+
+	it("refuses the write that goes too deep, before it is made, and says so: every write that was made is announced", () => {
+		const errors: string[] = [];
+		const announced: number[] = [];
+		const machine: WizardMachine<Quote> = open({
+			onDataChange: (_prev, next) => {
+				announced.push(next.seats);
+				machine.updateField("seats", next.seats + 1);
+			},
+			onError: (error) => void errors.push(error.message),
+		});
+
+		machine.updateField("seats", 3);
+
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatch(
+			/data changes were made in response to one another/,
+		);
+		// Every write that was made has been announced, the last one included.
+		expect(announced.at(-1)).toBe(machine.snapshot.data.seats);
+		expect(announced).toHaveLength(machine.snapshot.data.seats - 2);
+
+		// The wizard still works, and the next write is announced.
+		announced.length = 0;
+		errors.length = 0;
+		machine.updateField("plan", "pro");
+		expect(announced.length).toBeGreaterThan(0);
+		expect(errors).toHaveLength(1);
+	});
+
+	it("an onStateChange that writes on every call does not exhaust the stack", () => {
+		const errors: string[] = [];
+		const states: number[] = [];
+		let writing = false;
+		const machine: WizardMachine<Quote> = open({
+			onStateChange: (state) => {
+				states.push(state.data.seats);
+				if (writing) {
+					machine.updateField("seats", state.data.seats + 1);
+				}
+			},
+			onError: (error) => void errors.push(error.message),
+		});
+		states.length = 0;
+		writing = true;
+
+		expect(() => machine.updateField("seats", 3)).not.toThrow();
+
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatch(
+			/data changes were made in response to one another/,
+		);
+		expect(states.at(-1)).toBe(machine.snapshot.data.seats);
+	});
+
+	it("a dependent field of a dependent field is written and announced, as before", () => {
+		const heard: string[] = [];
+		const machine: WizardMachine<Quote> = open({
+			onDataChange: (_prev, next, changed) => {
+				heard.push(changed.join(","));
+				if (changed.includes("plan")) {
+					machine.updateField("price", PRICES[next.plan]);
+				}
+				if (changed.includes("price") || changed.includes("seats")) {
+					machine.updateField("total", next.price * next.seats);
+				}
+			},
+		});
+
+		machine.updateField("plan", "pro");
+
+		expect(heard).toEqual(["plan", "price", "total"]);
+		expect(machine.snapshot.data.total).toBe(60);
 	});
 });
 

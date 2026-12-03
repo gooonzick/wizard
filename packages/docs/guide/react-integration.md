@@ -123,7 +123,7 @@ interface UseWizardOptions<T> {
   onReset?: () => void;
   onError?: (error: Error) => void;
   onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
-  /** Reference-stable — read once at machine creation. */
+  /** Reference-stable — read once, attached when the component commits. */
   plugins?: WizardPlugin<T>[];
 }
 ```
@@ -413,8 +413,9 @@ export function PersistentWizard() {
     [],
   );
 
-  // With the synchronous localStorage adapter the snapshot is applied inside
-  // `onInit`, i.e. before the first render — no restore flash, no extra effect.
+  // The plugins are attached when the component commits. With the synchronous
+  // localStorage adapter the snapshot is applied inside `onInit`, before the
+  // browser paints — no restore flash, no extra effect.
   const { state, actions, navigation } = useWizard({
     definition,
     initialData,

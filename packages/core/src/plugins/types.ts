@@ -77,10 +77,13 @@ export interface WizardMachineReadonly<TData> {
  *   nothing else;
  * - registering a plugin object that is still attached to another wizard
  *   **takes it over**: that wizard calls the plugin's `destroy()` and goes on
- *   without it, then the plugin is initialised on the new one. A plugin
- *   therefore sees `onInit`, hooks, `destroy`, `onInit`, hooks, `destroy`, …
- *   and never two wizards at once. Two wizards that are on screen together
- *   need a plugin object each.
+ *   without it, then the plugin is initialised on the new one. Several
+ *   plugins taken from one wizard are torn down there in the reverse of its
+ *   registration order. A plugin that is registered elsewhere from inside
+ *   such a `destroy()` stays there: the registration made last wins. A
+ *   plugin therefore sees `onInit`, hooks, `destroy`, `onInit`, hooks,
+ *   `destroy`, … and never two wizards at once. Two wizards that are on
+ *   screen together need a plugin object each.
  *
  * **An asynchronous `destroy()`** may still be working when the plugin has
  * been initialised for the next wizard (a remount). Whatever it does after

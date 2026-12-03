@@ -451,8 +451,9 @@ describe("job-application: a wizard replaced by another in the same task", () =>
 
 		expect((await second.plugin.ready).status).toBe("restored");
 		expect(second.machine.snapshot.data.fullName).toBe("Ada Lovelace");
-		// Nothing was written to build the second wizard (React builds it
-		// while it renders); the teardown of the first wrote the draft, once.
+		// Nothing was written to start the second wizard (React attaches its
+		// plugins before it runs the cleanup of the first); the teardown of
+		// the first wrote the draft, once.
 		expect(writesBeforeTheTeardown).toBe(0);
 		expect(writes).toBe(1);
 		expect(second.stored()?.state.data.fullName).toBe("Ada Lovelace");

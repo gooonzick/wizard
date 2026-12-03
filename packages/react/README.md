@@ -185,7 +185,7 @@ const plugins = useMemo(() => [createLoggingPlugin({ level: "info" })], []);
 useWizard({ definition, initialData, plugins });
 ```
 
-A plugin object serves one wizard at a time. An array defined outside the component is fine as long as one wizard at a time uses it: a wizard that is built from plugin objects another wizard still holds takes them over (the first wizard calls their `destroy()` and goes on without them). Unmounting calls every plugin's `destroy()` before the cleanup returns, so a wizard that replaces another one in the same commit (a new `key`, StrictMode's remount) always finds its plugins torn down first, and the persistence plugin of the new wizard starts from the draft the old one had not written yet.
+A plugin object serves one wizard at a time. An array defined outside the component is fine as long as one wizard at a time uses it: a wizard that gets plugin objects another wizard still holds takes them over (the first wizard calls their `destroy()` and goes on without them). The plugins are attached when the component **commits** (a layout effect), not while it renders: a render that React does not commit (it suspends, is discarded or throws) takes nothing from the wizard on screen. Unmounting calls every plugin's `destroy()` before the cleanup returns, so a wizard that replaces another one in the same commit (a new `key`, StrictMode's remount) always finds its plugins torn down first, and the persistence plugin of the new wizard starts from the draft the old one had not written yet. A plugin that changes the wizard in `onInit` (a draft restored from `localStorage`) is in the first paint; plugins are not initialised during a server render.
 
 ## Hook API
 
@@ -585,7 +585,7 @@ For more details, see:
 
 - React 18.0+ or React 19
 
-**React 18 and StrictMode.** In development, React 18's `<StrictMode>` renders a component twice on mount and discards the first render together with its refs. The wizard machine created by that discarded render is never destroyed. Plugin objects that are shared by the two renders (a hoisted array, or `useMemo`, which StrictMode also runs twice but keeps one result of) do not stay with it: the wizard of the second render takes them over, so each plugin sees `onInit`, `destroy`, `onInit` and no hook of the abandoned wizard afterwards. This happens only in development under StrictMode: production builds and React 19 are not affected. A plugin that releases in `destroy()` what it acquired in `onInit` needs nothing else.
+**React 18 and StrictMode.** In development, React 18's `<StrictMode>` renders a component twice on mount and discards the first render together with its refs. The wizard machine created by that discarded render is never destroyed, but it never had any plugin either: plugins are attached when the component commits, so they go to the wizard of the committed render only. A plugin that releases in `destroy()` what it acquired in `onInit` needs nothing else.
 - React-DOM 18.0+ or 19
 
 ## License

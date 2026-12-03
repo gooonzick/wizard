@@ -57,8 +57,8 @@ export const PersistencePluginExample: React.FC = () => {
 		// Instrumented wrapper: also the smallest possible example of a custom
 		// WizardPersistenceAdapter.
 		// NOTE: `save`/`clear` always run in a microtask/timer, so calling setState
-		// from them is safe. `load()` runs synchronously during render (the machine
-		// is constructed in `useWizard`'s render body) — never call setState there.
+		// from them is safe. `load()` runs synchronously while `useWizard` attaches
+		// its plugins (a layout effect, during the commit) — never call setState there.
 		const adapter: WizardPersistenceAdapter<RegistrationData> = {
 			load: () => base.load(),
 			save: (snapshot) => {
@@ -105,8 +105,10 @@ export const PersistencePluginExample: React.FC = () => {
 	});
 
 	// `ready` settles in a microtask → always after render, so this is StrictMode-safe.
-	// The restore callbacks themselves fire DURING render with a synchronous
-	// adapter, which is why the banner is driven from here and not from `onRestored`.
+	// The restore callbacks themselves fire while `useWizard` attaches its plugins
+	// (a layout effect, during the commit) with a synchronous adapter, where a
+	// state update would not be welcome either: the banner is driven from here
+	// and not from `onRestored`.
 	useEffect(() => {
 		let alive = true;
 		void persistence.ready.then((outcome) => {

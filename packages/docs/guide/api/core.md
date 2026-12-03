@@ -681,11 +681,14 @@ class WizardMachine<T> {
 
   // Plugin registration (WIZ-007)
   /**
-   * Chainable. Throws WizardConfigurationError on duplicate name. A plugin
-   * object that is still attached to another wizard is taken over: that
-   * wizard calls its destroy() and goes on without it.
+   * Chainable. Registers every plugin, then initialises them in order (as
+   * the constructor does). Throws WizardConfigurationError, registering
+   * none, on a duplicate name. A plugin object that is still attached to
+   * another wizard is taken over: that wizard calls its destroy() (several
+   * in its own reverse registration order) and goes on without it. A plugin
+   * registered elsewhere from inside such a destroy() stays there.
    */
-  use(plugin: WizardPlugin<T>): this;
+  use(plugin: WizardPlugin<T>, ...more: WizardPlugin<T>[]): this;
   /**
    * Calls the plugin's destroy() and removes it. No-op if absent. destroy()
    * has been called when this returns; the promise waits for what it returned.
@@ -1308,7 +1311,8 @@ interface WizardPlugin<TData = unknown> {
 
 A plugin object serves **one wizard at a time**: its life on a wizard is `onInit` … `destroy`, and
 a wizard that is built from a plugin object another wizard still holds takes it over (the first
-wizard calls its `destroy()` first). `beforeTransition` and `afterTransition` are awaited one
+wizard calls its `destroy()` first, in its own reverse registration order; the registration made
+last wins when a `destroy()` registers the plugin somewhere else). `beforeTransition` and `afterTransition` are awaited one
 plugin after the other; every other hook is a notification, with all plugins called synchronously
 in registration order (`destroy` in reverse) and nothing awaited. A notification hook that fails
 is reported through `onError` with the step and the data it was called on, once the notification
@@ -1540,7 +1544,7 @@ interface WizardPersistenceAdapter<TData> {
    * Optional: names the record. Adapters that are the same object, or whose
    * key is the same value, read and write the same record.
    */
-  readonly key?: string | object;
+  readonly key?: string | object | null;
 }
 
 /** JSON-safe envelope actually handed to / returned by an adapter. */
@@ -1563,7 +1567,9 @@ wizard still holds back for it, a load waits for a write of the record that is i
 held-back write is dropped once another wizard has scheduled a newer one, and no two adapter
 calls for the record overlap. This is what lets a wizard that replaces another one in the same
 task (a new `key` in React, a route change) start from the draft of the one it replaces. The
-built-in adapters set `key` to an identity of their storage object and key. A custom adapter
+built-in adapters set `key` to an identity of their storage object and key (a string), and to
+`null` when there is no storage: `null` names no record, and nothing is shared through the
+adapter. A custom adapter
 needs one when a new adapter object is created per mount; it must name the record and nothing
 else (`` `draft:${userId}:${formId}` ``). See the
 [plugin guide](/guide/plugins#built-in-plugin-createpersistenceplugin).
