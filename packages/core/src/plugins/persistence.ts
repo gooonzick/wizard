@@ -1,4 +1,4 @@
-import { toError, WizardRestoreError } from "../errors";
+import { isInstanceOf, toError, WizardRestoreError } from "../errors";
 import type { WizardSerializedState } from "../machine/wizard-machine";
 import type { WizardMachineReadonly, WizardPlugin } from "./types";
 
@@ -404,12 +404,20 @@ export function createPersistencePlugin<TData>(
 	 * is `"WizardRestoreError"`.
 	 */
 	function isCorrupt(err: unknown): boolean {
-		return (
-			err instanceof WizardRestoreError ||
-			(typeof err === "object" &&
+		if (isInstanceOf(err, WizardRestoreError)) {
+			return true;
+		}
+		// Reading the name of a value that cannot be looked at (a revoked
+		// proxy) throws: such a failure says nothing about the record.
+		try {
+			return (
+				typeof err === "object" &&
 				err !== null &&
-				(err as { name?: unknown }).name === "WizardRestoreError")
-		);
+				(err as { name?: unknown }).name === "WizardRestoreError"
+			);
+		} catch {
+			return false;
+		}
 	}
 
 	function skip(session: Session, reason: PersistenceSkipReason): void {

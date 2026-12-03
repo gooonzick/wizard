@@ -675,16 +675,61 @@ export class WizardStateManager<T extends WizardData> {
 	 * every plugin's destroy() hook in reverse registration order. The machine
 	 * isolates plugin-destroy rejections internally (routed to onError /
 	 * console.error), so callers may fire-and-forget the returned promise.
+	 *
+	 * **No loading flag outlives the wizard** (FINDING-74). Every loading
+	 * reference is retired, and the loading slice is all-idle from here on
+	 * (`isLoadingStep` and `isEntering` included: a destroyed machine loads
+	 * and enters nothing any more). When a flag was on, the subscribers of the
+	 * "loading" and "all" channels hear of it once, synchronously, before they
+	 * are dropped; a fresh `getLoadingSnapshot()` returns the idle state too.
+	 * The operations that were in flight turn nothing back on when they end,
+	 * and a subscriber that acts on that last notification finds the machine
+	 * destroyed already (its actions are inert).
 	 */
 	async destroy(): Promise<void> {
-		this.destroyed = true;
+		if (this.destroyed) {
+			await this.machine.destroy();
+			return;
+		}
 		// Any navigation answer still in flight is dropped (`destroyed` is
-		// checked when it lands), and no computation starts any more.
-		// Drop subscribers so no post-destroy notify can reach a listener.
+		// checked when it lands), no computation starts any more, and no
+		// loading flag can be set (`setLoadingState` checks it).
+		this.destroyed = true;
+		this.cancelEpoch = undefined;
+		this.restoreEpoch = undefined;
+		this.discardLoadingRefs();
+		const busy = Object.values(this.loadingCache).some(Boolean);
+		this.loadingCache = {
+			isValidating: false,
+			isSubmitting: false,
+			isNavigating: false,
+			isLoadingStep: false,
+			isEntering: false,
+		};
+		// The last notification goes to the subscribers as they are now; they
+		// are dropped before it, so no later notify can reach a listener.
+		const listeners = busy
+			? new Set([
+					...(this.subscribers.get("loading") ?? []),
+					...(this.subscribers.get("all") ?? []),
+				])
+			: new Set<SubscriptionListener>();
 		for (const set of this.subscribers.values()) {
 			set.clear();
 		}
-		await this.machine.destroy();
+		// The machine is destroyed first (synchronously: its operations are
+		// superseded and every plugin's destroy() has been called when the
+		// call returns), so that what a listener does with the last
+		// notification finds it inert.
+		const machineDestroyed = this.machine.destroy();
+		for (const listener of listeners) {
+			try {
+				listener();
+			} catch (error) {
+				this.reportError(error);
+			}
+		}
+		await machineDestroyed;
 	}
 
 	/**

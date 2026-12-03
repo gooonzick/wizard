@@ -1,5 +1,7 @@
 import { createLinearWizard, WizardMachine } from "@wizardkit/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isNavigationRefusal } from "../src/actions";
+import { toError } from "../src/errors";
 import { WizardStateManager } from "../src/manager";
 import { createMachineAndManager } from "../src/wiring";
 
@@ -192,6 +194,38 @@ describe("navigation recompute errors are reported, not swallowed", () => {
 		expect(reported).toBeInstanceOf(Error);
 		expect(reported.message).toBe("A value that is not an Error was thrown");
 		expect(reported.cause).toBe(thrown);
+	});
+
+	it("a rejection that cannot be looked at (a revoked proxy): an Error with the value as cause (FINDING-73)", async () => {
+		const definition = buildDefinition();
+		const machine = new WizardMachine<Data>(definition, {}, { name: "" });
+		const { proxy: thrown, revoke } = Proxy.revocable({}, {});
+		revoke();
+		vi.spyOn(machine, "getNextStepId").mockImplementation(() => {
+			// Rejected, not resolved: a promise resolved with it reads its `then`.
+			return Promise.reject(thrown);
+		});
+		const onError = vi.fn();
+
+		new WizardStateManager<Data>(machine, definition.initialStepId, {
+			onError,
+		});
+		await settle();
+
+		expect(onError).toHaveBeenCalledTimes(1);
+		const reported = onError.mock.calls[0][0];
+		expect(reported).toBeInstanceOf(Error);
+		expect(reported.message).toBe("A value that is not an Error was thrown");
+		expect(reported.cause === thrown).toBe(true);
+	});
+
+	it("toError() and isNavigationRefusal() never throw for a revoked proxy (FINDING-73)", () => {
+		const { proxy, revoke } = Proxy.revocable({}, {});
+		revoke();
+		const error = toError(proxy);
+		expect(error).toBeInstanceOf(Error);
+		expect(error.cause === proxy).toBe(true);
+		expect(isNavigationRefusal(proxy)).toBe(false);
 	});
 
 	it("falls back to console.error without an onError option", async () => {

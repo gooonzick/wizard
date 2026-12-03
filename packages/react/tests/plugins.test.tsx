@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import type { WizardPlugin } from "@wizardkit/core";
-import { createLinearWizard } from "@wizardkit/core";
+import { createAnalyticsPlugin, createLinearWizard } from "@wizardkit/core";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useWizard } from "../src/use-wizard";
@@ -207,5 +207,49 @@ describe("React plugins option", () => {
 		});
 
 		expect(beforeTransition).toHaveBeenCalled();
+	});
+});
+
+// FINDING-75 (review round 3, F2; behaviour kept, docs clarified): under
+// React StrictMode, which double-mounts in development only, the analytics
+// plugin reports the probe as a wizard of its own: two `onInit`s, two step
+// views of the first step and one drop-off after 0 ms on that step for one
+// visible mount. A pin of what `plugins.md` documents, including the signal
+// an integration can recognise the probe by.
+describe("the analytics plugin under React StrictMode (FINDING-75)", () => {
+	it("reports the probe: two step views of the first step and a drop-off after 0 ms", async () => {
+		const views: string[] = [];
+		const dropOffs: Array<[string, number]> = [];
+		const inits = vi.fn();
+		const analytics = createAnalyticsPlugin<D>({
+			now: () => 1_000,
+			onStepView: (stepId) => void views.push(stepId),
+			onDropOff: (stepId, ms) => void dropOffs.push([stepId, ms]),
+		});
+		const originalInit = analytics.onInit?.bind(analytics);
+		analytics.onInit = (machine) => {
+			inits();
+			return originalInit?.(machine);
+		};
+		const plugins = [analytics];
+		const Comp = () => {
+			useWizard<D>({ definition: def, initialData: { name: "" }, plugins });
+			return <div>ok</div>;
+		};
+		const { unmount } = render(
+			<StrictMode>
+				<Comp />
+			</StrictMode>,
+		);
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+
+		expect(inits).toHaveBeenCalledTimes(2);
+		expect(views).toEqual(["step1", "step1"]);
+		expect(dropOffs).toEqual([["step1", 0]]);
+
+		unmount();
+		expect(dropOffs).toHaveLength(2);
 	});
 });

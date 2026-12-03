@@ -203,3 +203,174 @@ describe("an unprintable thrown value (FINDING-68)", () => {
 		expect(onError.mock.calls[0][0].message).toBe("plain string");
 	});
 });
+
+// A revoked proxy (review round 3, E4, FINDING-73): every operation on it
+// throws a `TypeError`, `instanceof Error` included (the check reads its
+// prototype). Making an `Error` of it, or reporting it, must not throw.
+const revoked = (): object => {
+	const { proxy, revoke } = Proxy.revocable({}, {});
+	revoke();
+	return proxy;
+};
+
+describe("a revoked proxy is thrown (FINDING-73)", () => {
+	it("onReset throws it: reset() does not throw, onError gets an Error with the value as cause", () => {
+		const thrown = revoked();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+			{},
+			{ name: "" },
+			{
+				onReset: () => {
+					throw thrown;
+				},
+				onError,
+			},
+		);
+
+		expect(() => machine.reset()).not.toThrow();
+		expect(onError).toHaveBeenCalledTimes(1);
+		const reported = onError.mock.calls[0][0] as Error;
+		expect(reported).toBeInstanceOf(Error);
+		expect(reported.message).toBe(UNPRINTABLE);
+		expect(reported.cause === thrown).toBe(true);
+	});
+
+	it("an onEnter rejects with it: the move is refused, rolled back and reported", async () => {
+		const thrown = revoked();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: { id: "b", onEnter: () => Promise.reject(thrown) },
+				},
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		// Compared by identity: `expect` itself cannot look into it.
+		// Wrapped: a promise resolved with it would read its `then`.
+		const failure = await machine.goNext().then(
+			() => undefined,
+			(error: unknown) => ({ error }),
+		);
+		expect(failure?.error === thrown).toBe(true);
+		expect(machine.snapshot.currentStepId).toBe("a");
+		expect(machine.isBusy).toBe(false);
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0].cause === thrown).toBe(true);
+	});
+
+	it("a lazy load rejects with it: a WizardStepLoadError with a readable message", async () => {
+		const thrown = revoked();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: { id: "b", load: () => Promise.reject(thrown) },
+				},
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		const failure = await machine.goNext().catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(WizardStepLoadError);
+		expect((failure as Error).message).toBe(
+			`Failed to load step "b": ${UNPRINTABLE}`,
+		);
+		expect((failure as Error).cause === thrown).toBe(true);
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+
+	it("a validator throws it: the step is invalid, validate() and validateAll() resolve", async () => {
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: {
+						id: "a",
+						validate: () => {
+							throw revoked();
+						},
+					},
+				},
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		await expect(machine.validate()).resolves.toMatchObject({ valid: false });
+		const summary = await machine.validateAll();
+		expect(summary.valid).toBe(false);
+		expect(summary.steps[0].errors).toEqual({ _error: UNPRINTABLE });
+	});
+
+	it("an onSubmit rejects with it: submit() rejects with it and reports it", async () => {
+		const thrown = revoked();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: { a: { id: "a", onSubmit: () => Promise.reject(thrown) } },
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		// Wrapped: a promise resolved with it would read its `then`.
+		const failure = await machine.submit().then(
+			() => undefined,
+			(error: unknown) => ({ error }),
+		);
+		expect(failure?.error === thrown).toBe(true);
+		expect(machine.isBusy).toBe(false);
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0].cause === thrown).toBe(true);
+	});
+
+	it("the persistence plugin: a load that throws it is reported and the draft kept", async () => {
+		const thrown = revoked();
+		const onRestoreError = vi.fn();
+		const calls: string[] = [];
+		const plugin = createPersistencePlugin<Data>({
+			adapter: {
+				load: () => {
+					throw thrown;
+				},
+				save: () => void calls.push("save"),
+				clear: () => void calls.push("clear"),
+			},
+			onRestoreError,
+		});
+		new WizardMachine<Data>(
+			{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+			{},
+			{ name: "" },
+			{},
+			[plugin],
+		);
+
+		const outcome = await plugin.ready;
+		expect(outcome.status).toBe("failed");
+		expect(onRestoreError).toHaveBeenCalledTimes(1);
+		expect(onRestoreError.mock.calls[0][0].cause === thrown).toBe(true);
+		// Not known to be corrupt: the stored draft is kept.
+		expect(calls).toEqual([]);
+	});
+});

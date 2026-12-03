@@ -175,16 +175,22 @@ export function createWizardActions<T extends WizardData>(
  * `onError`.
  */
 export function isNavigationRefusal(error: unknown): boolean {
-	if (
-		error instanceof WizardValidationError ||
-		error instanceof WizardAbortError ||
-		error instanceof WizardDestroyedError
-	) {
-		return true;
+	try {
+		if (
+			error instanceof WizardValidationError ||
+			error instanceof WizardAbortError ||
+			error instanceof WizardDestroyedError
+		) {
+			return true;
+		}
+		return (
+			error instanceof WizardNavigationError &&
+			error.reason !== "not-found" &&
+			error.reason !== "circular"
+		);
+	} catch {
+		// A value that cannot be looked at (a revoked `Proxy`: `instanceof`
+		// throws) is no refusal.
+		return false;
 	}
-	return (
-		error instanceof WizardNavigationError &&
-		error.reason !== "not-found" &&
-		error.reason !== "circular"
-	);
 }

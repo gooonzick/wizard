@@ -537,6 +537,19 @@ interface BacktrackEntry {
   with a hoisted plugin). Each teardown reports the drop-off of the wizard that is torn
   down, never of the one that replaced it. Under StrictMode that includes the wizard React
   mounts and unmounts as a probe: a drop-off after 0 ms on the first step.
+- **React StrictMode in development.** React mounts, unmounts and mounts again only in a
+  development build rendered inside `<StrictMode>`; a production build sees one
+  `onInit`, one `onStepView` of the first step and no drop-off for one visible mount. In
+  development the analytics plugin reports what React did: two `onInit`s, two
+  `onStepView`s of the first step and one drop-off, for the probe. The probe is easy to
+  tell: its drop-off is on the first step after (practically) 0 ms, because React mounts
+  and unmounts the probe in one task, and in that same task the plugin hears `onInit` and
+  `onStepView` of the first step again. To keep it out of a development dashboard, ignore
+  a drop-off with `durationMs === 0` in development, or report drop-offs from production
+  builds only (for example
+  behind `import.meta.env.PROD` or `process.env.NODE_ENV === "production"`). This is
+  intended, not a defect: the probe is a wizard of its own, and the plugin follows
+  whichever wizard it is attached to.
 - **Reset.** Resetting the wizard restarts the analytics session in place (timings,
   backtracks, and `completed` are cleared and the initial step's timer restarts). Reset
   does **not** re-emit `onStepView`. The initial step is the wizard's, also after a

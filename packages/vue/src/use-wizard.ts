@@ -125,11 +125,13 @@ export function useWizard<T extends WizardData>(
 
 	// Cleanup on scope dispose (component unmount)
 	onScopeDispose(() => {
+		// WIZ-007: tear down plugins (machine.destroy via the manager). Isolated
+		// rejections are handled internally — fire-and-forget here. Before the
+		// mirrors let go: the manager's last, all-idle loading snapshot must
+		// reach the refs this composable handed out (FINDING-74).
+		void manager.destroy();
 		unsubscribeNavigation();
 		unsubscribeLoading();
-		// WIZ-007: tear down plugins (machine.destroy via the manager). Isolated
-		// rejections are handled internally — fire-and-forget here.
-		void manager.destroy();
 	});
 
 	// Build organized return value

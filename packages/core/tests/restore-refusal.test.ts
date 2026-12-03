@@ -324,6 +324,91 @@ describe("restore() checks the types of the envelope (FINDING-62)", () => {
 	});
 });
 
+describe("restore() takes plain data only (FINDING-72)", () => {
+	class Draft {
+		name = "restored";
+		get upper(): string {
+			return this.name.toUpperCase();
+		}
+	}
+
+	it("refuses data that is a class instance, before any change", async () => {
+		const { machine, states } = gatedWizard();
+		await tick();
+		const before = observable(machine);
+		const changes = states.length;
+
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data: new Draft(),
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+
+		expect(observable(machine)).toEqual(before);
+		expect(states).toHaveLength(changes);
+	});
+
+	it("refuses data whose prototype is a plain object that is not Object.prototype", () => {
+		const { machine } = gatedWizard();
+		const data = Object.create({ inherited: true });
+		data.name = "restored";
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data,
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+	});
+
+	it("refuses data that is a revoked proxy with WizardRestoreError, not a TypeError", () => {
+		const { machine } = gatedWizard();
+		const { proxy, revoke } = Proxy.revocable({ name: "restored" }, {});
+		revoke();
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data: proxy,
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+		expect(() =>
+			machine.restore(proxy as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+	});
+
+	/** Runs `code` in a realm of its own (Node's `vm`; the core has no Node types). */
+	async function inNewRealm(code: string): Promise<unknown> {
+		const specifier = "node:vm";
+		const vm: { runInNewContext(code: string): unknown } = await import(
+			/* @vite-ignore */ specifier
+		);
+		return vm.runInNewContext(code);
+	}
+
+	it("accepts a plain object of another realm (an iframe, a vm context)", async () => {
+		const { machine } = gatedWizard();
+		const payload = (await inNewRealm(
+			`({ version: 1, currentStepId: "b", data: { name: "foreign" },
+				isValid: true, isCompleted: false,
+				stepStatuses: { a: "completed", b: "active", c: "pristine" },
+				visitedSteps: ["a", "b"], history: ["a", "b"] })`,
+		)) as WizardSerializedState<Data>;
+		expect(Object.getPrototypeOf(payload.data)).not.toBe(Object.prototype);
+
+		machine.restore(payload);
+
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.data).toEqual({ name: "foreign" });
+	});
+
+	it("accepts data without a prototype (Object.create(null))", () => {
+		const { machine } = gatedWizard();
+		const data = Object.assign(Object.create(null), { name: "bare" });
+		machine.restore({ ...snapshotOnB(), data });
+		expect(machine.snapshot.data.name).toBe("bare");
+	});
+});
+
 describe("an explicit status of the current step survives a round trip (FINDING-64)", () => {
 	const definition: WizardDefinition<Data> = {
 		id: "statuses",

@@ -211,7 +211,10 @@ describe("a callback ends the session through a binding action (FINDING-39)", ()
 		expect(built.machine.isDestroyed).toBe(true);
 		expect(built.machine.snapshot.currentStepId).toBe("a");
 		expect(built.machine.history).toEqual(["a"]);
-		expect(listener.mock.calls.length).toBeLessThanOrEqual(1);
+		// At most `isNavigating` on, and the all-idle loading snapshot that
+		// destroy() publishes when a flag was on (FINDING-74); nothing after.
+		expect(listener.mock.calls.length).toBeLessThanOrEqual(2);
+		expect(built.manager.getLoadingSnapshot().isNavigating).toBe(false);
 		// A destroyed wizard answers the binding's questions with "none".
 		await expect(built.machine.getAvailableSteps()).resolves.toEqual([]);
 		await expect(built.actions.goNext()).resolves.toBe(false);

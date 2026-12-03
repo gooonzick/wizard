@@ -1,5 +1,6 @@
 import {
 	describeValue,
+	isInstanceOf,
 	toError,
 	WizardAbortError,
 	WizardConfigurationError,
@@ -310,6 +311,12 @@ interface MoveRecord<T> {
 interface ProvisionalMove<T> {
 	readonly stepId: StepId;
 	readonly before: MoveRecord<T>;
+	/**
+	 * The entry of the first step that this move took away and that settled
+	 * meanwhile waits here for the move to be decided (`entryGivenBack()`):
+	 * called once the move is kept, taken back or dropped.
+	 */
+	readonly waiters: Array<() => void>;
 }
 
 /** Shared synchronous `ready` result: the no-load fast path allocates nothing. */
@@ -824,6 +831,11 @@ export class WizardMachine<T extends WizardData> {
 		// then on it is over, eager or lazy, also when the user comes back to
 		// the step before the hook has settled (the return is an entry of its
 		// own). Its hook runs to its end, but nothing comes of it.
+		// A move that is taken back (its target failed to enter) gives the
+		// entry back. An entry that reaches one of its waits (the load, the
+		// hook, the guard refresh) while such a move is still undecided waits
+		// for it, and goes on from there when it is taken back, as if it had
+		// settled in place (FINDING-70; `entryGivenBack()`).
 		const entry = {};
 		this.initialEntry = entry;
 		const abandoned = () =>
@@ -832,20 +844,27 @@ export class WizardMachine<T extends WizardData> {
 			abandoned() ||
 			this.isDestroyed ||
 			this.state.currentStepId !== initialStepId;
-		const wasLazy = this.needsLoad(initialStepId);
 		let entered = true;
-		if (wasLazy) {
-			this.initialLoadInFlightGen = gen;
-		}
-		const prep = this.prepareSteps([initialStepId], [], left, false);
-		if (isPromiseLike(prep)) {
+		for (;;) {
+			if (this.needsLoad(initialStepId)) {
+				this.initialLoadInFlightGen = gen;
+			}
+			const prep = this.prepareSteps([initialStepId], [], left, false);
+			if (!isPromiseLike(prep)) {
+				break;
+			}
 			const prepared = await prep;
 			if (this.initialLoadInFlightGen === gen) {
 				this.initialLoadInFlightGen = undefined;
 			}
 			if (prepared.status === "stale") {
 				// The session is over, or the wizard left the step while it
-				// loaded: this entry will not happen.
+				// loaded: this entry will not happen, unless the move that left
+				// is taken back. Then the step is prepared again: a load that
+				// succeeded is there at once, one that failed is tried again.
+				if (await this.entryGivenBack(gen, entry)) {
+					continue;
+				}
 				this.endEntering(gen);
 				return;
 			}
@@ -853,17 +872,36 @@ export class WizardMachine<T extends WizardData> {
 				entered = false;
 				this.pendingInitialEntryGen = gen;
 			}
+			break;
 		}
 
 		try {
 			if (entered) {
 				const initialStep = this.resolvedStep(initialStepId);
 				if (initialStep.onEnter) {
-					await this.runLifecycleHook(initialStep, "onEnter", abandoned);
-				}
-				if (abandoned()) {
-					this.endEntering(gen);
-					return;
+					let hookFailure: { error: unknown } | undefined;
+					try {
+						// The parts of a composed hook stop once the entry is over;
+						// not while a move that may give it back is undecided.
+						await this.runLifecycleHook(
+							initialStep,
+							"onEnter",
+							() => abandoned() && !this.entryMayComeBack(gen, entry),
+						);
+					} catch (error) {
+						hookFailure = { error };
+					}
+					// The entry of a session that is over (reset / cancel / restore
+					// / destroy while onEnter was pending), or one the user left,
+					// ends without a word, a failure included: it belongs to no
+					// state anybody can see.
+					if (abandoned() && !(await this.entryGivenBack(gen, entry))) {
+						this.endEntering(gen);
+						return;
+					}
+					if (hookFailure) {
+						throw hookFailure.error;
+					}
 				}
 				// An observer: a throw is reported and the entry goes on to its
 				// end (the guards, the state change that turns isEntering off).
@@ -885,13 +923,20 @@ export class WizardMachine<T extends WizardData> {
 			}
 			// Recompute "skipped" for function `enabled` guards against the initial
 			// data (constructor and reset re-entry). Folded into the notify below.
+			// An entry the user left while its guards were deciding announces
+			// nothing on the step the wizard moved to, and reports no failure
+			// of them (FINDING-71); one that is given back asks them again.
 			let guardRefresh: GuardRefresh | undefined;
 			if (this.hasFunctionGuards) {
-				guardRefresh = await this.refreshGuardStatuses(
-					() => this.generation !== gen,
-				);
-				if (this.generation !== gen) {
-					return;
+				for (;;) {
+					guardRefresh = await this.refreshGuardStatuses(abandoned);
+					if (!abandoned()) {
+						break;
+					}
+					if (!(await this.entryGivenBack(gen, entry))) {
+						this.endEntering(gen);
+						return;
+					}
 				}
 			}
 			// FIX 7: emit a state change after the awaited onEnter so async onEnter
@@ -899,13 +944,12 @@ export class WizardMachine<T extends WizardData> {
 			// It is the state change that ends the entry: `isEntering` is off.
 			this.endEntering(gen);
 			this.notifyStateChange();
-			if (guardRefresh?.failure && this.generation === gen) {
+			if (guardRefresh?.failure && !abandoned()) {
 				this.handleError(guardRefresh.failure.error, "transition");
 			}
 		} catch (error) {
-			// The entry of a session that is over (reset / cancel / restore /
-			// destroy while onEnter was pending), or one the user left, fails
-			// without a report: the error belongs to no state anybody can see.
+			// Only the failure of the hook of an entry that is still this one
+			// arrives here (see above).
 			if (abandoned()) {
 				this.endEntering(gen);
 				return;
@@ -1110,6 +1154,9 @@ export class WizardMachine<T extends WizardData> {
 			// End the session before the plugins are torn down: a plugin's
 			// destroy() that calls back finds a machine that is already inert.
 			this.supersedeOperations();
+			// An entry of the first step that waits for a move to be decided
+			// is over (the provisional record itself stays: `serialize()`).
+			this.releaseEntryWaiters(this.provisionalMove);
 			// A machine that is kept (in a closure, a ref) does not keep the
 			// listeners of the application alive.
 			this.fieldWatchers.clear();
@@ -1213,11 +1260,12 @@ export class WizardMachine<T extends WizardData> {
 	 *
 	 * **A payload is checked whole before anything changes.** The envelope
 	 * and the type of every field (`version`, a known `currentStepId`, `data`
-	 * a plain object that can be cloned, `isValid` and `isCompleted`
-	 * booleans, `validationErrors` absent, `null` or a record of strings,
-	 * `history` and `visitedSteps` arrays of known step ids, `history` ending
-	 * with the current step, `stepStatuses` a record of known statuses of
-	 * known steps). A payload that fails throws `WizardRestoreError` (for data
+	 * a plain object that can be cloned, whose prototype is `null` or the
+	 * `Object.prototype` of any realm: an instance of a class is refused;
+	 * `isValid` and `isCompleted` booleans, `validationErrors` absent, `null`
+	 * or a record of strings, `history` and `visitedSteps` arrays of known
+	 * step ids, `history` ending with the current step, `stepStatuses` a
+	 * record of known statuses of known steps). A payload that fails throws `WizardRestoreError` (for data
 	 * that cannot be cloned, with the original error as `cause`) and changes
 	 * nothing at all: the work in flight is not superseded and goes on, no
 	 * field of the state is replaced, nothing is announced.
@@ -1268,7 +1316,7 @@ export class WizardMachine<T extends WizardData> {
 		// The statuses of the restored state are its own: an "error" among them
 		// is no mark of a validateAll() of this session.
 		this.errorMarks.clear();
-		this.provisionalMove = undefined;
+		this.dropProvisionalMove();
 		this.stepHistory = prepared.history;
 		this.visitedSteps = prepared.visited;
 		this.state = prepared.state;
@@ -3236,7 +3284,11 @@ export class WizardMachine<T extends WizardData> {
 			if (targetStep.onEnter) {
 				// Until the target has been entered the move can be taken back:
 				// `serialize()` reports the state of before it meanwhile.
-				const provisional = { stepId, before: beforeMove };
+				const provisional: ProvisionalMove<T> = {
+					stepId,
+					before: beforeMove,
+					waiters: [],
+				};
 				this.provisionalMove = provisional;
 				try {
 					await this.runLifecycleHook(targetStep, "onEnter", () =>
@@ -3332,6 +3384,65 @@ export class WizardMachine<T extends WizardData> {
 		if (this.provisionalMove === provisional) {
 			this.provisionalMove = undefined;
 		}
+		this.releaseEntryWaiters(provisional);
+	}
+
+	/**
+	 * Drops the provisional move, if any, because a `reset()` or a `restore()`
+	 * replaces the state: an entry of the first step that waits for it is over.
+	 */
+	private dropProvisionalMove(): void {
+		const provisional = this.provisionalMove;
+		this.provisionalMove = undefined;
+		this.releaseEntryWaiters(provisional);
+	}
+
+	/** Lets an entry that waits for the move go on (`entryGivenBack()`). */
+	private releaseEntryWaiters(
+		provisional: ProvisionalMove<T> | undefined,
+	): void {
+		if (provisional === undefined) {
+			return;
+		}
+		for (const release of provisional.waiters.splice(0)) {
+			release();
+		}
+	}
+
+	/**
+	 * Whether the entry `entry` of the first step, of session `gen`, has been
+	 * taken away by a move that can still be taken back: one whose target is
+	 * being entered (`provisionalMove`).
+	 */
+	private entryMayComeBack(gen: number, entry: object): boolean {
+		return (
+			this.generation === gen &&
+			!this.isDestroyed &&
+			this.provisionalMove?.before.initialEntry === entry
+		);
+	}
+
+	/**
+	 * For an entry of the first step that has been taken away (FINDING-63):
+	 * when a move that can still be taken back took it, waits for that move
+	 * to be decided, and resolves whether the entry is back (the move was
+	 * taken back, FINDING-70). Resolves `false` at once otherwise, and when
+	 * the move is kept, or the session ends, or the wizard is destroyed
+	 * meanwhile.
+	 */
+	private async entryGivenBack(gen: number, entry: object): Promise<boolean> {
+		const provisional = this.provisionalMove;
+		if (provisional === undefined || !this.entryMayComeBack(gen, entry)) {
+			return false;
+		}
+		await new Promise<void>((resolve) => {
+			provisional.waiters.push(resolve);
+		});
+		return (
+			this.generation === gen &&
+			!this.isDestroyed &&
+			this.initialEntry === entry
+		);
 	}
 
 	/**
@@ -3609,7 +3720,7 @@ export class WizardMachine<T extends WizardData> {
 			this.enteringGen = gen;
 		}
 		this.errorMarks.clear();
-		this.provisionalMove = undefined;
+		this.dropProvisionalMove();
 		this.stepHistory = [initialStepId];
 		this.visitedSteps = new Set([initialStepId]);
 		this.state = {
@@ -4242,7 +4353,7 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	private isReportedLoadError(error: unknown): boolean {
-		return error instanceof Error && this.reportedLoadErrors.has(error);
+		return isInstanceOf(error, Error) && this.reportedLoadErrors.has(error);
 	}
 
 	/**
@@ -4314,10 +4425,9 @@ export class WizardMachine<T extends WizardData> {
 					continue;
 				}
 				const stepId = toLoad[index];
-				const error =
-					result.reason instanceof WizardStepLoadError
-						? result.reason
-						: new WizardStepLoadError(stepId, { cause: result.reason });
+				const error = isInstanceOf(result.reason, WizardStepLoadError)
+					? result.reason
+					: new WizardStepLoadError(stepId, { cause: result.reason });
 				this.reportLoadError(error);
 				// The report is user code: a session it ended hears of no
 				// further failure.
@@ -4611,13 +4721,53 @@ export class WizardMachine<T extends WizardData> {
 	private assertRestorableState(
 		serializedState: WizardSerializedState<T>,
 	): void {
-		const isRecord = (value: unknown): value is Record<string, unknown> =>
-			typeof value === "object" &&
-			value !== null &&
-			!Array.isArray(value) &&
-			// Realm-safe: a payload parsed in another realm (an iframe) has
-			// another `Object.prototype`.
-			Object.prototype.toString.call(value) === "[object Object]";
+		// Never throws: a value that cannot be looked at (a revoked proxy, on
+		// which `Array.isArray` throws) is no record.
+		const isRecord = (value: unknown): value is Record<string, unknown> => {
+			try {
+				return (
+					typeof value === "object" &&
+					value !== null &&
+					!Array.isArray(value) &&
+					// Realm-safe: a payload parsed in another realm (an iframe) has
+					// another `Object.prototype`.
+					Object.prototype.toString.call(value) === "[object Object]"
+				);
+			} catch {
+				return false;
+			}
+		};
+		// The data is installed as a copy of its own fields: it must be a plain
+		// object, or its prototype (a class's methods, getters) would be
+		// silently dropped (FINDING-72). Plain: no prototype, or an
+		// `Object.prototype` of any realm, which is the end of its chain and
+		// has that realm's `Object` as its constructor.
+		const isPlainObject = (
+			value: unknown,
+		): value is Record<string, unknown> => {
+			if (!isRecord(value)) {
+				return false;
+			}
+			try {
+				const proto: unknown = Object.getPrototypeOf(value);
+				if (proto === null || proto === Object.prototype) {
+					return true;
+				}
+				if (
+					typeof proto !== "object" ||
+					Object.getPrototypeOf(proto) !== null
+				) {
+					return false;
+				}
+				const ctor: unknown = Object.getOwnPropertyDescriptor(
+					proto,
+					"constructor",
+				)?.value;
+				return typeof ctor === "function" && ctor.name === "Object";
+			} catch {
+				return false;
+			}
+		};
 		const isStepIdList = (value: unknown): value is StepId[] =>
 			Array.isArray(value) &&
 			value.every((stepId) => typeof stepId === "string");
@@ -4649,8 +4799,8 @@ export class WizardMachine<T extends WizardData> {
 				"Serialized state is missing required `data`",
 			);
 		}
-		if (!isRecord(serializedState.data)) {
-			throw new WizardRestoreError("Serialized `data` must be an object");
+		if (!isPlainObject(serializedState.data)) {
+			throw new WizardRestoreError("Serialized `data` must be a plain object");
 		}
 
 		if (typeof serializedState.isValid !== "boolean") {
@@ -5269,7 +5419,7 @@ export class WizardMachine<T extends WizardData> {
 				return dropped;
 			}
 			if (
-				!(error instanceof WizardValidationError) &&
+				!isInstanceOf(error, WizardValidationError) &&
 				!this.isReportedLoadError(error)
 			) {
 				this.handleError(error, kind === "submit" ? "submit" : "transition");
