@@ -139,6 +139,8 @@ next: {
 
 Use when: You need to make an async call to determine the next step.
 
+A resolver is called more often than the user presses Next, and before they do: the wizard also asks it to describe the state it is in. Keep it free of side effects. See [When the wizard asks on its own](#when-the-wizard-asks-on-its-own).
+
 ## 5. Validation
 
 Validation ensures data is correct before moving forward. Every step can have a validator:
@@ -225,6 +227,30 @@ const summary = await machine.validateAll();
 await machine.validateAll({ updateStatuses: true });
 ```
 
+**The marks follow the run.** `validateAll({ updateStatuses: true })` marks every
+invalid step `"error"`, and it takes a mark of an earlier run off again when the step
+is valid now, or is no longer validated because its `enabled` guard says no. A review
+page can call it after every change and render `stepStatuses`: no step stays red under
+a summary that says everything is fine.
+
+| The step, when it was marked | What it gets back |
+| --- | --- |
+| Completed | `"completed"` (the progress returns with it) |
+| Left with Back or a jump | `"visited"` |
+| Never visited | `"pristine"` |
+| The current step | What it had: `"active"`, or `"completed"` when the user is back on a completed step |
+| Any, and its guard says no now | `"skipped"`, at once and without a navigation (never the current step) |
+| `"skipped"` when it was marked, and its guard says yes now | `"pristine"` |
+
+It only takes off its **own** marks. An `"error"` that a refused `goNext()` /
+`goTo()` / `submit()` put on the current step, one you set with `setStepStatus()`, and
+one that came with a `restore()`d state are not its own and stay. A mark stops being its
+own as soon as anything else writes the status of the step: the wizard enters or leaves
+it (entering a step that is marked `"error"` makes it `"active"`), a navigation's guard
+refresh skips it, or you call `setStepStatus()` for it; `reset()`, `restore()` and
+`clearHistory()` forget the marks altogether. `validate()` on the current step takes a
+mark of `validateAll` off the same way, giving the step back what it had.
+
 In the framework bindings, `validateAll` lives on `actions`:
 
 <FwTabs />
@@ -303,6 +329,9 @@ Guards can be:
 - **Predicate**: `enabled: (data) => data.isDeveloper`
 - **Async**: `enabled: async (data, ctx) => await ctx.api.checkAccess()`
 
+A guard must have no side effects: the wizard asks it more often than the user
+navigates. See [When the wizard asks on its own](#when-the-wizard-asks-on-its-own).
+
 ### Guard Combinators
 
 Combine multiple guards:
@@ -324,6 +353,50 @@ enabled: orGuards(isPremium, (data) => data.plan === "enterprise");
 // Show step if NOT in test mode
 enabled: notGuard((data: OrderData) => data.testMode);
 ```
+
+The guards are asked in order, and no further than the one that decides. A combined
+guard is **as synchronous as its parts**: built from plain functions it returns a
+boolean at once, and it returns a promise from the first guard on that returns one.
+A wizard whose guards are combinators of plain functions therefore keeps a
+synchronous graph: `progress.isLastStep` can tell that a step is the last one, as it
+can for a guard written as one function. A guard that throws inside a combinator throws
+(behind an asynchronous guard it rejects); the wizard reports both the same way.
+
+### When the wizard asks on its own
+
+A transition and a guard are not only asked when the user navigates:
+
+- **For `progress.isLastStep`**, when the state is read, the wizard calls the `next`
+  transition of the current step and the `enabled` guard of the step it leads to,
+  without waiting. It does so **once for a step and the data it holds**: reading the
+  state again, and a state change that touched neither (a validation verdict, a step
+  status), calls nothing a second time. A transition or a guard that returns a promise
+  cannot be waited for there, so `isLastStep` is `false` (not known) and
+  `await getNextStepId()` gives the answer.
+- **For the step statuses**, the `enabled` guards of all steps are asked at navigation
+  time (see [Step Status Tracking](#_12-step-status-tracking)).
+- **In a binding**, the navigation slice (`canGoNext`, `canGoPrevious`, `isLastStep`,
+  `availableSteps`) is computed in the background after every change of the data, the
+  step, the statuses or the history, by asking the transitions and the guards again.
+
+So a resolver that asks your API is called several times per step, and before anybody
+presses Next. Keep guards and resolvers free of side effects, and let a service they
+ask remember its answers.
+
+**When one of them fails** while the wizard asks on its own, by throwing or by returning
+a promise that rejects, nothing is thrown at you and nothing is left as an unhandled
+rejection:
+
+- the failure is reported through `onError` (plugins: phase `"transition"`), outside the
+  read that found it, **once for the step and the data it failed for**;
+- a rejection that arrives when the wizard is no longer in that state (another step,
+  other data, after `reset()` / `cancel()` / `restore()` / `destroy()`) is dropped;
+- `isLastStep` is `false` meanwhile;
+- the navigation that needs the answer asks again and reports its own failure:
+  `goNext()` rejects (a binding's `goNext()` resolves `false`) and `onError` is called;
+- a binding's navigation slice reports a failure of its own background computation
+  through the same `onError`. It asks separately from the machine, so in a binding a
+  resolver that fails is reported once by each for a change of the data.
 
 ## 7. Lifecycle Hooks
 
@@ -559,7 +632,7 @@ machine.clearHistory(); // history: ["plan"] (keeps current step)
 - **`goNext()`** pushes the current step onto the stack before navigating
 - **`goPrevious()`** pops from the stack (history-first): it lands on the nearest earlier history entry whose `enabled` guard is currently true (disabled entries in between are popped too) and throws `WizardNavigationError` (reason `"disabled"`) if none is enabled. It falls back to the `previous` transition only when the history holds just the current step. `getPreviousStepId()` returns exactly the step `goPrevious()` would navigate to.
 - **`goToStep(stepId)`** pushes the current step onto the stack
-- **`clearHistory()`** resets the stack to just the current step
+- **`clearHistory()`** resets the stack to just the current step, and the step statuses to their initial values (see [Step Status Tracking](#_12-step-status-tracking))
 - **`canGoBack`** is `true` when the history stack has more than one entry
 
 ### In Your Framework
@@ -648,21 +721,37 @@ completed ──(navigated back to)──▶ completed (kept)
 error / visited ──(navigated back to)──▶ active
 * ──(guard enabled=false)──▶ skipped        (never the current step)
 skipped ──(guard enabled=true)──▶ pristine
-active ──(wizard completes)──▶ completed      (final step; progress reaches 100%)
+active ──(wizard completes)──▶ completed      (final step; progress is 100%)
+error ──(validateAll({ updateStatuses: true }) finds the step valid or disabled)──▶ what its mark replaced
 ```
 
 **When guards are re-evaluated.** Static `enabled: true/false` guards are applied
 immediately, including on `updateData`/`setData`. Function (sync or async) `enabled`
 guards are re-evaluated at **navigation time**: right after the initial step is entered
-(on construction and after `reset()`, asynchronously) and after every committed
+(on construction and after `reset()`, asynchronously), after every committed
 `goNext` / `goPrevious` / `goTo`, folded into that navigation's single `onStateChange`
-snapshot. A data change alone does not re-run them. For example, on a personal-account
+snapshot, and **when the wizard completes**, in the state change that announces the
+completion (the answer that ends a wizard usually closes the steps after it). A data
+change alone does not re-run them. For example, on a personal-account
 path the `company` step (`enabled: (d) => d.accountType === "business"`) becomes
-`skipped` — excluded from `progress.enabledSteps` — so the wizard still reaches 100% on
-completion; switching back to `"business"` and navigating returns it to `pristine`.
+`skipped` — excluded from `progress.enabledSteps`; switching back to `"business"` and
+navigating returns it to `pristine`.
 A guard that throws during this refresh leaves that step's status unchanged, does not
-fail the navigation, and is reported once via `onError` (phase `"transition"`, after
-the plugins' `afterTransition`).
+fail the navigation or the completion, and is reported once via `onError` (phase
+`"transition"`, after the plugins' `afterTransition`).
+
+`clearHistory()` resets the statuses to these initial values as well: the current step
+is `active`, a disabled step is `skipped`, every other step is `pristine`. A step whose
+function guard had closed it stays `skipped` in the state change of the call, and the
+function guards are then asked again with the current data, as after `reset()`.
+
+**Progress on a completed wizard.** `progress.percentage` is `100` on a completed
+wizard, however it was walked. The counts stay what the statuses say: a wizard that
+ended early (a step with no next step), jumped over steps with `goTo()`, or left a step
+with Back, completes with `completedSteps` below `enabledSteps`, and those steps keep
+`pristine` / `visited`. The converse does not hold: before completion the percentage is
+`completedSteps / enabledSteps`, which is 100 while the user is back on a step with
+every enabled step completed. Use `isCompleted` to tell that the wizard is finished.
 
 ### Using Step Statuses
 

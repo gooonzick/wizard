@@ -61,7 +61,7 @@ export const paymentConfirmation = defineScenario<
 		{
 			features: ["async resolver", "failing resolver or guard"],
 			file: "scenarios/tests/payment-confirmation.test.ts",
-			why: "An async resolver that rejects leaves an unhandled rejection behind (FINDING-5), which no step of a walkthrough can assert or be marked for.",
+			why: "An async resolver that rejects must not leave an unhandled rejection behind, and no step of a walkthrough can assert that: the harness watches every promise of a definition itself. The test counts the rejections on a bare machine.",
 		},
 	],
 });

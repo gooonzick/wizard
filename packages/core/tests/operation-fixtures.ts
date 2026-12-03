@@ -71,8 +71,10 @@ function createDeferred(): Deferred {
 		resolve = res;
 		reject = rej;
 	});
-	// The machine also asks a resolver for a peek while it computes progress
-	// and drops that promise: keep a late failure from being unhandled there.
+	// A hold may be failed while no call of user code is waiting on it: keep
+	// that from being an unhandled rejection of the fixture itself. (The
+	// machine handles the promises it is handed, also the one it only peeks at
+	// for the progress.)
 	promise.catch(() => {});
 	return { promise, resolve, reject, derived: new Map() };
 }
@@ -252,4 +254,46 @@ export function eventsFired(flow: GatedFlow): string[] {
 		}
 	}
 	return fired;
+}
+
+// The tests run in Node, and this file is also compiled by projects that do
+// not have Node's types: hence the narrow local type.
+type RejectionListener = (reason: unknown) => void;
+const nodeProcess = (
+	globalThis as unknown as {
+		process: {
+			listeners(event: "unhandledRejection"): RejectionListener[];
+			removeAllListeners(event: "unhandledRejection"): void;
+			on(event: "unhandledRejection", listener: RejectionListener): void;
+			off(event: "unhandledRejection", listener: RejectionListener): void;
+		};
+	}
+).process;
+
+/**
+ * Runs `work`, waits one macrotask, and returns the reasons of the promise
+ * rejections nobody handled meanwhile, one entry per rejection. Vitest's own
+ * listener (which fails the whole run for one of them, without saying which
+ * test it was) is taken off for that time and put back afterwards.
+ */
+export async function unhandledRejectionsDuring(
+	work: () => void | Promise<void>,
+): Promise<string[]> {
+	const others = nodeProcess.listeners("unhandledRejection");
+	const seen: string[] = [];
+	const record: RejectionListener = (reason) => {
+		seen.push(reason instanceof Error ? reason.message : String(reason));
+	};
+	nodeProcess.removeAllListeners("unhandledRejection");
+	nodeProcess.on("unhandledRejection", record);
+	try {
+		await work();
+		await tick();
+	} finally {
+		nodeProcess.off("unhandledRejection", record);
+		for (const listener of others) {
+			nodeProcess.on("unhandledRejection", listener);
+		}
+	}
+	return seen;
 }

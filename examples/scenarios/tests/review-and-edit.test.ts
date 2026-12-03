@@ -15,7 +15,6 @@ import {
 	initialRentalApplication,
 	type RentalApplicationData,
 } from "../src/scenarios/scale/review-and-edit/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated test of the "review-and-edit" scenario: the questions only
 // `WizardMachine` answers. No binding exposes `canNavigateToStep`,
@@ -446,44 +445,27 @@ describe("review-and-edit: clearHistory", () => {
 		await machine.destroy();
 	});
 
-	// FINDING-19. The guard of the guarantor step says no, and the status of
-	// that step is "skipped" on a new machine and after reset(). After
-	// clearHistory() it is "pristine", so the step counts as one of five in
-	// the progress until the next navigation evaluates the guards again.
-	it("FINDING-19: after clearHistory() a step that its guard disables counts in the progress", async () => {
-		const { machine } = await onReview();
+	// The guard of the guarantor step says no, and the status of that step
+	// is "skipped" on a new machine and after reset(). clearHistory() resets
+	// the statuses to those initial values, so the step stays "skipped" and
+	// out of the progress. (FINDING-19: it used to be "pristine", one of five,
+	// until the next navigation.)
+	it("keeps a step that its guard disables out of the progress", async () => {
+		const { machine, drain } = await onReview();
 		expect(machine.getStepStatus("guarantor")).toBe("skipped");
 		expect(machine.snapshot.progress.enabledSteps).toBe(4);
+		drain();
 
 		machine.clearHistory();
+
+		// At once, in the one state change of the call.
+		expect(machine.getStepStatus("guarantor")).toBe("skipped");
+		expect(machine.snapshot.progress.enabledSteps).toBe(4);
 		await settled();
 
-		// The guard still says no.
+		// The guards were asked again and said the same: nothing more to tell.
+		expect(drain()).toHaveLength(1);
 		expect(await machine.canNavigateToStep("guarantor")).toBe(false);
-		expectKnownMismatch(
-			"FINDING-19: clearHistory() forgets which steps a function guard disables",
-			{
-				expected: { guarantor: "skipped", enabledSteps: 4 },
-				observed: { guarantor: "pristine", enabledSteps: 5 },
-				actual: {
-					guarantor: machine.getStepStatus("guarantor"),
-					enabledSteps: machine.snapshot.progress.enabledSteps,
-				},
-			},
-		);
-		await machine.destroy();
-	});
-
-	it("what clearHistory() leaves of the skipped step is put right by the next navigation", async () => {
-		const { machine } = await onReview();
-		machine.clearHistory();
-		await settled();
-
-		// As it is today (FINDING-19): one step too many.
-		expect(machine.getStepStatus("guarantor")).toBe("pristine");
-		expect(machine.snapshot.progress.enabledStepIds).toEqual(STEPS);
-
-		await machine.goTo("income", { skipValidation: true });
 		expect(machine.getStepStatus("guarantor")).toBe("skipped");
 		expect(machine.snapshot.progress.enabledStepIds).toEqual([
 			"applicant",
@@ -491,6 +473,49 @@ describe("review-and-edit: clearHistory", () => {
 			"income",
 			"review",
 		]);
+		await machine.destroy();
+	});
+
+	it("asks the guards again: a section that an edit has broken locks the ones after it", async () => {
+		const { machine, drain } = await onReview();
+		// On the review the phone number is removed. A data change alone asks
+		// no guard: the sections stay "completed".
+		machine.updateField("phone", "");
+		expect(machine.getStepStatus("household")).toBe("completed");
+		drain();
+
+		machine.clearHistory();
+
+		// The statuses start over; nothing was known to be closed but the
+		// guarantor step.
+		expect(machine.snapshot.stepStatuses).toEqual({
+			applicant: "pristine",
+			household: "pristine",
+			income: "pristine",
+			guarantor: "skipped",
+			review: "active",
+		});
+		await settled();
+
+		// A second state change: the guards say what the data is now.
+		expect(drain()).toHaveLength(2);
+		expect(machine.snapshot.stepStatuses).toEqual({
+			applicant: "pristine",
+			household: "skipped",
+			income: "skipped",
+			guarantor: "skipped",
+			// The current step is never skipped.
+			review: "active",
+		});
+		expect(machine.snapshot.progress.enabledStepIds).toEqual([
+			"applicant",
+			"review",
+		]);
+
+		// A navigation finds nothing to add.
+		await machine.goTo("applicant", { skipValidation: true });
+		expect(machine.getStepStatus("household")).toBe("skipped");
+		expect(machine.getStepStatus("review")).toBe("skipped");
 		await machine.destroy();
 	});
 });

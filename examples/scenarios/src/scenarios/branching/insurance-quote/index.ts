@@ -57,7 +57,7 @@ export const insuranceQuote = defineScenario<
 		{
 			features: ["andGuards", "orGuards"],
 			file: "scenarios/tests/insurance-quote.test.ts",
-			why: "A guard built with a combinator rejects where a plain one throws, and the rejections the library drops are unhandled. The harness observes every promise of a definition, so no walkthrough can show them: the test counts them on a bare machine.",
+			why: "A guard that fails inside a combinator must be reported like a plain one and leave no unhandled rejection behind. The harness watches every promise of a definition itself, so no walkthrough can assert that: the test counts the rejections on a bare machine.",
 		},
 	],
 });

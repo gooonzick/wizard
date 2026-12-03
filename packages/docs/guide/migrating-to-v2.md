@@ -1,15 +1,16 @@
 ---
 title: Migrating to 2.0
-description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, and a validation or a navigation no longer acts on data or a step that has changed under it.
+description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, and guards, progress and step statuses agree with each other on a finished wizard.
 ---
 
 # Migrating to 2.0
 
-WizardKit 2.0 changes three things:
+WizardKit 2.0 changes four things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
 - In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
 - In every package, a validation writes its answer only while the answer is still about the step and the question at hand, a validator that throws shows in the validation state, and a navigation or a submit is dropped when the data changes while it is being decided. See [Validation and data that changes](#validation-and-data-that-changes).
+- In every package, a guard or a resolver that fails while the wizard only describes its state is reported once and never as an unhandled rejection, guard combinators stay synchronous, a completed wizard reports 100% with its closed steps skipped, and `validateAll({ updateStatuses: true })` takes its marks off again. See [Guards, progress and step statuses](#guards-progress-and-step-statuses).
 
 ## What changed
 
@@ -284,3 +285,87 @@ The guide already said that a `validate()` superseded by `reset()`, `cancel()` o
 In 2.0 it resolves the documented result in every case, also after `destroy()`. Nothing is written and nothing is reported, as before. The bindings' `validate()` resolves nothing and is not affected.
 
 **What to change:** nothing, unless you read the validator's own answer from a call you had superseded on purpose. Call the validator yourself for that.
+
+## Guards, progress and step statuses
+
+These changes are in `@wizardkit/core` and reach every binding.
+
+### A guard or a resolver that fails outside a navigation
+
+The wizard calls the `next` transition of the current step, and the `enabled` guard of the step it leads to, when its state is read: it needs them for `progress.isLastStep`. It cannot wait for a promise there. In 1.x it dropped the promise, and one that rejected was an **unhandled rejection** every time the state was read after a change, which in a binding is on every keystroke: a Node process exits on those, and an error tracker fills up. An `async` resolver or guard that could fail was enough, and so was any guard built with `andGuards` / `orGuards` / `notGuard`, because those were always asynchronous.
+
+In 2.0:
+
+- Such a promise is never an unhandled rejection.
+- A failure found there, by a throw or by a rejection, is reported through `onError` (plugins: phase `"transition"`) **once for the step and the data it failed for**. In 1.x a callback that threw was reported once per state change, so a validation verdict or a status written on the same step reported it again; a rejection was not reported at all.
+- A rejection that arrives when the wizard is no longer in that state (another step, other data, after `reset()` / `cancel()` / `restore()` / `destroy()`) is dropped.
+- The transition and the guard are called once for a step and the data it holds, not once per state change. A `goTo()` that validates a step before it leaves it no longer asks that step's resolver once more, and no longer reports its failure during a move that goes through.
+
+The navigation that needs the answer still asks again and reports its own failure: `machine.goNext()` rejects, a binding's `goNext()` resolves `false`, and `onError` is called. A binding's navigation slice still computes `canGoNext`, `isLastStep` and `availableSteps` in the background and reports what fails there.
+
+**What to change:**
+
+- Remove `.catch(() => {})` wrappers, `process.on("unhandledRejection")` filters and "never reject, always throw synchronously" rules that you added for this.
+- If you count `onError` calls: an `async` resolver or guard that rejects for the state the wizard is in is now reported by a bare `WizardMachine` whose snapshot you read, where it was reported by nothing before. In a binding it is reported once by the machine in addition to the report of the navigation slice.
+- Keep resolvers and guards free of side effects. They were always called more often than the user navigates; see [When the wizard asks on its own](./core-concepts.md#when-the-wizard-asks-on-its-own).
+
+### `andGuards`, `orGuards` and `notGuard` are as synchronous as their parts
+
+In 1.x the three combinators returned an `async` function whatever their parts were. A wizard guarded with them was an asynchronous graph: `progress.isLastStep` was `false` on a last step where the same guard written as one function gave `true`, and a guard that threw inside a combinator rejected.
+
+In 2.0 a combined guard returns a boolean while every guard it asks returns one, and a promise from the first guard on that returns a promise. The guards are asked in order and no further than the one that decides, as before. The type is unchanged (`StepGuard<T>`, which returns `boolean | Promise<boolean>`).
+
+```ts
+const wantsInvoice = andGuards(isBusiness, (data) => data.needsInvoice);
+
+wantsInvoice(data, ctx); // 1.x: Promise<boolean>   2.0: boolean
+await wantsInvoice(data, ctx); // boolean in both
+```
+
+**What to change:**
+
+- If you call a combined guard yourself and use `.then()` on the result, `await` it instead, or call `evaluateGuard(guard, data, ctx)`, which always returns a promise. TypeScript already refused `.then()` on a `StepGuard` result.
+- `progress.isLastStep` (and the `canGoNext` / `isLastStep` a binding shows before its background computation has answered) can now be `true` on a step whose way forward is closed by combinator guards. If you worked around the `false`, for example with a button label of your own, you can remove that.
+- A guard that throws inside a combinator of plain functions now throws. Inside the wizard nothing changes for you: it is reported the same way.
+
+### A completed wizard reports 100%, and the steps its last answers close are skipped
+
+In 1.x completing the wizard marked the last step `"completed"` and left everything else as the last navigation had left it:
+
+- the function `enabled` guards were not asked about the final answers, so a step that the last answer closed stayed `"pristine"` and counted: a finished survey showed 91%, while `getAvailableSteps()` no longer listed the step;
+- `progress.percentage` was `completedSteps / enabledSteps`, so a wizard that ended early, jumped over steps with `goTo()` or left a step with Back completed below 100%, against the documentation.
+
+In 2.0:
+
+- Completing asks the function guards once more, before `definition.onComplete` runs, and applies the answers in the state change that announces the completion: a step whose guard says no is `"skipped"`, a `"skipped"` step whose guard says yes is `"pristine"`. A guard that fails there never fails the completion; it is reported once (phase `"transition"`).
+- `progress.percentage` is `100` on a completed wizard. The other fields stay truthful: `completedSteps` counts the steps whose status is `"completed"` and is not raised to `enabledSteps`, and a step that was jumped over or left with Back keeps `"pristine"` / `"visited"`.
+
+`percentage` can still be `100` before completion (every enabled step completed while the user is back on one of them). `isCompleted` is what says the wizard is finished.
+
+**What to change:**
+
+- Remove code that forced a progress bar to 100% on `isCompleted`, and `setStepStatus(step, "completed")` calls made on completion for that purpose.
+- If you derived "every step was completed" from `percentage === 100`, compare `completedSteps` with `enabledSteps`.
+- A wizard with function guards now asks them once more on completion, before `onComplete`. A change of the data while they answer drops the `submit()` / `goNext()`, like a change during the validator does.
+
+### `clearHistory()` keeps disabled steps skipped
+
+In 1.x `clearHistory()` reset every status to `"pristine"` (or `"active"`, or `"skipped"` for a static `enabled: false`) and did not ask the function guards: a step whose guard says no counted in the progress until the next navigation.
+
+In 2.0 such a step stays `"skipped"` in the state change of the call, and the function guards are asked again with the current data right after, as after `reset()`. A second `onStateChange` follows only if an answer differs from what the statuses said.
+
+**What to change:** nothing, unless you counted on exactly one `onStateChange` per `clearHistory()` in a wizard with function guards whose data changed since the last navigation.
+
+### `validateAll({ updateStatuses: true })` takes its marks off again
+
+In 1.x the option only ever added `"error"` marks. A step that a later call found valid kept its mark until the user entered it, and so did a step that was no longer validated because its guard had turned false: a review page showed red steps under a summary that said everything was valid.
+
+In 2.0 a call with `updateStatuses: true` also takes off the marks that an earlier such call put on steps that are valid or disabled now, and gives each step back the status its mark replaced: `"completed"`, `"visited"`, `"pristine"`, and `"active"` or `"completed"` for the current step. A step that is disabled now becomes `"skipped"` at once; a step that was `"skipped"` when it was marked and is enabled now becomes `"pristine"`. `validate()` on the current step takes such a mark off the same way.
+
+Only the marks of `validateAll` itself are taken off. An `"error"` from a refused `goNext()` / `goTo()` / `submit()`, one you set with `setStepStatus()`, and one that came with a `restore()`d state stay. See [Validating All Steps](./core-concepts.md#validating-all-steps).
+
+**What to change:**
+
+- Remove code that cleared the marks by hand after a valid run (`setStepStatus()` in a loop, a walk through the steps).
+- If you want a mark to stay whatever the next run finds, set it with `setStepStatus(stepId, "error")`: that mark is yours.
+- A run that finds nothing to mark and nothing to take off still emits no `onStateChange`; a run that takes marks off emits one, where in 1.x a valid run emitted none.

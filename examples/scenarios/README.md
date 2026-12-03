@@ -139,8 +139,8 @@ Rules:
 - React runs every walkthrough a second time under StrictMode, where the wizard is built twice. Do not assert what happens while a wizard is built or destroyed: how often a hook of the **initial** step ran, how often a plugin saw `onInit` or `destroy`. Do not make a service the initial step calls fail "on the second call". Counts of what an action triggers are the same in both modes.
 - Under StrictMode every plugin but the one registered last gets `onInit`, `onInit`, `destroy`, and a persistence plugin in that place stops saving (FINDING-29). Until that is fixed, a scenario with more than one plugin that wants its walkthroughs to pass under StrictMode registers its stateful plugin **last**. This is a workaround for a library bug, not a rule for applications, and not every scenario follows it: `onboarding-funnel` registers the persistence plugin first on purpose, because the analytics plugin has to hear what it restores, and marks the step where StrictMode loses the draft with `runners: ["react-strict"]` (`onboarding-funnel / resumed-session`).
 - Counts of what an action triggers are not the same headless and in a runner when the action is a `fill` of several fields. Headless the fields are written back to back in one task; a runner types them one after another, a task each. A side effect that is debounced or deferred (the persistence plugin with `debounceMs: 0`, a save per change) therefore happens once headless and once per field in a runner. A walkthrough that lists the requests a service received fills one field per step.
-- A guard and a transition resolver are called more often than the user navigates. The machine calls them to compute `progress`, on every read of its snapshot after a change, and the bindings call them in the background after every change to derive `canGoNext`, `isLastStep` and `availableSteps`. Keep them free of side effects and do not count their calls. A service they ask can be counted once it remembers its answers and joins a question that is still open (`loan-application`: `fixture.scored` holds one entry per distinct application in every environment).
-- A resolver or a guard that fails throws synchronously, and none of them returns a promise that rejects: the machine drops that promise, and an application gets an unhandled rejection on every state change (FINDING-5). This is a rule for the scenario as an example of application code, and **no walkthrough checks it**: `trackWork()` attaches a handler to every promise a function of the definition returns, so inside the harness the dropped promise is handled and the console stays quiet. The same holds for a guard: `andGuards`, `orGuards` and `notGuard` return `async` functions, so a guard that throws inside a combinator rejects whatever it does. A scenario that has such a resolver or guard on purpose pins it with a dedicated test on a bare `WizardMachine`, built from `scenario.create()` without the harness, that records the `unhandledRejection` events with their reasons (`tests/payment-confirmation.test.ts` for a resolver, `tests/insurance-quote.test.ts` for a guard built with `andGuards`). The rejections come from the synchronous progress calculation, which runs when the snapshot is read after a change: the same test on a machine whose snapshot nobody reads finds none.
+- A guard and a transition resolver are called more often than the user navigates. The machine calls the resolver of the current step, and the guard of the step it leads to, to compute `progress.isLastStep`: once for a step and the data it holds, when its snapshot is first read in that state (not again after a write that changed neither, such as a validation verdict or a status). The bindings call them in the background after every change to derive `canGoNext`, `isLastStep` and `availableSteps`. Keep them free of side effects and do not count their calls. A service they ask can be counted once it remembers its answers and joins a question that is still open (`loan-application`: `fixture.scored` holds one entry per distinct application in every environment).
+- A resolver or a guard may fail either way, by throwing or by returning a promise that rejects. The machine reports both through `onError`, once for the step and the data it found the failure with when it computed `progress`, and never leaves the promise as an unhandled rejection (that was FINDING-5). A guard built with `andGuards`, `orGuards` or `notGuard` is as synchronous as its parts: built from plain functions it answers, and throws, at once. **No walkthrough checks "no unhandled rejection"**: `trackWork()` attaches a handler to every promise a function of the definition returns, so inside the harness a promise the library dropped would be handled anyway and the console would stay quiet. A scenario that has a failing resolver or guard on purpose asserts it with a dedicated test on a bare `WizardMachine`, built from `scenario.create()` without the harness, that records the `unhandledRejection` events with their reasons (`tests/payment-confirmation.test.ts` for an async resolver, `tests/insurance-quote.test.ts` for a guard built with `andGuards`).
 - One field may be listed on two steps: the registry only refuses a duplicate within one step. That is the way to let a walkthrough change, on the current step, the answer the guard of that very step reads (`addNamedDriver` in `insurance-quote`).
 
 ### While a scenario is not registered yet
@@ -362,7 +362,7 @@ Once the wizard is idle, an expectation that does not hold yet is still polled u
 
 An expectation states at least one thing that can be checked where it runs. A step with nothing but `history` and `events` would pass in every runner without having looked at anything, so the interpreter refuses it there. State something both environments can see next to it, or restrict the walkthrough.
 
-`events` is read on every poll, and reading the machine's snapshot can itself report an error: a resolver or a guard of the current step that throws is recorded by the progress calculation and reported through `onError` once per state version. A later read then holds one `error:<Name>` more than the first. Do not assert `events` on a step whose current step has a resolver or a guard that throws.
+`events` is read on every poll, and reading the machine's snapshot can itself report an error: a resolver of the current step, or the guard of the step it leads to, that fails is found by the progress calculation and reported through `onError`, a moment after the read, once for that step and data. The first read of a new state may therefore hold one `error:<Name>` less than a later one; after that no read reports anything until the step or the data changes. Do not assert `events` on the step that brings the wizard into such a state (a `fill` the resolver fails for, the move that arrives on the step).
 
 `navigation.isLastStep` is not `isLastStep`. The first is what the binding derives, asynchronously, by resolving the next step. The second is the synchronous flag of the machine that picks the primary button. On a graph with an async resolver they differ, and a scenario about that asserts both.
 
@@ -477,16 +477,16 @@ For each of these the walkthrough states the condition it waits for, and the int
 
 `trackWork()` wraps every function of the definition. A wrapper calls the original with the same receiver and arguments, returns the very value it returned and throws what it threw, and a step or a lazy implementation keeps its prototype (`tests/runner-controller.test.ts` compares a bare and a watched definition case by case). Two things are not as in an application, and an author must know both:
 
-- **It attaches a handler to every thenable a function of the definition returns**, whatever the function: a hook, a validator, a guard, a resolver, a loader, `onComplete`, `onCancel`. A promise the library drops is therefore never an unhandled rejection inside a walkthrough, although it is one in an application. That hides FINDING-5 from every walkthrough (see the rules above), and it would hide any promise the library starts to drop **in the future**: no walkthrough can find such a regression. The only tests that can are on a bare `WizardMachine` (`tests/payment-confirmation.test.ts`, `tests/insurance-quote.test.ts`, and the library's own tests).
+- **It attaches a handler to every thenable a function of the definition returns**, whatever the function: a hook, a validator, a guard, a resolver, a loader, `onComplete`, `onCancel`. A promise the library dropped would therefore never be an unhandled rejection inside a walkthrough, although it would be one in an application. That hid FINDING-5 from every walkthrough until it was fixed, and it would hide any promise the library starts to drop **in the future**: no walkthrough can find such a regression. The only tests that can are on a bare `WizardMachine` (`tests/payment-confirmation.test.ts`, `tests/insurance-quote.test.ts`, and the library's own, `packages/core/tests/speculative-evaluation.test.ts`).
 - **A lazy step's `load()` returns a promise of the harness's making**, because the implementation it resolves with has to be the watched one. It settles the way the loader's promise does, one microtask later.
 
 These things differ between the environments while a wizard works. Leave them out of a shared expectation:
 
 - **The step during an `onEnter`.** While the `onEnter` of the step a navigation goes to is running, the machine is on that step already and a runner still shows the one before: a binding is told when the step has been entered. Do not assert `step`, `statuses`, `errors` or `isValid` at that moment.
-- **A gate in a guard or a resolver.** Both environments call the resolver of the **current** step, and the guard of the step it leads to, on their own: the machine's snapshot does, for `progress.isLastStep`, every time it is read after a change, and the headless driver reads the snapshot on every look. A resolver of the current step that waits at a held gate is therefore running in both (`busy: ["next:review"]` after the move that arrives on the review step, headless and in a runner). What only a runner runs is everything else: the binding also asks the guards of **all** steps in the background after every change, for `availableSteps`. A gate in the guard of a step that is not next keeps a runner busy (`busy: ["enabled:offer"]`) where headless nothing runs. Hold such a gate right before the action it is about, with `{ do: "hold", gate }`, not from the start with `options.hold`, and state `busy` for the environment you looked at in a test run of both.
+- **A gate in a guard or a resolver.** Both environments call the resolver of the **current** step, and the guard of the step it leads to, on their own: the machine's snapshot does, for `progress.isLastStep`, the first time it is read for a step and its data, and the headless driver reads the snapshot on every look. A resolver of the current step that waits at a held gate is therefore running in both (`busy: ["next:review"]` after the move that arrives on the review step, headless and in a runner). What only a runner runs is everything else: the binding also asks the guards of **all** steps in the background after every change, for `availableSteps`. A gate in the guard of a step that is not next keeps a runner busy (`busy: ["enabled:offer"]`) where headless nothing runs. Hold such a gate right before the action it is about, with `{ do: "hold", gate }`, not from the start with `options.hold`, and state `busy` for the environment you looked at in a test run of both.
 - **The banner of a throwing guard or resolver.** A runner shows that error as soon as the data it reads is typed. Headless it arrives a moment after the first look at a state in which the resolver throws (the look is what reports it), so the first expectation after a `fill` may or may not see it. Assert the banner after the `next` that is refused, where both agree.
-- **The banner after a move away from a step whose resolver throws.** A `goTo` or a `previous` that starts on such a step and goes through leaves a runner with the resolver's error in the banner: the binding read the snapshot once more on the old step while the move was under way. Headless the banner is empty. Assert no banner after any action that starts on a step whose resolver throws, unless the resolver is what refuses that action.
-- **The navigation slice while a guard or a resolver is waiting.** A binding derives the slice with one computation at a time, the vanilla runner starts one on every change and lets the latest win. While a computation waits at a gate the two show different `canGoPrevious` and `availableSteps`, and the bindings are the ones that are behind (FINDING-18). Assert the slice once the gate is open, or mark the step for the bindings (below).
+- **The banner after a move away from a step whose resolver throws.** It is empty in both environments: a `goTo` or a `previous` that starts on such a step and goes through reports nothing. The verdict such a move writes before it leaves the step changes neither the step nor the data, so the resolver is not asked about them again (`payment-confirmation / no-acquirer-for-the-card` asserts `banner: null` there). Until FINDING-5 was fixed a runner showed the resolver's error on the step the wizard had gone to.
+- **The navigation slice while a guard or a resolver is waiting.** A binding derives the slice with one computation at a time, the vanilla runner starts one on every change of what the slice depends on (the data, the step, the statuses, the history) and lets the latest win. While a computation waits at a gate the two show different `canGoPrevious` and `availableSteps`, and the bindings are the ones that are behind (FINDING-18). Assert the slice once the gate is open, or mark the step for the bindings (below).
 
 ### A page reload
 
@@ -596,24 +596,23 @@ A bug that needs two machines, a destroyed wizard, a core-only method, or that f
 ```ts
 import { expectKnownMismatch } from "@wizardkit/example-scenarios/testing"; // "../src/testing" in this package
 
-// FINDING-19. The guard of the guarantor step says no, and its status is
-// "skipped". After clearHistory() it is "pristine" and counts in the progress.
-it("FINDING-19: after clearHistory() a step that its guard disables counts in the progress", async () => {
-	const { machine } = await onReview();
-	// 1. The set-up, with plain assertions: they fail like any other.
-	expect(machine.getStepStatus("guarantor")).toBe("skipped");
-	machine.clearHistory();
+// FINDING-31. The plugin guide lists a plugin's `destroy` failure under the
+// errors a plugin's `onError` receives. When the whole machine is destroyed
+// no plugin receives it.
+it("FINDING-31: no plugin hears of a failing destroy when the machine is destroyed; the machine's onError does", async () => {
+	const { machine, fixture, reported } = mountReporterAndCrm();
 	await settled();
-	expect(await machine.canNavigateToStep("guarantor")).toBe(false);
+	// 1. The set-up, with plain assertions: they fail like any other.
+	expect(fixture.log).toEqual([]);
+	await machine.destroy();
+	await settled();
+	expect(reported).toEqual([crmError("destroy")]);
 
 	// 2. The one value the bug gets wrong.
-	expectKnownMismatch("FINDING-19: clearHistory() forgets which steps a function guard disables", {
-		expected: { guarantor: "skipped", enabledSteps: 4 },
-		observed: { guarantor: "pristine", enabledSteps: 5 }, // the exact wrong value, as the findings log records it
-		actual: {
-			guarantor: machine.getStepStatus("guarantor"),
-			enabledSteps: machine.snapshot.progress.enabledSteps,
-		},
+	expectKnownMismatch("FINDING-31: a destroy() failure during machine.destroy() reaches no plugin's onError", {
+		expected: [destroyFailure],
+		observed: [], // the exact wrong value, as the findings log records it
+		actual: fixture.log,
 	});
 });
 ```

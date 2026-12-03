@@ -1100,6 +1100,30 @@ const validateEverything: FiftyStepsWalkthrough = {
 				fixture: { loads: once(LAZY_ASKED_BY_DEFAULT) },
 			},
 		},
+		{ do: "fill", data: answer("q01") },
+		{
+			// A second run takes the mark off the one question that is
+			// answered now, and gives it back what it had: it is the step the
+			// user is on. The 44 others keep theirs.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				summary: {
+					valid: false,
+					invalidStepIds: ASKED_BY_DEFAULT.filter((id) => id !== "q01"),
+					firstInvalidStepId: "q02",
+				},
+				statuses: {
+					q01: "active",
+					q02: "error",
+					q22: "skipped",
+					q50: "error",
+				},
+				progress: 0,
+				// Nothing is fetched twice.
+				fixture: { loads: once(LAZY_ASKED_BY_DEFAULT) },
+			},
+		},
 		{
 			do: "reset",
 			to: "answered",
@@ -1134,6 +1158,20 @@ const validateEverything: FiftyStepsWalkthrough = {
 				fixture: { loads: once(LAZY_IDS) },
 			},
 		},
+		{ do: "fill", data: answer("q24") },
+		{
+			// Answered again: the next run takes the mark off, and the
+			// question is the active one as before.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				step: "q24",
+				summary: { valid: true, invalidStepIds: [], firstInvalidStepId: null },
+				statuses: { q01: "visited", q23: "pristine", q24: "active" },
+				isValid: true,
+				errors: [],
+			},
+		},
 	],
 };
 
@@ -1146,6 +1184,7 @@ const validateAllFailedChunk: FiftyStepsWalkthrough = {
 		{ do: "reset", to: "answered", expect: { step: "q01", data: ANSWERS } },
 		{
 			do: "validateAll",
+			updateStatuses: true,
 			expect: {
 				summary: {
 					valid: false,
@@ -1154,14 +1193,20 @@ const validateAllFailedChunk: FiftyStepsWalkthrough = {
 				},
 				banner: null,
 				isLoadingStep: false,
+				// The mark is all anybody is told.
+				statuses: { q01: "active", q29: "pristine", q30: "error" },
 				fixture: { loads: once(LAZY_IDS) },
 			},
 		},
 		{
+			// The second run fetches the chunk again, finds the answer valid
+			// and takes the mark off: the question is one nobody has been on.
 			do: "validateAll",
+			updateStatuses: true,
 			expect: {
 				summary: { valid: true, invalidStepIds: [] },
 				banner: null,
+				statuses: { q01: "active", q29: "pristine", q30: "pristine" },
 				fixture: { loads: { ...once(LAZY_IDS), q30: 2 } },
 			},
 		},

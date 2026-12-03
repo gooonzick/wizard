@@ -156,14 +156,34 @@ Derived progress information, recomputed on every `onStateChange`.
 interface WizardProgress {
   totalSteps: number; // all steps in the definition
   enabledSteps: number; // steps not currently skipped (function guards refreshed at navigation time)
-  completedSteps: number; // steps with status "completed"
+  completedSteps: number; // enabled steps with status "completed"
   currentStepIndex: number; // 0-based index among enabled steps (-1 if current step is skipped)
   enabledStepIds: StepId[]; // ordered list of enabled step ids
-  percentage: number; // 0–100, completedSteps / enabledSteps * 100, rounded (100 once completed)
+  percentage: number; // 0–100: completedSteps / enabledSteps * 100, rounded; 100 on a completed wizard
   isFirstStep: boolean; // currentStepId === definition.initialStepId
-  isLastStep: boolean; // no resolvable next step (navigation-graph based)
+  isLastStep: boolean; // no next step, as far as it can be told without waiting
 }
 ```
+
+**On a completed wizard** (`isCompleted: true`):
+
+| Field | Meaning |
+| --- | --- |
+| `percentage` | `100`, whatever the counts say. A wizard can complete without every enabled step being `"completed"`: it ended early on a step with no next step, a `goTo()` jumped over steps, or a step was left with Back or a jump. |
+| `completedSteps` | The enabled steps whose status is `"completed"`: the steps left with `goNext()` and the step the wizard completed on. Not raised to `enabledSteps`. |
+| `enabledStepIds`, `enabledSteps` | The steps that are not `"skipped"`. Completing asks the function `enabled` guards about the final data, in the state change that announces the completion, so a step the last answers close is not among them. |
+| `currentStepIndex` | The index of the step the wizard completed on, among the enabled steps. |
+| `totalSteps`, `isFirstStep`, `isLastStep` | As before completion. |
+
+Before completion `percentage` is `completedSteps / enabledSteps` (`0` when no step is enabled). It can be `100` on a wizard that is not finished: every enabled step is `"completed"` while the user is back on one of them. `isCompleted` says that the wizard is finished; `percentage === 100` does not.
+
+**`isLastStep` and what computing it calls.** `isLastStep` is `true` only when the way forward from the current step ends, as far as that can be told synchronously: it is `false` when the `next` transition or the guard of the step it leads to returns a promise or fails (use `await getNextStepId()` for the answer). To find out, the machine calls that transition and that guard itself when the snapshot is read:
+
+- **once for a step and the data object it holds**. A later read, and a state change that touched neither (a validation verdict, a step status, the completion), calls nothing again;
+- **a failure is reported, once**. A callback that throws, and a promise that rejects, go to `onError` (plugins: phase `"transition"`) a moment after the read, once for that step and data, and never surface as an unhandled rejection. A rejection that arrives when the wizard has left that state (another step, other data, `reset()` / `cancel()` / `restore()` / `destroy()`) is dropped;
+- the navigation that needs the answer asks again and reports its own failure (`goNext()` rejects).
+
+A binding's navigation slice asks separately, in the background, and reports what fails there through the same `onError`.
 
 ### `ValidationResult`
 
@@ -426,7 +446,9 @@ const isEnabled = await evaluateGuard(step.enabled, data, context);
 
 ### `andGuards(...guards)`
 
-Combine guards with AND logic.
+Combine guards with AND logic. The guards are asked in order; the first that says no decides and the rest is not asked.
+
+The result is **as synchronous as its parts**, and the same holds for `orGuards` and `notGuard`: it returns a boolean while every guard it asks returns one, and a promise from the first guard on that returns a promise. Built from plain functions it keeps the graph synchronous (`progress.isLastStep` can decide), and a guard that throws inside it throws; behind an asynchronous guard it rejects. Its type is `StepGuard<T>` (`boolean | Promise<boolean>`): `await` it, or use `evaluateGuard()`, when you call it yourself.
 
 ```ts
 const isPremium = (d) => d.plan === "premium";
@@ -437,7 +459,7 @@ enabled: andGuards(isPremium, hasAccess);
 
 ### `orGuards(...guards)`
 
-Combine guards with OR logic.
+Combine guards with OR logic. The guards are asked in order; the first that says yes decides. Synchronous while its parts are, see [`andGuards`](#andguards-guards).
 
 ```ts
 const isPremium = (d) => d.plan === "premium";
@@ -448,7 +470,7 @@ enabled: orGuards(isPremium, isAdmin);
 
 ### `notGuard(guard)`
 
-Negate a guard.
+Negate a guard. Synchronous when the guard is, see [`andGuards`](#andguards-guards).
 
 ```ts
 const isBeta = (d) => d.beta === true;
@@ -516,7 +538,9 @@ class WizardMachine<T> {
   /**
    * Validates the current step and writes the verdict (isValid,
    * validationErrors). A passing result also clears an "error" status on the
-   * current step. A validator that throws is reported to onError and resolves,
+   * current step: it becomes "active", or, for a mark of
+   * validateAll({ updateStatuses: true }), the status that mark replaced.
+   * A validator that throws is reported to onError and resolves,
    * and writes, { valid: false, errors: { general: "Validation error occurred" } }.
    * Takes no lock. Its answer is written only while it is the latest
    * validation of the step the wizard is on: after a newer validation started,
@@ -526,7 +550,12 @@ class WizardMachine<T> {
    * error occurred" } } whatever its validator answers.
    */
   validate(): Promise<ValidationResult>;
-  // Validate ALL enabled steps without navigating (dry-run by default).
+  /**
+   * Validates ALL enabled steps without navigating (a dry run by default).
+   * With updateStatuses: true every invalid step is marked "error", and a
+   * mark an earlier such call put on a step that is valid now, or disabled
+   * now, is taken off again. See "The marks of validateAll" below.
+   */
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
   /**
@@ -564,6 +593,14 @@ class WizardMachine<T> {
   goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
   /** @deprecated Use goTo(stepId) instead */
   goToStep(stepId: StepId): Promise<void>;
+  /**
+   * Clears the history to the current step and resets the step statuses to
+   * their initial values: "active" for the current step, "skipped" for a
+   * disabled step, "pristine" otherwise. A step whose function guard had
+   * closed it stays "skipped" in the one state change of the call; the
+   * function guards are then asked again with the current data, as after
+   * reset(), and a second state change follows only if an answer differs.
+   */
   clearHistory(): void;
 
   // Reset / Cancel
@@ -586,6 +623,7 @@ class WizardMachine<T> {
 
   // Step Status
   getStepStatus(stepId: StepId): StepStatus;
+  /** A status set here is yours: validateAll() never takes an "error" off that was set with it. */
   setStepStatus(stepId: StepId, status: StepStatus): void;
 
   // Query
@@ -622,6 +660,16 @@ class WizardMachine<T> {
 - **Reads keep answering** with the state the wizard was destroyed in: `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`, `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()`, `canNavigateToStep()`. `isBusy` is `false`.
 
 See [Reset, cancel and destroy while the wizard is working](../defining-wizards.md#reset-cancel-and-destroy-while-the-wizard-is-working).
+
+### The marks of `validateAll`
+
+`validateAll({ updateStatuses: true })` writes the statuses in one state change (none when there is nothing to mark and nothing to take off) and never writes `isValid` or `validationErrors`:
+
+- **every invalid step is marked `"error"`**, and the status the mark replaces is remembered;
+- **a mark of an earlier run is taken off** when this run finds the step valid, or does not validate it because its `enabled` guard says no. The step gets back the status the mark replaced: `"completed"` (the progress returns with it), `"visited"`, `"pristine"`, and for the current step `"active"` or `"completed"`. Where the run knows what the guard says now, it applies it as a navigation would: a step that is disabled is `"skipped"` (never the current step), and a step whose mark replaced `"skipped"` and that is enabled is `"pristine"`;
+- **only its own marks.** An `"error"` from a refused `goNext()` / `goTo()` / `submit()`, from `setStepStatus()`, or from a `restore()`d state stays. A mark stops being `validateAll`'s as soon as anything else writes the status of the step (the wizard enters or leaves it, a guard refresh skips it, `setStepStatus()`), and `reset()`, `restore()` and `clearHistory()` forget the marks;
+- `validate()` on the current step takes a mark of `validateAll` off the same way, giving the step back what it had;
+- a run that `reset()` / `cancel()` / `restore()` / `destroy()` superseded writes nothing.
 
 ### Validation and outdated operations
 

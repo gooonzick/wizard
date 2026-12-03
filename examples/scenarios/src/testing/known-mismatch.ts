@@ -23,13 +23,10 @@ const FINDING = /^FINDING-\d+(: \S.*)?$/;
  * gets wrong to this function, with the value it should be and the exact
  * wrong value that was recorded:
  *
- *     expectKnownMismatch("FINDING-19: clearHistory() forgets which steps a function guard disables", {
- *       expected: { guarantor: "skipped", enabledSteps: 4 },
- *       observed: { guarantor: "pristine", enabledSteps: 5 },
- *       actual: {
- *         guarantor: machine.getStepStatus("guarantor"),
- *         enabledSteps: machine.snapshot.progress.enabledSteps,
- *       },
+ *     expectKnownMismatch("FINDING-31: a destroy() failure during machine.destroy() reaches no plugin's onError", {
+ *       expected: [destroyFailure],
+ *       observed: [],
+ *       actual: fixture.log,
  *     });
  *
  * It passes only while `actual` is the recorded wrong value. Once the

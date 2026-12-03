@@ -162,6 +162,36 @@ type PrepareResult =
 	| { status: "stale" }
 	| { status: "failed"; error: WizardStepLoadError };
 
+/**
+ * What the wizard found out, without waiting, about the way forward from one
+ * step with one data object (`resolveNextStepSync`). Kept until the wizard
+ * is on another step or holds other data: a guard and a transition are
+ * functions of the data, so the answer cannot have changed.
+ */
+interface ForwardPeek<T> {
+	/** The step the peek started from. */
+	readonly stepId: StepId;
+	/** The data object the guards and the transition were handed. */
+	readonly data: T;
+	readonly resolution: SyncResolution;
+}
+
+/** The answers of one asking of every `enabled` guard (`askGuards`). */
+interface GuardAnswers {
+	/** The steps that have an `enabled` guard, in definition order. */
+	readonly stepIds: readonly StepId[];
+	/** What each guard answered, or how it failed. Same order. */
+	readonly results: readonly PromiseSettledResult<boolean>[];
+}
+
+/** What a guard refresh did (`refreshGuardStatuses`). */
+interface GuardRefresh {
+	/** At least one status changed (written without a notification). */
+	readonly written: boolean;
+	/** The first guard that threw or rejected, for the caller to report. */
+	readonly failure?: { readonly error: unknown };
+}
+
 /** Shared synchronous `ready` result: the no-load fast path allocates nothing. */
 const PREPARE_READY: PrepareResult = Object.freeze({ status: "ready" });
 
@@ -265,12 +295,24 @@ export class WizardMachine<T extends WizardData> {
 	private cachedProgress: WizardProgress | null = null;
 	private cachedProgressVersion = -1;
 	/**
-	 * FIX F2: first error thrown by a user callback (guard/branch/resolver) during
-	 * a synchronous progress computation. Reporting is deferred out of the snapshot
-	 * call stack and deduped per `stateVersion` (see `computeProgress`).
+	 * The latest peek at the way forward (`peekNextStep`), for
+	 * `progress.isLastStep`. One per step and data: reading the snapshot again
+	 * after a write that changed neither (a validation verdict, a status)
+	 * calls no guard and no resolver a second time, and a failure found by
+	 * the peek is reported once.
 	 */
-	private pendingProgressError: unknown = undefined;
-	private reportedProgressErrorVersion = -1;
+	private forwardPeek: ForwardPeek<T> | undefined;
+	/**
+	 * The `"error"` marks `validateAll({ updateStatuses: true })` put on
+	 * steps, each with the status it replaced. A mark is in here only while it
+	 * is that call's own: any other write of the step's status takes it out
+	 * (the `state` setter for a status that is no longer `"error"`,
+	 * `setStepStatusInternal` for a mark somebody else renews), and so do
+	 * `reset()`, `restore()` and `clearHistory()`. The next
+	 * `validateAll({ updateStatuses: true })` takes off the marks that are
+	 * still here and no longer hold.
+	 */
+	private errorMarks = new Map<StepId, StepStatus>();
 	/**
 	 * Counts the changes of the wizard data: bumped by every `updateField` /
 	 * `updateData` / `setData` that changes at least one top-level field (what
@@ -304,8 +346,9 @@ export class WizardMachine<T extends WizardData> {
 	 */
 	private hasFunctionGuards: boolean;
 	/**
-	 * Bumped by every `refreshGuardStatuses()` call; only the latest refresh
-	 * may write, so a slow earlier refresh (e.g. the constructor's) can never
+	 * Bumped by every `refreshGuardStatuses()` call, and by a completion that
+	 * applies the answers it asked for itself; only the latest refresh may
+	 * write, so a slow earlier refresh (e.g. the constructor's) can never
 	 * overwrite the result of a later navigation's refresh.
 	 */
 	private guardRefreshSeq = 0;
@@ -457,6 +500,15 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	private set state(next: InternalState<T>) {
+		// A mark of validateAll() that something else has replaced is no longer
+		// its own (see `errorMarks`).
+		if (this.errorMarks.size > 0) {
+			for (const stepId of this.errorMarks.keys()) {
+				if (next.stepStatuses[stepId] !== "error") {
+					this.errorMarks.delete(stepId);
+				}
+			}
+		}
 		this._state = next;
 		this.stateVersion++;
 	}
@@ -538,7 +590,7 @@ export class WizardMachine<T extends WizardData> {
 			}
 			// Recompute "skipped" for function `enabled` guards against the initial
 			// data (constructor and reset re-entry). Folded into the notify below.
-			let guardRefresh: { error: unknown } | undefined;
+			let guardRefresh: GuardRefresh | undefined;
 			if (this.hasFunctionGuards) {
 				guardRefresh = await this.refreshGuardStatuses(
 					() => this.generation !== gen,
@@ -550,8 +602,8 @@ export class WizardMachine<T extends WizardData> {
 			// FIX 7: emit a state change after the awaited onEnter so async onEnter
 			// side effects reach subscribers (harmless when there are none yet).
 			this.notifyStateChange();
-			if (guardRefresh) {
-				this.handleError(guardRefresh.error, "transition");
+			if (guardRefresh?.failure) {
+				this.handleError(guardRefresh.failure.error, "transition");
 			}
 		} catch (error) {
 			// The entry of a session that is over (reset / cancel / restore /
@@ -598,7 +650,14 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Gets the current state snapshot
+	 * Gets the current state snapshot.
+	 *
+	 * Reading it computes `progress`, and for `progress.isLastStep` the wizard
+	 * calls the `next` transition of the current step and the `enabled` guard
+	 * of the step it leads to, once for a step and the data object it holds
+	 * (see `WizardProgress`). Never throws for what they do: a callback that
+	 * throws, or returns a promise that rejects, is reported through `onError`
+	 * a moment later, once.
 	 */
 	get snapshot(): WizardState<T> {
 		const snapshot = {
@@ -762,6 +821,9 @@ export class WizardMachine<T extends WizardData> {
 
 		// WIZ-013: loads of the superseded generation no longer drive the flag.
 		this.loadingStep = false;
+		// The statuses of the restored state are its own: an "error" among them
+		// is no mark of a validateAll() of this session.
+		this.errorMarks.clear();
 		this.stepHistory = [...serializedState.history];
 		this.visitedSteps = new Set([
 			...serializedState.visitedSteps,
@@ -980,8 +1042,9 @@ export class WizardMachine<T extends WizardData> {
 	/**
 	 * Validates the current step and writes the verdict into the state
 	 * (`isValid`, `validationErrors`; a passing validation also clears an
-	 * `"error"` status of the step). Resolves the verdict; it does not reject
-	 * for an invalid step.
+	 * `"error"` status of the step: it becomes `"active"`, or, when the mark
+	 * was put by `validateAll({ updateStatuses: true })`, the status that mark
+	 * replaced). Resolves the verdict; it does not reject for an invalid step.
 	 *
 	 * **A validator that throws** is a failed validation: the exception goes
 	 * to `onError` (phase `"validation"`), and the call resolves, and writes,
@@ -1137,8 +1200,11 @@ export class WizardMachine<T extends WizardData> {
 		}
 
 		// A passing validation clears a stale "error" status on the current
-		// step (set by a failed goNext/goTo/submit). Folded into the SAME state
-		// write so validate() still emits exactly one onStateChange.
+		// step: one set by a failed goNext/goTo/submit becomes "active", a mark
+		// of validateAll({ updateStatuses: true }) gives way to the status it
+		// replaced (a step the user is back on may have been "completed").
+		// Folded into the SAME state write so validate() still emits exactly
+		// one onStateChange.
 		const currentId = this.state.currentStepId;
 		const clearError =
 			result.valid && this.state.stepStatuses[currentId] === "error";
@@ -1147,7 +1213,10 @@ export class WizardMachine<T extends WizardData> {
 			isValid: result.valid,
 			validationErrors: result.errors,
 			stepStatuses: clearError
-				? { ...this.state.stepStatuses, [currentId]: "active" }
+				? {
+						...this.state.stepStatuses,
+						[currentId]: this.errorMarks.get(currentId) ?? "active",
+					}
 				: this.state.stepStatuses,
 		};
 
@@ -1211,9 +1280,32 @@ export class WizardMachine<T extends WizardData> {
 	 *
 	 * By default this does NOT mutate stepStatuses, isValid, or validationErrors,
 	 * does NOT fire onValidation/onStateChange, and is FULLY ISOLATED from plugins
-	 * (no plugin hook — including onError — is dispatched). With
-	 * `updateStatuses: true`, invalid steps are marked "error" in a single state
-	 * write that emits exactly one onStateChange.
+	 * (no plugin hook — including onError — is dispatched).
+	 *
+	 * With `updateStatuses: true` the `"error"` marks follow the run, in a
+	 * single state write that emits exactly one onStateChange (no write and no
+	 * emit when there is nothing to mark and nothing to take off):
+	 *
+	 * - every invalid step is marked `"error"`;
+	 * - a mark that an earlier `validateAll({ updateStatuses: true })` put on a
+	 *   step is **taken off** when this run finds the step valid, or does not
+	 *   validate it because its `enabled` guard now says no. The step gets
+	 *   back the status the mark replaced: `"completed"` for a step that had
+	 *   been completed (the progress returns with it), `"visited"`,
+	 *   `"pristine"` for a step nobody has been on, `"active"` for the current
+	 *   step. Where this run knows better it says so, as a navigation would: a
+	 *   step that is disabled now becomes `"skipped"` (never the current
+	 *   step), and a step that was `"skipped"` under the mark and is enabled
+	 *   now becomes `"pristine"`;
+	 * - only its own marks: an `"error"` that a refused `goNext()` / `goTo()` /
+	 *   `submit()` or `setStepStatus()` put (or renewed) on a step stays, and
+	 *   so does one that came with a `restore()`d state. A mark stops being its
+	 *   own as soon as anything else writes the status of the step (entering
+	 *   or leaving it, a guard refresh, `validate()`, `setStepStatus()`), and
+	 *   on `reset()`, `restore()` and `clearHistory()`.
+	 *
+	 * `isValid` and `validationErrors` are never written, with or without the
+	 * option.
 	 *
 	 * Lazy steps (WIZ-013) are loaded in the background (no `isLoadingStep`,
 	 * no `onError`); a failed load marks that step invalid with `errors._error`.
@@ -1244,6 +1336,8 @@ export class WizardMachine<T extends WizardData> {
 
 		const steps: StepValidationSummary[] = [];
 		const invalidStepIds: StepId[] = [];
+		// The steps this run validated, and so found enabled.
+		const validatedIds = new Set<StepId>();
 		const toErrorResult = (error: unknown): ValidationResult => ({
 			valid: false,
 			errors: {
@@ -1309,17 +1403,34 @@ export class WizardMachine<T extends WizardData> {
 			}
 
 			steps.push({ stepId, valid: result.valid, errors: result.errors });
+			validatedIds.add(stepId);
 			if (!result.valid) {
 				invalidStepIds.push(stepId);
 			}
 		}
 
-		// Optionally persist "error" on invalid steps in a SINGLE state write.
+		// Optionally bring the "error" marks in line with this run, in a SINGLE
+		// state write: every invalid step is marked, and a mark an earlier run
+		// put on a step that this run found valid, or did not validate because
+		// its guard says no, is taken off again.
 		const superseded = this.generation !== gen || this.isDestroyed;
-		if (updateStatuses && invalidStepIds.length > 0 && !superseded) {
-			const nextStatuses = { ...this.state.stepStatuses };
+		const cleared =
+			updateStatuses && !superseded
+				? this.clearedErrorMarks(validatedIds, invalidStepIds)
+				: undefined;
+		if (
+			updateStatuses &&
+			!superseded &&
+			(invalidStepIds.length > 0 || cleared !== undefined)
+		) {
+			const nextStatuses = { ...this.state.stepStatuses, ...cleared };
 			for (const id of invalidStepIds) {
-				nextStatuses[id] = "error";
+				if (nextStatuses[id] !== "error") {
+					// Remembered with the mark, to be given back by the run that
+					// takes it off.
+					this.errorMarks.set(id, nextStatuses[id]);
+					nextStatuses[id] = "error";
+				}
 			}
 			this.state = { ...this.state, stepStatuses: nextStatuses };
 			this.notifyStateChange(); // exactly one emit
@@ -1338,6 +1449,47 @@ export class WizardMachine<T extends WizardData> {
 			firstInvalidStepId: invalidStepIds[0] ?? null,
 			invalidStepIds,
 		};
+	}
+
+	/**
+	 * The marks of earlier `validateAll({ updateStatuses: true })` runs that
+	 * the run described by `validatedIds` / `invalidStepIds` takes off, each
+	 * with the status the step gets back; `undefined` when there is none.
+	 *
+	 * A mark is taken off when the step was found valid, or was not validated
+	 * because its `enabled` guard says no. The step gets the status it would
+	 * have had without the mark:
+	 *
+	 * - the status the mark replaced (`"completed"`, `"visited"`,
+	 *   `"pristine"`, `"active"` for the current step, ...);
+	 * - except that this run knows what the guard of the step says now, and
+	 *   applies it the way a navigation would: a step that is disabled is
+	 *   `"skipped"` (never the current step), and a step whose mark replaced
+	 *   `"skipped"` and that is enabled is `"pristine"`.
+	 *
+	 * Only marks that are still this method's own are in `errorMarks`.
+	 */
+	private clearedErrorMarks(
+		validatedIds: ReadonlySet<StepId>,
+		invalidStepIds: readonly StepId[],
+	): Record<StepId, StepStatus> | undefined {
+		let cleared: Record<StepId, StepStatus> | undefined;
+		for (const [stepId, underneath] of this.errorMarks) {
+			if (invalidStepIds.includes(stepId)) {
+				continue;
+			}
+			let status = underneath;
+			if (stepId !== this.state.currentStepId) {
+				if (!validatedIds.has(stepId)) {
+					status = "skipped";
+				} else if (underneath === "skipped") {
+					status = "pristine";
+				}
+			}
+			cleared ??= {};
+			cleared[stepId] = status;
+		}
+		return cleared;
 	}
 
 	/**
@@ -1371,7 +1523,14 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Gets the resolved next step ID (public accessor)
+	 * Gets the resolved next step ID (public accessor): the step `goNext()`
+	 * would go to, or `null` when the way forward ends on the current step.
+	 *
+	 * Asks the `next` transition and the guards on the way anew on every call
+	 * and waits for them, so the answer is as fresh as a navigation's. (What
+	 * `snapshot.progress.isLastStep` finds out without waiting is kept per
+	 * step and data; this is not.) Rejects with what a transition or a guard
+	 * threw; nothing is reported through `onError`.
 	 */
 	async getNextStepId(): Promise<StepId | null> {
 		return this.resolveNextStep();
@@ -2181,7 +2340,7 @@ export class WizardMachine<T extends WizardData> {
 		// Recompute "skipped" for function `enabled` guards against the data the
 		// wizard navigated with. Runs regardless of skipLifecycle; its single
 		// state write is covered by the notify below (one committed snapshot).
-		let guardRefresh: { error: unknown } | undefined;
+		let guardRefresh: GuardRefresh | undefined;
 		if (this.hasFunctionGuards) {
 			guardRefresh = await this.refreshGuardStatuses(() =>
 				this.isSuperseded(op),
@@ -2206,91 +2365,181 @@ export class WizardMachine<T extends WizardData> {
 		// step (analytics resyncs on "transition" errors) are already in sync.
 		// Not when the session ended during afterTransition: the report would be
 		// made against the state of the session after it.
-		if (guardRefresh && !this.isSuperseded(op)) {
-			this.handleError(guardRefresh.error, "transition");
+		if (guardRefresh?.failure && !this.isSuperseded(op)) {
+			this.handleError(guardRefresh.failure.error, "transition");
 		}
 		// The move was committed and announced before afterTransition ran.
 		return "done";
 	}
 
 	/**
-	 * Re-evaluates every step's `enabled` guard (function guards — sync or
-	 * async — via `evaluateGuard`; static booleans as-is) against the current
-	 * data/context and applies the result in ONE state write, without
-	 * notifying (the caller's `notifyStateChange()` covers it):
+	 * Asks every step's `enabled` guard (function guards, sync or async, via
+	 * `evaluateGuard`; static booleans as they are) about the current data and
+	 * context. Writes nothing and never throws: a guard that throws or rejects
+	 * is one of the answers.
+	 */
+	private async askGuards(): Promise<GuardAnswers> {
+		const data = this.state.data;
+		const steps = this.definition.steps;
+		const stepIds = Object.keys(steps).filter(
+			(stepId) => steps[stepId].enabled !== undefined,
+		);
+		const results = await Promise.allSettled(
+			stepIds.map((stepId) =>
+				evaluateGuard(steps[stepId].enabled, data, this.context),
+			),
+		);
+		return { stepIds, results };
+	}
+
+	/**
+	 * What `statuses` become with the answers of the guards:
 	 *
 	 * - guard false → "skipped" (never for the current step);
 	 * - guard true and currently "skipped" → "pristine";
 	 * - otherwise the status is left untouched. Steps with no `enabled` guard
 	 *   are never touched (a manual `setStepStatus(id, "skipped")` survives).
 	 *
-	 * A guard that throws/rejects leaves its step's status unchanged; the first
-	 * such error is RETURNED (never thrown) so the caller can report it once at
-	 * a safe point. Nothing is written (and no error returned) when `isStale()`
-	 * turns true during the await or a later refresh has started meanwhile.
+	 * A guard that threw or rejected leaves its step's status unchanged; the
+	 * first such error is returned as `failure`. Returns `statuses` itself when
+	 * nothing changes.
 	 */
-	private async refreshGuardStatuses(
-		isStale: () => boolean,
-	): Promise<{ error: unknown } | undefined> {
-		const seq = ++this.guardRefreshSeq;
-		const data = this.state.data;
-		const guarded = Object.entries(this.definition.steps).filter(
-			([, step]) => step.enabled !== undefined,
-		);
-		const results = await Promise.allSettled(
-			guarded.map(([, step]) =>
-				evaluateGuard(step.enabled, data, this.context),
-			),
-		);
-		if (isStale() || seq !== this.guardRefreshSeq) {
-			return undefined;
-		}
-
-		let guardError: { error: unknown } | undefined;
-		// Merge against the statuses / current step AT WRITE TIME.
-		const current = this.state.stepStatuses;
+	private mergeGuardAnswers(
+		answers: GuardAnswers,
+		statuses: Record<StepId, StepStatus>,
+	): {
+		statuses: Record<StepId, StepStatus>;
+		failure?: { error: unknown };
+	} {
 		const currentStepId = this.state.currentStepId;
+		let failure: { error: unknown } | undefined;
 		let updated: Record<StepId, StepStatus> | undefined;
-		guarded.forEach(([stepId], index) => {
-			const result = results[index];
+		answers.stepIds.forEach((stepId, index) => {
+			const result = answers.results[index];
 			if (result.status === "rejected") {
-				guardError ??= { error: result.reason };
+				failure ??= { error: result.reason };
 				return;
 			}
 			if (stepId === currentStepId) {
 				return;
 			}
-			const status = current[stepId];
+			const status = (updated ?? statuses)[stepId];
 			if (!result.value && status !== "skipped") {
-				updated ??= { ...current };
+				updated ??= { ...statuses };
 				updated[stepId] = "skipped";
 			} else if (result.value && status === "skipped") {
-				updated ??= { ...current };
+				updated ??= { ...statuses };
 				updated[stepId] = "pristine";
 			}
 		});
-		if (updated) {
-			this.state = { ...this.state, stepStatuses: updated };
-		}
-		return guardError;
+		return { statuses: updated ?? statuses, failure };
 	}
 
 	/**
-	 * Clears the navigation history stack, keeping only the current step.
-	 * Resets all step statuses to their initial values.
-	 * Useful for reset/cancel scenarios.
+	 * Re-evaluates every step's `enabled` guard against the current
+	 * data/context (`askGuards`) and applies the result (`mergeGuardAnswers`)
+	 * in ONE state write, without notifying (the caller's
+	 * `notifyStateChange()` covers it). The merge is made against the statuses
+	 * and the current step AT WRITE TIME.
+	 *
+	 * The first guard that throws/rejects is RETURNED as `failure` (never
+	 * thrown) so the caller can report it once at a safe point. Returns
+	 * `undefined`, having written nothing, when `isStale()` turns true during
+	 * the await or a later refresh has started (or a completion has applied
+	 * newer answers) meanwhile.
+	 */
+	private async refreshGuardStatuses(
+		isStale: () => boolean,
+	): Promise<GuardRefresh | undefined> {
+		const seq = ++this.guardRefreshSeq;
+		const answers = await this.askGuards();
+		if (isStale() || seq !== this.guardRefreshSeq) {
+			return undefined;
+		}
+
+		const current = this.state.stepStatuses;
+		const merged = this.mergeGuardAnswers(answers, current);
+		const written = merged.statuses !== current;
+		if (written) {
+			this.state = { ...this.state, stepStatuses: merged.statuses };
+		}
+		return { written, failure: merged.failure };
+	}
+
+	/**
+	 * Clears the navigation history stack, keeping only the current step, and
+	 * resets all step statuses to their initial values: the current step is
+	 * `"active"`, a step that is disabled is `"skipped"`, every other step is
+	 * `"pristine"`. Useful for reset/cancel scenarios. The data, the validation
+	 * state and `isCompleted` are not touched.
+	 *
+	 * "Disabled" is what it is on a new machine and after `reset()`: a static
+	 * `enabled: false`, or a function `enabled` guard that says no. The call is
+	 * synchronous and emits one `onStateChange`, in which a step with a
+	 * function guard that was `"skipped"` still is; the function guards are
+	 * then asked again with the current data, as after `reset()`
+	 * (asynchronously), and a second `onStateChange` follows only when an
+	 * answer differs from that. A guard that throws there is reported once
+	 * (phase `"transition"`) and leaves its step as it is.
+	 *
+	 * Also forgets which `"error"` marks belonged to
+	 * `validateAll({ updateStatuses: true })`: they are gone with the reset.
+	 *
+	 * Does nothing on a destroyed machine.
 	 */
 	clearHistory(): void {
 		if (this.isDestroyed) {
 			return;
 		}
-		this.stepHistory = [this.state.currentStepId];
+		const currentStepId = this.state.currentStepId;
+		const previous = this.state.stepStatuses;
+		const statuses = this.initializeStepStatuses(currentStepId);
+		if (this.hasFunctionGuards) {
+			// What the function guards said last still holds until they are asked
+			// again below: a step they closed does not count as open meanwhile.
+			for (const [stepId, step] of Object.entries(this.definition.steps)) {
+				if (
+					typeof step.enabled === "function" &&
+					stepId !== currentStepId &&
+					previous[stepId] === "skipped"
+				) {
+					statuses[stepId] = "skipped";
+				}
+			}
+		}
+		this.errorMarks.clear();
+		this.stepHistory = [currentStepId];
 		this.state = {
 			...this.state,
 			canGoBack: false,
-			stepStatuses: this.initializeStepStatuses(this.state.currentStepId),
+			stepStatuses: statuses,
 		};
 		this.notifyStateChange();
+		if (this.hasFunctionGuards) {
+			void this.refreshGuardsInPlace();
+		}
+	}
+
+	/**
+	 * Asks the function guards again outside a navigation (after
+	 * `clearHistory()`), announces what changed and reports a guard that
+	 * failed. Does nothing once the session is over or a navigation's own
+	 * refresh has overtaken it.
+	 */
+	private async refreshGuardsInPlace(): Promise<void> {
+		const gen = this.generation;
+		const refresh = await this.refreshGuardStatuses(
+			() => this.generation !== gen,
+		);
+		if (!refresh || this.generation !== gen) {
+			return;
+		}
+		if (refresh.written) {
+			this.notifyStateChange();
+		}
+		if (refresh.failure) {
+			this.handleError(refresh.failure.error, "transition");
+		}
 	}
 
 	/**
@@ -2336,6 +2585,7 @@ export class WizardMachine<T extends WizardData> {
 		const initialStepId = this.definition.initialStepId;
 		// WIZ-013: loads of the superseded generation no longer drive the flag.
 		this.loadingStep = false;
+		this.errorMarks.clear();
 		this.stepHistory = [initialStepId];
 		this.visitedSteps = new Set([initialStepId]);
 		this.state = {
@@ -2455,22 +2705,34 @@ export class WizardMachine<T extends WizardData> {
 	/**
 	 * Completes the wizard (called internally when reaching end).
 	 *
-	 * `definition.onComplete` runs FIRST (it observes `isCompleted === false`);
+	 * The function `enabled` guards are asked first (`askGuards`), about the
+	 * data this operation validated: the answers that end a wizard usually
+	 * close the steps after it, and a finished wizard must not list them as
+	 * open. Asked before `definition.onComplete`, so that nothing awaits
+	 * between that handler and the commit, and a change of the data while the
+	 * guards answer drops the operation before the handler has run.
+	 *
+	 * `definition.onComplete` runs next (it observes `isCompleted === false`);
 	 * `isCompleted` is committed only after it resolves. A throw propagates with
-	 * `isCompleted` still false (the caller reports it), so the user can retry
-	 * `submit()` / `goNext()`. A reset()/cancel()/restore() or a destroy()
-	 * during the awaited hook supersedes the completion, and a change of the
-	 * data during it makes the operation outdated (`droppedAs`): either way no
-	 * state write, no `onComplete` event and no plugin `onComplete`, so neither
-	 * is handed data that this operation did not validate.
+	 * `isCompleted` still false and the statuses untouched (the caller reports
+	 * it), so the user can retry `submit()` / `goNext()`. A
+	 * reset()/cancel()/restore() or a destroy() during an awaited guard or the
+	 * awaited hook supersedes the completion, and a change of the data during
+	 * either makes the operation outdated (`droppedAs`): either way no state
+	 * write, no `onComplete` event and no plugin `onComplete`, so neither is
+	 * handed data that this operation did not validate.
 	 *
 	 * Once committed, the order is:
-	 * 1. ONE state write: `isCompleted: true` + the current (final) step marked
-	 *    "completed" (so a finished wizard reports `progress.percentage === 100`);
-	 * 2. `notifyStateChange()`;
+	 * 1. ONE state write: `isCompleted: true`, the current (final) step marked
+	 *    "completed", and the answers of the guards (a step whose guard says no
+	 *    is "skipped", a "skipped" step whose guard says yes is "pristine");
+	 * 2. `notifyStateChange()`. `progress.percentage` is 100 from here on,
+	 *    whatever the statuses say (see `computeProgress`);
 	 * 3. every plugin's `onComplete`, invoked synchronously in registration
 	 *    order (async plugin work is not awaited);
-	 * 4. `events.onComplete`.
+	 * 4. `events.onComplete`;
+	 * 5. a guard that threw or rejected is reported (phase "transition"). It
+	 *    never fails the completion and leaves its step's status as it was.
 	 * Plugins therefore learn about completion before user code can tear the
 	 * wizard down (e.g. an app that unmounts / `destroy()`s inside
 	 * `events.onComplete`), so analytics never reports a completed wizard as a
@@ -2479,6 +2741,15 @@ export class WizardMachine<T extends WizardData> {
 	private async complete(op: Operation): Promise<OperationOutcome> {
 		if (this.state.isCompleted) {
 			return "done";
+		}
+
+		let guardAnswers: GuardAnswers | undefined;
+		if (this.hasFunctionGuards) {
+			guardAnswers = await this.askGuards();
+			const dropped = this.droppedAs(op);
+			if (dropped) {
+				return dropped;
+			}
 		}
 
 		if (this.definition.onComplete) {
@@ -2492,11 +2763,21 @@ export class WizardMachine<T extends WizardData> {
 			return dropped;
 		}
 
+		let stepStatuses = this.state.stepStatuses;
+		let guardFailure: { error: unknown } | undefined;
+		if (guardAnswers) {
+			// These answers are the latest: a refresh that is still waiting for
+			// its guards (the entry of the first step) asked about older data.
+			this.guardRefreshSeq++;
+			const merged = this.mergeGuardAnswers(guardAnswers, stepStatuses);
+			stepStatuses = merged.statuses;
+			guardFailure = merged.failure;
+		}
 		this.state = {
 			...this.state,
 			isCompleted: true,
 			stepStatuses: {
-				...this.state.stepStatuses,
+				...stepStatuses,
 				[this.state.currentStepId]: "completed",
 			},
 		};
@@ -2508,6 +2789,11 @@ export class WizardMachine<T extends WizardData> {
 		// (destroy() → destroyAll) cannot pre-empt it.
 		void this.pluginHost.dispatchComplete(this.state.data as never);
 		this.events.onComplete?.(this.state.data);
+		// Not after a teardown or a reset inside `onComplete`: the report would
+		// be made against a session that is over.
+		if (guardFailure && !this.isSuperseded(op)) {
+			this.handleError(guardFailure.error, "transition");
+		}
 		return "done";
 	}
 
@@ -3113,6 +3399,9 @@ export class WizardMachine<T extends WizardData> {
 	 * Used by navigation methods that will emit their own state change afterward.
 	 */
 	private setStepStatusInternal(stepId: StepId, status: StepStatus): void {
+		// Whoever writes a status here owns it from now on: a validation gate
+		// that renews an "error", or `setStepStatus()` (see `errorMarks`).
+		this.errorMarks.delete(stepId);
 		this.state = {
 			...this.state,
 			stepStatuses: {
@@ -3166,6 +3455,11 @@ export class WizardMachine<T extends WizardData> {
 	 * Computes the derived progress snapshot from the current state.
 	 * Insertion order of `definition.steps` is used as the canonical step order.
 	 * Steps whose status is "skipped" are excluded from `enabledStepIds`.
+	 *
+	 * On a completed wizard `percentage` is 100 by definition: the wizard is
+	 * finished, whichever way it was walked. The counts stay what the statuses
+	 * say (`completedSteps` may be less than `enabledSteps` after an early
+	 * exit, a jump, or a step that was left without `goNext()`).
 	 */
 	private computeProgress(): WizardProgress {
 		// FIX 10: return the cached progress until the state version changes so
@@ -3192,10 +3486,13 @@ export class WizardMachine<T extends WizardData> {
 
 		const enabledSteps = enabledStepIds.length;
 		const currentStepIndex = enabledStepIds.indexOf(this.state.currentStepId);
-		const percentage =
-			enabledSteps === 0
-				? 0
-				: Math.round((completedSteps / enabledSteps) * 100);
+		let percentage = 100;
+		if (!this.state.isCompleted) {
+			percentage =
+				enabledSteps === 0
+					? 0
+					: Math.round((completedSteps / enabledSteps) * 100);
+		}
 
 		// FIX 9: align isFirstStep/isLastStep with the navigation-graph
 		// definition used by the state manager.
@@ -3205,8 +3502,7 @@ export class WizardMachine<T extends WizardData> {
 		// "unknown" (async transition/guard, a resolver that threw, or a cycle) is
 		// reported conservatively as NOT last, so an async `next` never shows
 		// "Finish". For an authoritative async answer, await getNextStepId().
-		const nextResolution = this.resolveNextStepSync();
-		const isLastStep = nextResolution.kind === "terminal";
+		const isLastStep = this.peekNextStep().kind === "terminal";
 
 		const progress: WizardProgress = {
 			totalSteps: allStepIds.length,
@@ -3228,36 +3524,75 @@ export class WizardMachine<T extends WizardData> {
 		this.cachedProgress = progress;
 		this.cachedProgressVersion = this.stateVersion;
 
-		// FIX F2: flush any error recorded by a user callback during the sync
-		// resolution above, OUT of the snapshot/notify call stack (queueMicrotask)
-		// and at most once per stateVersion. Deferring escapes reentrancy: a user
-		// onError that reads snapshot cannot re-enter computeProgress recursively.
-		if (
-			this.pendingProgressError !== undefined &&
-			this.reportedProgressErrorVersion !== this.stateVersion
-		) {
-			const err = this.pendingProgressError;
-			this.reportedProgressErrorVersion = this.stateVersion;
-			this.pendingProgressError = undefined;
-			queueMicrotask(() => this.handleError(err, "transition"));
-		} else {
-			// Clear even if not reported this pass (already reported for this version).
-			this.pendingProgressError = undefined;
-		}
-
 		return progress;
 	}
 
 	/**
-	 * Records the first error thrown by a user callback during a synchronous
-	 * progress computation. Reporting is deferred + deduped in `computeProgress`
-	 * to avoid re-entering the snapshot call stack (see the reentrancy hazard).
+	 * The way forward as far as it can be told without waiting, for
+	 * `progress.isLastStep`. This is the one place where the wizard calls a
+	 * transition and a guard **on its own**, to describe the state it is in,
+	 * and not because somebody navigates. Three rules follow from that:
+	 *
+	 * - **once per step and data.** The answer is kept (`forwardPeek`) while
+	 *   the wizard is on the same step with the same data object, so a read of
+	 *   the snapshot after a write that changed neither (a validation verdict,
+	 *   a status, the completion) calls no user code again;
+	 * - **nothing is left unhandled.** A transition or a guard that returns a
+	 *   promise cannot be waited for here: the answer is "unknown", and the
+	 *   promise is kept an eye on, so that its rejection is never an unhandled
+	 *   one;
+	 * - **a failure is reported once, for the state it was found in.** A
+	 *   callback that throws and a promise that rejects are the same failure:
+	 *   it goes to `onError` (phase `"transition"`), outside the call stack of
+	 *   the snapshot read, at most once per peek, and only while the wizard is
+	 *   still on that step with that data and has not been destroyed. A
+	 *   rejection that arrives after the wizard has moved on, was reset or was
+	 *   destroyed is dropped: it says nothing about the state anybody sees.
+	 *
+	 * The navigation that needs the answer asks again and reports its own
+	 * failure (`goNext()` rejects).
 	 */
-	private recordProgressError(err: unknown): void {
-		// Keep only the first error for this compute pass; report is deferred+deduped.
-		if (this.pendingProgressError === undefined) {
-			this.pendingProgressError = err;
+	private peekNextStep(): SyncResolution {
+		const stepId = this.state.currentStepId;
+		const data = this.state.data;
+		const known = this.forwardPeek;
+		if (known && known.stepId === stepId && known.data === data) {
+			return known.resolution;
 		}
+
+		let reported = false;
+		const report = (error: unknown): void => {
+			if (
+				reported ||
+				this.isDestroyed ||
+				this.state.currentStepId !== stepId ||
+				this.state.data !== data
+			) {
+				return;
+			}
+			reported = true;
+			this.handleError(error, "transition");
+		};
+		// A transition and a guard are part of a step's skeleton: the load of a
+		// lazy implementation (WIZ-013) cannot change either.
+		// Deferred: a user `onError` that reads the snapshot must not re-enter
+		// the computation it is called from. A rejection is reported the same
+		// way, from a task of its own: the promise this method derives with
+		// `then()` always fulfils, whatever `onError` does.
+		const later = (error: unknown): void => queueMicrotask(() => report(error));
+		const resolution = this.resolveNextStepSync(this.currentStep, data, {
+			threw: later,
+			pending: (promise) => {
+				try {
+					promise.then(undefined, later);
+				} catch (error) {
+					// A thenable whose `then` throws.
+					later(error);
+				}
+			},
+		});
+		this.forwardPeek = { stepId, data, resolution };
+		return resolution;
 	}
 
 	/**
@@ -3269,13 +3604,22 @@ export class WizardMachine<T extends WizardData> {
 	 * - `terminal` when there is definitively no next step,
 	 * - `unknown` when it cannot be determined synchronously (async transition or
 	 *   guard, a user callback threw, a dangling reference, or a cycle).
-	 * Never throws: every user call is wrapped and downgraded to `unknown` while
-	 * recording the first thrown error for deferred reporting.
+	 * Never throws: every user call is wrapped and downgraded to `unknown`. A
+	 * callback that threw is handed to `found.threw`, and a promise that a
+	 * callback returned, which this resolution cannot wait for, to
+	 * `found.pending`; the resolution stops at the first of either, so it
+	 * hands over at most one.
 	 */
-	private resolveNextStepSync(): SyncResolution {
-		const data = this.state.data;
+	private resolveNextStepSync(
+		currentStep: WizardStepDefinition<T>,
+		data: T,
+		found: {
+			threw: (error: unknown) => void;
+			pending: (promise: PromiseLike<unknown>) => void;
+		},
+	): SyncResolution {
 		const ctx = this.context;
-		const isPromise = (v: unknown): v is Promise<unknown> =>
+		const isPromise = (v: unknown): v is PromiseLike<unknown> =>
 			typeof (v as { then?: unknown })?.then === "function";
 
 		const resolveTransitionSync = (
@@ -3293,10 +3637,11 @@ export class WizardMachine<T extends WizardData> {
 						try {
 							canProceed = branch.when(data, ctx);
 						} catch (err) {
-							this.recordProgressError(err);
+							found.threw(err);
 							return { kind: "unknown" };
 						}
 						if (isPromise(canProceed)) {
+							found.pending(canProceed);
 							return { kind: "unknown" };
 						}
 						if (canProceed) {
@@ -3311,10 +3656,11 @@ export class WizardMachine<T extends WizardData> {
 					try {
 						resolved = transition.resolve(data, ctx);
 					} catch (err) {
-						this.recordProgressError(err);
+						found.threw(err);
 						return { kind: "unknown" };
 					}
 					if (isPromise(resolved)) {
+						found.pending(resolved);
 						return { kind: "unknown" };
 					}
 					return resolved
@@ -3339,14 +3685,18 @@ export class WizardMachine<T extends WizardData> {
 			try {
 				result = guard(data, ctx);
 			} catch (err) {
-				this.recordProgressError(err);
+				found.threw(err);
 				return "unknown";
 			}
-			return isPromise(result) ? "unknown" : (result as boolean);
+			if (isPromise(result)) {
+				found.pending(result);
+				return "unknown";
+			}
+			return result as boolean;
 		};
 
 		const visited = new Set<StepId>();
-		let res = resolveTransitionSync(this.currentStep.next);
+		let res = resolveTransitionSync(currentStep.next);
 
 		while (res.kind === "resolved") {
 			const stepId = res.stepId;
@@ -3384,7 +3734,9 @@ export class WizardMachine<T extends WizardData> {
 
 	/**
 	 * Manually overrides the status of a specific step.
-	 * Emits an onStateChange event.
+	 * Emits an onStateChange event. A status set here is the application's:
+	 * `validateAll({ updateStatuses: true })` never takes an `"error"` off that
+	 * was set (or set again) with this method.
 	 */
 	setStepStatus(stepId: StepId, status: StepStatus): void {
 		if (this.isDestroyed) {

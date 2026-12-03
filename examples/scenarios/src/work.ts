@@ -51,8 +51,10 @@ export interface TrackedInstance<T extends WizardData> {
  * Two things are not as without the harness, and cannot be:
  *
  * - observing a promise means attaching handlers to it. A promise the
- *   library drops is therefore never an unhandled rejection under the
- *   harness (FINDING-5), whichever function returned it;
+ *   library dropped would therefore never be an unhandled rejection under
+ *   the harness, whichever function returned it: no walkthrough can find
+ *   such a bug (FINDING-5 was one, and is pinned by tests on a bare
+ *   machine);
  * - a lazy step's `load()` returns a promise of its own making, because the
  *   implementation it resolves with has to be the watched one. It settles
  *   the way the loader's promise does, one microtask later.

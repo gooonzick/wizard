@@ -6,7 +6,6 @@ import {
 } from "@wizardkit/core";
 import { describe, expect, it } from "vitest";
 import { supportTriage } from "../src/scenarios/branching/support-triage";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated tests of the scenario "support-triage": what its walkthroughs
 // cannot reach. A walkthrough goes back with goBack(n) on the machine only
@@ -220,49 +219,79 @@ describe("support-triage: clearHistory()", () => {
 		expect(machine.snapshot.currentStepId).toBe("line-test");
 	});
 
-	// FINDING-19. clearHistory() writes "pristine" over the "skipped" status
-	// of every step whose function guard is false, and does not ask the guards
-	// again: until the next navigation the steps of the other branches count
-	// as open, in `stepStatuses` and in `progress`. Remove `.fails` when the
-	// library keeps them skipped.
-	it("FINDING-19: after clearHistory() the steps off the trail are open again", async () => {
-		const { machine, before } = await clearedAtLineTest();
-
-		// Before: the branch that was not taken is closed.
+	// clearHistory() resets the statuses to their initial values, and the
+	// initial value of a step whose function guard says no is "skipped": the
+	// branches that were not taken stay closed, in `stepStatuses` and in
+	// `progress`, as on a new machine and after reset(). (FINDING-19: they
+	// used to be "pristine" until the next navigation, all thirteen steps
+	// counted.)
+	it("keeps the steps off the trail closed", async () => {
+		const session = await startSession();
+		await answer(session, "scope", "all-devices");
+		await answer(session, "routerLights", "red");
+		await answer(session, "internetLight", "red");
+		const { machine } = session;
+		const before = machine.snapshot;
 		expect(before.stepStatuses.connection).toBe("skipped");
-		expect(before.progress.enabledStepIds).not.toContain("connection");
+
+		machine.clearHistory();
+
+		// At once, without waiting for the guards to be asked again.
+		const trail = [
+			"scope",
+			"router-lights",
+			"cable-check",
+			"line-test",
+			"contact-support",
+		];
 		expect(machine.snapshot.currentStepId).toBe("line-test");
-		expectKnownMismatch(
-			"FINDING-19: clearHistory() forgets which steps a function guard disables",
-			{
-				expected: {
-					connection: "skipped",
-					enabledStepIds: before.progress.enabledStepIds,
-				},
-				observed: {
-					connection: "pristine",
-					// Every step of the tree, the dead branches included.
-					enabledStepIds: [
-						"scope",
-						"router-lights",
-						"power-check",
-						"cable-check",
-						"line-test",
-						"restart-router",
-						"connection",
-						"wifi-signal",
-						"reconnect",
-						"wired-test",
-						"resolved",
-						"replace-router",
-						"contact-support",
-					],
-				},
-				actual: {
-					connection: machine.snapshot.stepStatuses.connection,
-					enabledStepIds: machine.snapshot.progress.enabledStepIds,
-				},
-			},
+		expect(machine.snapshot.stepStatuses.connection).toBe("skipped");
+		expect(machine.snapshot.progress.enabledStepIds).toEqual(trail);
+		expect(machine.snapshot.progress.completedSteps).toBe(0);
+
+		await settled();
+		// They were asked again and say the same.
+		expect(machine.snapshot.stepStatuses.connection).toBe("skipped");
+		expect(machine.snapshot.progress.enabledStepIds).toEqual(trail);
+		// Every step off the trail, and none on it.
+		const skipped = Object.entries(machine.snapshot.stepStatuses)
+			.filter(([, status]) => status === "skipped")
+			.map(([stepId]) => stepId);
+		expect(skipped).toEqual([
+			"power-check",
+			"restart-router",
+			"connection",
+			"wifi-signal",
+			"reconnect",
+			"wired-test",
+			"resolved",
+			"replace-router",
+		]);
+	});
+
+	it("asks the guards again: an answer changed since the last move opens the other branch", async () => {
+		const { session, machine } = await clearedAtLineTest();
+		expect(machine.snapshot.stepStatuses["contact-support"]).toBe("pristine");
+		expect(machine.snapshot.stepStatuses.resolved).toBe("skipped");
+
+		// The line test passes after all. A data change alone asks no guard.
+		session.machine.updateField("lineTest", "ok");
+		expect(machine.snapshot.stepStatuses.resolved).toBe("skipped");
+		const closedBefore = machine.snapshot.progress.enabledStepIds;
+
+		machine.clearHistory();
+		// What the guards said last, until they have answered.
+		expect(machine.snapshot.progress.enabledStepIds).toEqual(closedBefore);
+		await settled();
+
+		// The trail leads on to a restart of the router now.
+		expect(closedBefore).not.toContain("restart-router");
+		expect(machine.snapshot.stepStatuses["restart-router"]).toBe("pristine");
+		expect(machine.snapshot.progress.enabledStepIds).toContain(
+			"restart-router",
+		);
+		expect(machine.snapshot.progress.enabledStepIds).toEqual(
+			await machine.getAvailableSteps(),
 		);
 	});
 });

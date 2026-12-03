@@ -25,25 +25,61 @@ export type StepStatus =
  *   `enabled` guard are reflected as soon as their status is recomputed.
  *   **Recomputation for function (and async) `enabled` guards happens at
  *   navigation time**: after the initial step is entered (construction and
- *   `reset()`, asynchronously) and after every committed `goNext`/
+ *   `reset()`, asynchronously), after every committed `goNext`/
  *   `goPrevious`/`goTo`, folded into that navigation's state-change
- *   notification. A guard that returns false marks its step "skipped" (never
- *   the current step); a "skipped" step whose guard returns true again goes
- *   back to "pristine". It does NOT happen on `updateData`/`setData` — a data
- *   change that would flip such a guard's result does not update
- *   `stepStatuses`/`skipped` (and therefore `enabledStepIds`/`percentage`)
- *   until the next navigation. Only static `boolean` `enabled` guards are
- *   recalculated synchronously on data changes.
- * - On completion the final step is marked "completed", so a finished wizard
- *   reports `percentage === 100`.
+ *   notification, when the wizard completes, in the state change that
+ *   announces the completion, and after `clearHistory()`. A guard that
+ *   returns false marks its step "skipped" (never the current step); a
+ *   "skipped" step whose guard returns true again goes back to "pristine". It
+ *   does NOT happen on `updateData`/`setData` — a data change that would flip
+ *   such a guard's result does not update `stepStatuses`/`skipped` (and
+ *   therefore `enabledStepIds`/`percentage`) until the next navigation. Only
+ *   static `boolean` `enabled` guards are recalculated synchronously on data
+ *   changes.
  * - `currentStepIndex` is `-1` when the current step is currently skipped.
- * - `percentage` is rounded to the nearest integer in `[0, 100]`.
+ * - `percentage` is `completedSteps / enabledSteps * 100`, rounded to the
+ *   nearest integer in `[0, 100]` (`0` when no step is enabled), **and `100`
+ *   on a completed wizard, whatever the counts say**. A wizard can be
+ *   completed without every enabled step being "completed": it ended early
+ *   on a step with no next step, a `goTo()` jumped over steps, or a step was
+ *   left with Back or a jump and is "visited". `isCompleted` is what makes
+ *   the percentage 100 then. The converse does not hold: `100` does not mean
+ *   completed (every enabled step can be "completed" while the user is back
+ *   on one of them). Read `isCompleted` to know that the wizard is finished.
  * - `isLastStep` is `true` only when the current step's forward path is
  *   *definitively* terminal via synchronous resolution. When the next step is
  *   resolved asynchronously (async transition/guard), a resolver throws, or a
  *   cycle is detected, it is reported conservatively as `false`. For the
  *   authoritative last-step answer on async graphs, `await getNextStepId()` and
- *   check for `null`.
+ *   check for `null`. A guard built with `andGuards` / `orGuards` / `notGuard`
+ *   from synchronous guards is synchronous itself.
+ *
+ * **On a completed wizard** every field keeps its meaning but `percentage`:
+ *
+ * - `totalSteps`: every step of the definition, as always;
+ * - `enabledStepIds`, `enabledSteps`: the steps that are not "skipped".
+ *   Completing asks the function guards about the final data, so a step the
+ *   last answers close is not among them;
+ * - `completedSteps`: the enabled steps whose status is "completed", that
+ *   is, the steps that were left with `goNext()` and the step the wizard
+ *   completed on. It is not raised to `enabledSteps`;
+ * - `currentStepIndex`: the index of the step the wizard is on (the step it
+ *   completed on) among the enabled steps;
+ * - `percentage`: `100`;
+ * - `isFirstStep`, `isLastStep`: computed for the step the wizard is on, as
+ *   before completion.
+ *
+ * **What computing it costs.** `isLastStep` makes the wizard call the `next`
+ * transition of the current step, and the `enabled` guard of the step it
+ * leads to, on its own, when the snapshot is read: once for a step and the
+ * data object it holds, not again for a state change that touched neither
+ * (a validation verdict, a status). Keep both free of side effects. A
+ * callback that fails there, by throwing or by returning a promise that
+ * rejects, is reported through `onError` (phase `"transition"`) once for
+ * that step and data, a moment after the read, and never as an unhandled
+ * rejection; a rejection that arrives when the wizard has left that state
+ * (another step, other data, a reset, a destroy) is dropped. The navigation
+ * that needs the answer asks again and reports its own failure.
  */
 export interface WizardProgress {
 	totalSteps: number;

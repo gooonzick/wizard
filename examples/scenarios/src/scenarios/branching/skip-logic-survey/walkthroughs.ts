@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import { MESSAGES } from "./definition";
 import type { SurveyAnswers } from "./types";
 
@@ -44,17 +44,6 @@ const lapsedRoute = [
 	"followUp",
 	"email",
 ];
-
-// FINDING-15. The answer that ends the survey closes the questions after it,
-// but the guards are not asked again when the wizard completes: those
-// questions keep the status they had, and the finished survey counts them.
-const completionKeepsStaleStatuses = (
-	observed: KnownIssue["observed"],
-): KnownIssue => ({
-	finding:
-		"FINDING-15: completing the wizard does not re-evaluate the enabled guards",
-	observed,
-});
 
 const teamAdmin: SurveyWalkthrough = {
 	id: "team-admin",
@@ -419,9 +408,25 @@ const soloUser: SurveyWalkthrough = {
 			expect: {
 				step: "followUp",
 				completed: true,
-				// Ten questions were asked and ten were answered.
+				// Ten questions were asked and ten were answered. Completing asks
+				// the guards again: the answer that ended the survey closed the
+				// email question, which the last navigation had left open.
 				progress: 100,
 				statuses: { followUp: "completed", email: "skipped" },
+				navigation: {
+					availableSteps: [
+						"role",
+						"teamSize",
+						"usedRecently",
+						"frequency",
+						"favouriteFeature",
+						"satisfaction",
+						"improvement",
+						"contactedSupport",
+						"recommend",
+						"followUp",
+					],
+				},
 				events: ["complete"],
 				history: [
 					"role",
@@ -452,11 +457,6 @@ const soloUser: SurveyWalkthrough = {
 					],
 				},
 			},
-			// 10 of 11: the email question still counts.
-			knownIssue: completionKeepsStaleStatuses({
-				progress: 91,
-				"statuses.email": "pristine",
-			}),
 		},
 	],
 };
@@ -610,12 +610,22 @@ const earlyFinish: SurveyWalkthrough = {
 			expect: {
 				step: "leaveReason",
 				completed: true,
-				// Four questions were asked and four were answered.
+				// Four questions were asked and four were answered. The answer
+				// that ended the survey closed the four questions after it, and
+				// completing asked the guards about it.
 				progress: 100,
 				statuses: {
+					role: "completed",
+					teamSize: "completed",
+					usedRecently: "completed",
 					leaveReason: "completed",
 					comeBack: "skipped",
+					recommend: "skipped",
+					followUp: "skipped",
 					email: "skipped",
+				},
+				navigation: {
+					availableSteps: ["role", "teamSize", "usedRecently", "leaveReason"],
 				},
 				history: ["role", "teamSize", "usedRecently", "leaveReason"],
 				events: ["complete"],
@@ -630,12 +640,6 @@ const earlyFinish: SurveyWalkthrough = {
 					],
 				},
 			},
-			// 4 of 8: the four questions after the last one still count.
-			knownIssue: completionKeepsStaleStatuses({
-				progress: 50,
-				"statuses.comeBack": "pristine",
-				"statuses.email": "pristine",
-			}),
 		},
 	],
 };
@@ -979,14 +983,64 @@ const validateEverything: SurveyWalkthrough = {
 		{ do: "next", expect: { step: "satisfaction" } },
 		{ do: "fill", data: { satisfaction: 4 } },
 		{
+			// A second run on the way. Somebody this satisfied is not asked
+			// what to improve: the run does not validate that question any
+			// more and takes its own mark off it. It asked the guard, so the
+			// question is "skipped" at once, before the wizard navigates.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				step: "satisfaction",
+				summary: {
+					valid: false,
+					invalidStepIds: [
+						"contactedSupport",
+						"supportChannel",
+						"supportRating",
+					],
+					firstInvalidStepId: "contactedSupport",
+				},
+				statuses: {
+					frequency: "completed",
+					favouriteFeature: "completed",
+					// Entering the question had taken its mark off already.
+					satisfaction: "active",
+					improvement: "skipped",
+					contactedSupport: "error",
+					supportChannel: "error",
+					supportRating: "error",
+				},
+				errors: [],
+			},
+		},
+		{
 			do: "next",
 			expect: {
 				step: "contactedSupport",
-				// Marked as an error a moment ago, and not asked any more.
-				statuses: { improvement: "skipped", supportChannel: "error" },
+				statuses: {
+					improvement: "skipped",
+					contactedSupport: "active",
+					supportChannel: "error",
+				},
 			},
 		},
 		{ do: "fill", data: { contactedSupport: "no" } },
+		{
+			// No contact with support: the two questions about it are off the
+			// route, and nothing on the route is left unanswered.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				summary: { valid: true, invalidStepIds: [], firstInvalidStepId: null },
+				statuses: {
+					contactedSupport: "active",
+					supportChannel: "skipped",
+					supportRating: "skipped",
+					recommend: "completed",
+					followUp: "visited",
+				},
+			},
+		},
 		{
 			do: "next",
 			expect: {

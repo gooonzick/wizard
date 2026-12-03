@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { insuranceQuote } from "../src/scenarios/branching/insurance-quote";
 import type { InsuranceQuoteOptions } from "../src/scenarios/branching/insurance-quote/types";
 import { RULES_UNAVAILABLE } from "../src/scenarios/branching/insurance-quote/underwriting";
-import { expectKnownMismatch } from "../src/testing";
 import type { ScenarioInstance } from "../src/types";
 import { trackWork } from "../src/work";
 import {
@@ -14,15 +13,16 @@ import {
 // Dedicated tests of the scenario "insurance-quote": the guard of its
 // medical-exam step, `andGuards(insuresLife, orGuards(reachesExamAge,
 // smokes))`, when the underwriting rules cannot be read (option
-// `rulesUnavailable`). `reachesExamAge` throws, and a guard built with a
-// combinator is an `async` function, so the guard rejects.
+// `rulesUnavailable`). `reachesExamAge` throws. A guard built with a
+// combinator is as synchronous as its parts, so this one throws too, like
+// the plain function it is made of. (It used to be an `async` function
+// whatever its parts were, and rejected: the guard half of FINDING-5.)
 //
-// A navigation that needs the guard reports the rejection. Besides that the
-// machine asks the guard of the next step whenever it computes `progress`,
-// synchronously, and lets the promise go: a rejection nobody handles
-// (FINDING-5, the guard half). No walkthrough can show it, because the
-// harness observes every promise the definition returns: the walkthrough
-// "rules-unavailable" runs this very path with a quiet console.
+// A navigation that needs the guard reports the failure. Besides that the
+// machine asks the guard of the next step when it computes `progress`, once
+// per step and data, and reports a failure it finds there once. Nothing is
+// ever left as a rejection nobody handles. No walkthrough step can assert
+// that, so it is asserted here, on a bare machine.
 
 const OPTIONS: InsuranceQuoteOptions = { rulesUnavailable: true };
 
@@ -90,7 +90,7 @@ async function applyForLifeCover({
 	return { unhandled, ...state };
 }
 
-describe("insurance-quote: a guard built with andGuards that rejects", () => {
+describe("insurance-quote: a guard built with andGuards that fails", () => {
 	it("is reported by the navigation that needs it, and by the one that refreshes the statuses", async () => {
 		const { step, refusals, errors } = await applyForLifeCover({ look: false });
 
@@ -102,19 +102,15 @@ describe("insurance-quote: a guard built with andGuards that rejects", () => {
 	});
 
 	it("leaves nothing unhandled on a machine whose snapshot nobody reads", async () => {
-		// The trigger of FINDING-5 is the synchronous progress calculation, and
-		// that runs when the snapshot is read after a change. A navigation
-		// awaits the guards it asks.
+		// A navigation awaits the guards it asks.
 		const { unhandled } = await applyForLifeCover({ look: false });
 
 		expect(unhandled).toEqual([]);
 	});
 
-	// FINDING-5, the guard half. A page reads the snapshot after every change.
-	// On the health step the progress calculation asks the guard of the exam
-	// step and drops the promise: one unhandled rejection per read of a new
-	// state. The list holds their reasons, one entry per rejection.
-	it("FINDING-5: the rejections of the guard that the progress calculation drops are unhandled", async () => {
+	// A page reads the snapshot after every change. On the health step the
+	// progress calculation asks the guard of the exam step, which is next.
+	it("leaves nothing unhandled on a page that reads the progress after every change, and reports the guard once per state", async () => {
 		const { step, refusals, errors, unhandled } = await applyForLifeCover({
 			look: true,
 		});
@@ -122,26 +118,30 @@ describe("insurance-quote: a guard built with andGuards that rejects", () => {
 		// The wizard itself behaves as without the reads.
 		expect(step).toBe("health");
 		expect(refusals).toEqual([RULES_UNAVAILABLE]);
-		expect(errors).toContain(RULES_UNAVAILABLE);
-		expectKnownMismatch(
-			"FINDING-5: a rejecting async guard is an unhandled rejection whenever the progress calculation inspects it",
-			{
-				expected: [],
-				// Three reads of a new state on the health step: after the move
-				// there, after the cover amount, after the refused move.
-				observed: [RULES_UNAVAILABLE, RULES_UNAVAILABLE, RULES_UNAVAILABLE],
-				actual: unhandled,
-			},
-		);
+		// (Before the fix of FINDING-5: three unhandled rejections, one per
+		// read of a new state on the health step.)
+		expect(unhandled).toEqual([]);
+		expect(errors).toEqual([
+			// The move that arrived on the health step refreshed the statuses.
+			RULES_UNAVAILABLE,
+			// The first read on the health step.
+			RULES_UNAVAILABLE,
+			// The read after the cover amount: new data.
+			RULES_UNAVAILABLE,
+			// The move that was refused. The read after it finds the same step
+			// and the same data, and reports nothing.
+			RULES_UNAVAILABLE,
+		]);
 	});
 
-	it("is observed by the harness, which is why no walkthrough can show it", async () => {
-		const { unhandled, refusals } = await applyForLifeCover({
+	it("behaves the same under the harness, which watches every promise of the definition", async () => {
+		const { unhandled, refusals, errors } = await applyForLifeCover({
 			look: true,
 			wrap: (instance) => trackWork(instance, () => {}).instance,
 		});
 
 		expect(unhandled).toEqual([]);
 		expect(refusals).toEqual([RULES_UNAVAILABLE]);
+		expect(errors).toHaveLength(4);
 	});
 });

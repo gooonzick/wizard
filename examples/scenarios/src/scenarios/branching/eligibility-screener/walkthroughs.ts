@@ -68,15 +68,6 @@ const droppedReportedAsMoved: KnownIssue = {
 	observed: { result: "ok" },
 };
 
-// FINDING-16. The docs promise 100% for a finished wizard. A wizard that
-// ends early leaves enabled steps that were never completed, and reports
-// what it had reached.
-const finishedBelowHundred = (observed: number): KnownIssue => ({
-	finding:
-		"FINDING-16: a finished wizard reports less than 100% when an enabled step was never completed",
-	observed: { progress: observed },
-});
-
 // FINDING-17. goNext(), goTo() and submit() refuse to move a completed
 // wizard; goPrevious() and goBack() move it and leave it completed.
 const backAfterCompletion = (
@@ -391,6 +382,9 @@ const livesAbroad: ScreenerWalkthrough = {
 				completed: true,
 				banner: null,
 				errors: [],
+				// A finished wizard is at 100%, however it ended. The statuses
+				// stay what they are: three steps are enabled and were never
+				// reached, one of four is completed.
 				progress: 100,
 				statuses: {
 					residency: "completed",
@@ -403,7 +397,6 @@ const livesAbroad: ScreenerWalkthrough = {
 				history: ["residency"],
 				events: ["complete"],
 			},
-			knownIssue: finishedBelowHundred(25),
 		},
 	],
 };
@@ -430,6 +423,7 @@ const incomeAboveLimit: ScreenerWalkthrough = {
 				completed: true,
 				banner: null,
 				errors: [],
+				// 100% on completion, with two of four steps completed.
 				progress: 100,
 				statuses: {
 					residency: "completed",
@@ -442,7 +436,6 @@ const incomeAboveLimit: ScreenerWalkthrough = {
 				history: ["residency", "household"],
 				events: ["complete"],
 			},
-			knownIssue: finishedBelowHundred(50),
 		},
 		{
 			do: "next",

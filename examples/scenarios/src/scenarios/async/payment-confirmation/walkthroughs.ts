@@ -310,12 +310,14 @@ const noAcquirer = (
 		},
 		{
 			// The step list does not ask the resolver: it validates the step
-			// and goes where it is told. No banner is asserted: a runner may
-			// have asked the resolver once more while the step was validated.
+			// and goes where it is told. Nothing is reported on the way: the
+			// verdict it writes on the method step changes neither the step
+			// nor the data, so nobody asks the resolver about them once more.
 			do: "goTo",
 			step: "review",
 			expect: {
 				step: "review",
+				banner: null,
 				statuses: { method: "visited", confirmation: "pristine" },
 				fixture: { tokenised: [AMEX_TOKEN, AMEX_TOKEN], confirmed: [] },
 				history: ["amount", "method", "review"],

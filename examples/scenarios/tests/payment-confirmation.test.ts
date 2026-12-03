@@ -6,7 +6,6 @@ import {
 	noAcquirerError,
 } from "../src/scenarios/async/payment-confirmation/payment-gateway";
 import type { PaymentOptions } from "../src/scenarios/async/payment-confirmation/types";
-import { expectKnownMismatch } from "../src/testing";
 import type { ScenarioInstance } from "../src/types";
 import { trackWork } from "../src/work";
 import {
@@ -19,9 +18,12 @@ import {
 // `asyncRouting`), where the catalog walkthroughs have it throw.
 //
 // `goNext()` reports the rejection like the throw. Besides that the machine
-// calls the resolver whenever it computes `progress`, and lets the promise
-// go: a rejection nobody handles (FINDING-5). That is not a mismatch of a
-// walkthrough step, so it is pinned down here.
+// asks the resolver when it computes `progress`, once per step and data, and
+// cannot wait for the promise. It keeps an eye on it all the same: a
+// rejection is reported through `onError` like a throw, once, and is never
+// one that nobody handles. No walkthrough step can assert "no unhandled
+// rejection", and under the harness every promise of the definition is
+// handled anyway, so that is asserted here, on a bare machine.
 
 const NO_ACQUIRER = noAcquirerError("amex");
 const OPTIONS: PaymentOptions = {
@@ -82,8 +84,13 @@ describe("payment-confirmation: an async resolver that rejects", () => {
 		expect(refusals).toHaveLength(1);
 		expect(refusals[0]).toBeInstanceOf(Error);
 		expect((refusals[0] as Error).message).toBe(NO_ACQUIRER);
-		// Once, by the navigation that needed the answer.
-		expect(errors).toEqual([NO_ACQUIRER]);
+		// Once by the read of the progress, for the card the payer had typed,
+		// and once by the navigation that needed the answer: what a resolver
+		// that throws gets. The reads after the refusal find the same step and
+		// the same data and report nothing more.
+		void machine.snapshot.progress;
+		await settled();
+		expect(errors).toEqual([NO_ACQUIRER, NO_ACQUIRER]);
 		expect(machine.snapshot.currentStepId).toBe("method");
 		expect(machine.snapshot.isCompleted).toBe(false);
 		expect(machine.snapshot.stepStatuses.method).toBe("active");
@@ -92,36 +99,27 @@ describe("payment-confirmation: an async resolver that rejects", () => {
 		expect(fixture.tokenised).toEqual(["amex •••• 0005"]);
 	});
 
-	// FINDING-5. The machine asks the resolver whenever it computes
-	// `progress` and lets the promise go. Every one of those is a rejection
-	// nobody handles: the list holds their reasons, one entry per rejection.
-	it("FINDING-5: the rejections of the resolver that the progress calculation drops are unhandled", async () => {
+	it("leaves no rejection unhandled, however often the page reads the progress", async () => {
 		const { errors, refusals, unhandled } = await payByUnroutedCard();
 
-		// The navigation itself reported its own rejection, once.
 		expect(refusals).toHaveLength(1);
-		expect(errors).toEqual([NO_ACQUIRER]);
-		expectKnownMismatch(
-			"FINDING-5: a rejecting async resolver is an unhandled rejection on every state change",
-			{
-				expected: [],
-				// Two snapshot reads asked the resolver: two rejections.
-				observed: [NO_ACQUIRER, NO_ACQUIRER],
-				actual: unhandled,
-			},
-		);
+		expect(errors).toEqual([NO_ACQUIRER, NO_ACQUIRER]);
+		// The promise the progress calculation could not wait for was handled
+		// by the machine. (Before the fix of FINDING-5: two unhandled
+		// rejections, one per read of a new state.)
+		expect(unhandled).toEqual([]);
 	});
 
-	it("is observed by the harness, so a walkthrough can have one", async () => {
-		// `trackWork` watches every promise the definition returns, which
-		// handles the rejections the machine drops. This is what keeps the
-		// walkthrough "no-acquirer-async-routing" from failing its test run.
+	it("behaves the same under the harness, which watches every promise of the definition", async () => {
+		// `trackWork` attaches handlers of its own. The machine reports and
+		// handles as without it: the walkthrough "no-acquirer-async-routing"
+		// sees what an application sees.
 		const { errors, refusals, unhandled } = await payByUnroutedCard(
 			(instance) => trackWork(instance, () => {}).instance,
 		);
 
 		expect(unhandled).toEqual([]);
 		expect(refusals).toHaveLength(1);
-		expect(errors).toEqual([NO_ACQUIRER]);
+		expect(errors).toEqual([NO_ACQUIRER, NO_ACQUIRER]);
 	});
 });

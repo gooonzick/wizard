@@ -27,6 +27,8 @@ The findings are fixed in groups, by root cause (see "Proposed fix order"). Each
 - **Group 1, 2026-12-03: destruction, cancellation and supersession around side effects.** FINDING-34, FINDING-23, FINDING-35, FINDING-22 and FINDING-24, by decisions 13, 7, 6 and 15. One mechanism in `packages/core/src/machine/wizard-machine.ts`: an operation (a navigation, a submit, a cancel) remembers the session it started in and holds the lock as an object of its own; `reset()`, `cancel()`, `restore()` and `destroy()` end the session and drop the lock. The fix made FINDING-3 show on four more steps and in one more test (see its entry), and found FINDING-37.
 - **Group 2, 2026-12-03: coherent validation and submission.** FINDING-8, FINDING-6, FINDING-7, FINDING-10, FINDING-25 and FINDING-9, by decisions 4, 10 and 5. Two counters in `packages/core/src/machine/wizard-machine.ts` next to the session of group 1. `validationRun` is the owner of the validation state: every `runValidation()` takes a number and every committed move bumps it, so an answer writes only while its run is the latest (6, 7). `dataRevision` counts the changes of the data: an operation that validates remembers the revision its validator was given (`op.validation`) and is dropped, with the new internal outcome `"outdated"`, at the first step it reaches after the data moved on (8). The same record carries "already reported" per call, in place of the machine-wide flag (10); a superseded validation returns the documented result on every path (25); a validator that throws writes the failed verdict (9). The fix made FINDING-3 show on six more steps (see its entry): a move dropped for its data resolves, and a binding takes that for a move that was made.
 
+- **Group 3, 2026-12-03: speculative promise handling, progress and step statuses.** FINDING-5, FINDING-15, FINDING-16, FINDING-19 and FINDING-32, by decisions 8 and 11 (groups 3 and 7 of the fix order, which share the code). In `packages/core/src/machine/wizard-machine.ts`: the peek at the way forward that `progress.isLastStep` needs (`peekNextStep()`) is kept per step and data object, keeps an eye on a promise it cannot wait for, and reports a failure once for the state it was found in (5); the guard refresh is split into asking (`askGuards()`) and applying (`mergeGuardAnswers()`), so that a completion can ask before `onComplete` and apply in its one state write (15) and `clearHistory()` can ask again (19); `percentage` is 100 on a completed wizard (16); and `validateAll({ updateStatuses: true })` remembers what each of its marks replaced (`errorMarks`) and takes off the marks that no longer hold (32). In `packages/core/src/machine/transitions.ts` the guard combinators are as synchronous as their parts, which settles the observation on combinators. No marker of another finding changed. The fix found FINDING-38.
+
 ## Revision of the closing pass
 
 An independent reviewer audited this log and the harness on 2026-12-02. Their conclusions were checked against the code and the reproductions before anything was changed; where a re-run added to an entry or disagreed with it, the entry says so in a paragraph that starts with "**Revised.**".
@@ -52,7 +54,7 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 36 | core (persistence plugin), bindings | Defect | any binding on a remount in one task (a new `key`, a route change); bare machines built back to back | **High.** What was typed inside the debounce window (300 ms by default) is not in the wizard that replaces the first one, and that wizard's first save overwrites it in the storage. | verified on bare machines and in React plain and StrictMode; Vue, Svelte and Solid not tried | 1 pin in `scenarios/tests/job-application.test.ts`, 1 in `react-examples/tests/job-application-remount.test.tsx` |
 | 29 | core, react | Defect | React under StrictMode; any binding on a synchronous remount with shared plugin objects | **High.** The persistence plugin silently stops saving and the draft is lost on reload; the analytics plugin reports a drop-off for a wizard that is open. | verified on bare machines and in the React runner; the keyed-remount route with shared plugin objects is reported, not tried | `onboarding-funnel / resumed-session` (`react-strict`, stops); 1 pin in `scenarios/tests/onboarding-funnel.test.ts`, 1 in `react-examples/tests/paywall-step.test.tsx` |
 | 21 | core, state, bindings | Defect or docs (decisions 2 and 20) | all | **High.** A move that fails in the `onEnter` of its target is reported as not made, and the wizard has moved: the user can finish from a half-entered step, and `onLeave` runs for a step that never finished entering. | verified | `appointment-booking / times-fail-to-load`, `time-taken-meanwhile` |
-| 5 | core | Defect | all | **High.** An `async` resolver or guard that rejects is an unhandled rejection whenever the snapshot is read after a change: a Node process exits, an error tracker fills up. Everything built with `andGuards` / `orGuards` / `notGuard` is affected. | verified, resolver and guard, with the trigger corrected | 1 pin in `scenarios/tests/payment-confirmation.test.ts` (resolver), 1 in `scenarios/tests/insurance-quote.test.ts` (guard). The harness hides it from every walkthrough. |
+| 5 (fixed) | core | Defect | all | **High.** An `async` resolver or guard that rejects is an unhandled rejection whenever the snapshot is read after a change: a Node process exits, an error tracker fills up. Everything built with `andGuards` / `orGuards` / `notGuard` is affected. | verified, resolver and guard, with the trigger corrected | **Fixed.** Tests: `packages/core/tests/speculative-evaluation.test.ts`, `packages/core/tests/transitions.test.ts` (the combinators), `packages/state/tests/speculative-evaluation.test.ts`. The two pins are plain assertions (no unhandled rejection, and the exact list of reports) |
 | 35 (fixed) | core | Defect (decision 6) | all | **High.** After a reset, a cancel or a restore superseded a navigation, the wizard refuses every move as "busy" with no flag on and nothing in `onError`, until the abandoned call returns, and for good if it never does. | verified | **Fixed.** Tests: `packages/core/tests/superseded-operations.test.ts`. The five steps and the dedicated test assert a free machine now |
 | 17 | core, bindings | Defect (decision 1) | all | **High.** Back on a finished wizard walks it backwards, runs the hooks of its steps again (a draft is saved, the URL changes) and leaves the user on a step whose Next can never work. | verified (six independent reports) | 7 walkthroughs, see the entry |
 | 3 | state, bindings | Defect (decision 12) | bindings | **Medium.** After a reset or a cancel during Next or Finish, and since the fix of FINDING-8 after a change of the data during it, the application is told `true` for a move that was dropped: `if (await submit())` takes an abandoned submit for a completed one. | verified | 29 steps in 26 walkthroughs (four of them since the fix of FINDING-22, six since the fix of FINDING-8), see the entry; 1 pin in `react-examples/tests/scenario-runner.test.tsx` |
@@ -69,14 +71,15 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 24 (fixed) | state, bindings | Defect | bindings, not the machine | **Medium.** The UI looks idle while a cancel is still waiting for its handler. | verified, by the script and in all six binding runners | **Fixed.** Tests: `packages/state/tests/cancel-loading.test.ts`. The marker of `workspace-onboarding / busy-while-cancelling` is gone |
 | 4 | core, state, bindings | Contract gap (decision 16) | all | **Medium.** No spinner can be shown while the first step is entered, and a "loading" state built on `onStepEnter` never ends after a restored draft. Nothing documents what "ready" is. | verified | probe `gated-entry`, `server-draft / draft-arrives-late` (the state of things, no marker) |
 | 10 (fixed) | core | Defect | all | **Medium.** A refused move is missing from `onError` when another validation threw meanwhile, and one thrown validator can be reported twice: an application that counts refusals there miscounts. | verified, both directions | **Fixed.** Tests: `packages/core/tests/validation-coherence.test.ts`, both directions. The two markers are gone |
-| 15 | core | Defect | all | **Medium.** A finished survey shows 91% and "pristine" steps that its last answer closed. | verified | `skip-logic-survey / solo-user-no-follow-up`, `early-finish` |
-| 16 | core, docs | Defect or docs (decision 8) | all | **Medium** (raised from Low). A progress bar below 100% on a finished wizard, whenever a step was jumped over, left by Back or `goTo`, or never reached. The JSDoc of `WizardProgress` and the API reference promise 100 without a condition (a third text, in the source, says the same). | verified (three independent reports) | 6 walkthroughs, see the entry |
+| 15 (fixed) | core | Defect | all | **Medium.** A finished survey shows 91% and "pristine" steps that its last answer closed. | verified | **Fixed.** Tests: `packages/core/tests/completion-progress.test.ts`. The two markers are gone; both steps also assert the binding's `availableSteps` now |
+| 16 (fixed) | core, docs | Defect or docs (decision 8) | all | **Medium** (raised from Low). A progress bar below 100% on a finished wizard, whenever a step was jumped over, left by Back or `goTo`, or never reached. The JSDoc of `WizardProgress` and the API reference promise 100 without a condition (a third text, in the source, says the same). | verified (three independent reports) | **Fixed.** Tests: `packages/core/tests/completion-progress.test.ts`. The six markers are gone; the six steps keep their `statuses`, which state the counts |
 | 20 | docs | Docs | whoever copied the Solid quick start | **Medium** (raised from Low). The documented buttons leave no way to finish a wizard whose end is found asynchronously: the quick start of a binding ships a dead end. | verified | nothing can pin a docs example |
-| 32 | core | Contract gap (decision 11) | all | **Medium.** A review page shows red steps under a summary that says everything is valid. The documentation says nothing about a second call. | verified; the expected status is the author's choice | `product-configurator / review-finds-untouched-steps`, encoding option (a) |
+| 32 (fixed) | core | Contract gap (decision 11) | all | **Medium.** A review page shows red steps under a summary that says everything is valid. The documentation says nothing about a second call. | verified; the expected status is the author's choice | **Fixed.** Tests: `packages/core/tests/validate-all-marks.test.ts`. The marker is gone; `product-configurator / trade-in-joins-the-review` is rewritten, and `skip-logic-survey / validate-all`, `fifty-steps / validate-all`, `validate-all-failed-chunk` and `review-and-edit / edit-breaks-an-earlier-section` assert the marks coming off |
 | 12 | core | Contract gap (decision 3) | all | **Medium.** Of two form-level errors the user is shown one, and learns of the other after fixing the first. No text says what two errors under one key become. | verified; the expected message is the author's choice | `feedback-form / two-form-level-errors`, encoding option (a) |
 | 13 | core | Contract gap (decisions 3 and 17) | all | **Medium.** Of two broken rules of one field the user is shown the last; issues of a nested object collapse into one key. | verified; the expected message is the author's choice | `schema-registration / *-schema-messages`, encoding option (a); plain tests in `scenarios/tests/schema-registration.test.ts` |
 | 25 (fixed) | core, docs | Defect or docs (decision 10) | machine only | **Medium.** `if ((await machine.validate()).valid)` goes on with a wizard that was reset meanwhile, against the guide. | verified | **Fixed.** Tests: `packages/core/tests/validation-coherence.test.ts`. The pin is three plain tests (reset, cancel, restore) |
-| 19 | core | Defect | machine only (no binding exposes `clearHistory()`) | **Low.** After `clearHistory()` the progress counts steps that a guard has closed, until the next navigation. | verified (two independent reports) | 1 pin in `scenarios/tests/support-triage.test.ts`, 1 in `scenarios/tests/review-and-edit.test.ts` |
+| 38 | core, bindings | Contract gap | all | **Medium.** `validateAll()` rejects when one `enabled` guard throws or rejects, where a validator that throws is counted as an invalid step: a review page that calls it without a `catch` gets an unhandled rejection and no summary, and nothing reaches `onError`. No text says what a failing guard does to it. | verified by the script in the entry; found by the fix of group 3, not fixed there | nothing |
+| 19 (fixed) | core | Defect | machine only (no binding exposes `clearHistory()`) | **Low.** After `clearHistory()` the progress counts steps that a guard has closed, until the next navigation. | verified (two independent reports) | **Fixed.** Tests: `packages/core/tests/clear-history.test.ts`. The two pins are plain tests, each with a second one for the guards being asked again |
 | 11 | docs | Docs | Valibot users | **Low.** The documented `mapIssueToField` puts every issue under `"[object Object]"`; `formatMessage` is documented nowhere. | verified | nothing |
 | 31 | core | Defect or docs | all | **Low.** An error tracker registered as a plugin never learns that a teardown failed. | verified | 1 pin in `scenarios/tests/paywall-step.test.ts` |
 | 33 | core, docs | Types and docs | TypeScript users | **Low.** `RouterContext`, `LoggerContext` and `ApiContext` do not compile as a wizard context, and the reference lists other members than the source. | verified with `tsc` | nothing |
@@ -88,19 +91,19 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 
 **Kinds.** *Defect*: the behaviour contradicts what the library documents, or cannot be defended. *Defect or docs*: the code and a text contradict each other, and the decision named says which of them gives way. *Contract gap*: nothing documents the behaviour, the entry's "expected" is its author's choice, and a decision has to come before a fix. *Docs*, *Types and docs*: the code is right and a text, an example or a type is not.
 
-**Numbers.** 37 findings: 9 High, 21 Medium, 7 Low. By kind: 20 defects, 8 defect-or-docs, 5 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). Seven open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 37 was found by a fix and is recorded with its reproduction only.
+**Numbers.** 38 findings: 9 High, 22 Medium, 7 Low. By kind: 20 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). Eight open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 37 and 38 were found by a fix and are recorded with their reproductions only.
 
-**Status.** 26 are open; 11 are fixed (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
+**Status.** 22 are open; 16 are fixed (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
 
 ## Decisions needed
 
 Places where an author had to guess the intended behaviour and wrote the walkthrough for one answer. For each: the options, what the catalog encodes today, and what changes if the other is chosen. Where "the marker goes" is the whole change, the item says so; everything else is a rewrite of the steps named.
 
-Items 4, 5, 6, 7, 10, 13 and 15 are decided and fixed: they are under "Decisions taken", below this section, with their numbers.
+Items 4, 5, 6, 7, 8, 10, 11, 13 and 15 are decided and fixed: they are under "Decisions taken", below this section, with their numbers.
 
 Items 1 to 15 are the ones the authors named. Each ends with the recommendation of the independent reviewer of this log, labelled as such: it is an input to the decision, not the decision. Items 16 to 21 are decisions the reviewer found missing; for those the reviewer named the question and gave no answer.
 
-Four findings are contract gaps, not defects, until their item here is decided: 4 (item 16), 12 and 13 (items 3 and 17) and 32 (item 11). Their markers encode option (a). (FINDING-9 was the fifth; item 5 is decided.)
+Three findings are contract gaps, not defects, until their item here is decided: 4 (item 16) and 12 and 13 (items 3 and 17). Their markers encode option (a). (FINDING-9 and FINDING-32 were the other two; items 5 and 11 are decided. FINDING-38, found later, is a contract gap without an item yet.)
 
 ### 1. What Back means on a completed wizard (FINDING-17)
 
@@ -131,15 +134,6 @@ Four findings are contract gaps, not defects, until their item here is decided: 
 
 **Reviewer's recommendation (not a decision):** keep the string API (`Record<string, string>`) and preserve every message under a key, in a deterministic order: the order of the validators for `combineValidators`, the order of the issues for a schema. That is (a) with the order spelt out. Decide the identity of a nested field separately (item 17).
 
-### 8. 100% on a finished wizard (FINDING-16, and FINDING-15)
-
-- **(a) Behaviour**: a completed wizard reports 100, as three texts promise.
-- **(b) Docs**: the percentage counts steps left by `goNext()`, and a wizard that ended early or after a jump keeps what it had reached.
-
-**Encoded: (a)**, in six steps that assert `progress: 100`. With (a) the markers go. With (b) each of the six expectations becomes the number its marker announces today (25, 50, 40, 50, 75, 25) and the markers go. FINDING-15 is separate: its two steps also expect the closed steps to be `"skipped"`, which (a) alone does not give.
-
-**Reviewer's recommendation (not a decision):** (a): `percentage` is 100 on a completed wizard, as documented. Keep the raw counts meaningful (`completedSteps` stays the number of steps that were completed, it is not forced up to `enabledSteps`), and refresh the guards on completion as a separate change (FINDING-15).
-
 ### 9. What `restore()` does to the validation state (FINDING-27)
 
 - **(a) The snapshot's `isValid` and `validationErrors` come back as they were stored.**
@@ -148,12 +142,6 @@ Four findings are contract gaps, not defects, until their item here is decided: 
 **Encoded: (a)**, in `job-application / reload-mid-flow` (`isValid: true`, `errors: []` after the reload) and in a pin of `server-draft` (`expectKnownMismatch`). With (b) that step expects the two errors and `isValid: false`, and the test is rewritten. The other reloads of the catalog happen on valid steps or do not assert `errors`.
 
 **Reviewer's recommendation (not a decision):** (a): `restore()` preserves the serialized validation state, and revalidation is something an application asks for, with `validate()` after the restore or an option of `restore()`. The validation in `restore()` is deliberate code ("FIX 11" in its source, against a stale `isValid: true` on invalid data), so (a) removes a behaviour somebody wanted: the option keeps it available.
-
-### 11. What a second `validateAll({ updateStatuses: true })` does to an `"error"` mark (FINDING-32)
-
-**(a)** it takes the mark off every step it found valid or disabled, or **(b)** the option only ever adds marks, documented. **Encoded: (a), narrowly**: one step expects the *current* step to be `"active"` again, the one case with an exact expectation. What status another step gets back (`"visited"`, `"pristine"`, `"skipped"`) is not encoded anywhere, and `product-configurator / trade-in-joins-the-review` asserts the disabled-step form as it is.
-
-**Reviewer's recommendation (not a decision):** (a), narrowed to what the option owns: clear an `"error"` mark that a validation put there when the step now passes or has become disabled, and give the step back the status it had underneath (`"completed"`, `"visited"`, `"pristine"`, `"skipped"`), not a fixed one. A mark that `setStepStatus()` put there is the application's.
 
 ### 12. Vetoed and superseded moves in a binding (FINDING-2, FINDING-3)
 
@@ -277,6 +265,17 @@ After a `reset()`, `cancel()` or `restore()` superseded a navigation, the machin
 
 **Reviewer's recommendation (not a decision):** a repeated `cancel()` joins the first (a). An explicit `reset()` supersedes the pending clean-up of a cancel, so that nothing typed after the reset is wiped when the cancel finishes; that changes `reset-while-cancelling`, which asserts today's wipe. Finish is refused while a cancel owns the session, which is what `finish-while-cancelling` expects.
 
+### 8. 100% on a finished wizard (FINDING-16, and FINDING-15)
+
+**Decided (2026-12-03, fixed in group 3).** (a), in the form the reviewer recommended: `progress.percentage` is 100 on a completed wizard, and the other fields stay what the statuses say (`completedSteps` is not raised to `enabledSteps`, a step that was jumped over or left by Back keeps "pristine" / "visited"). FINDING-15 is fixed with it and separately: completing asks the function guards about the final data, before `definition.onComplete`, and applies the answers in the state change of the completion. What each field of `WizardProgress` means on a completed wizard is written down in its JSDoc and in the API reference. Two questions that came with the decision are answered without a change: an unfinished wizard may still report 100 (every enabled step completed while the user is back on one of them; `isCompleted` is what says "finished", and the texts say so), and `isLastStep` is computed on a completed wizard as on any other. In the catalog the six markers of FINDING-16 and the two of FINDING-15 are gone; the eight steps assert the statuses next to `progress: 100`, and the two of FINDING-15 the binding's `availableSteps` as well.
+
+- **(a) Behaviour**: a completed wizard reports 100, as three texts promise.
+- **(b) Docs**: the percentage counts steps left by `goNext()`, and a wizard that ended early or after a jump keeps what it had reached.
+
+**Encoded: (a)**, in six steps that assert `progress: 100`. With (a) the markers go. With (b) each of the six expectations becomes the number its marker announces today (25, 50, 40, 50, 75, 25) and the markers go. FINDING-15 is separate: its two steps also expect the closed steps to be `"skipped"`, which (a) alone does not give.
+
+**Reviewer's recommendation (not a decision):** (a): `percentage` is 100 on a completed wizard, as documented. Keep the raw counts meaningful (`completedSteps` stays the number of steps that were completed, it is not forced up to `enabledSteps`), and refresh the guards on completion as a separate change (FINDING-15).
+
 ### 10. The result of a superseded `validate()` (FINDING-25)
 
 **Decided (2026-12-03, fixed in group 2).** (a): the documented result, on every path and for `reset()`, `cancel()`, `restore()` and `destroy()` alike. The pin is three plain tests in `scenarios/tests/flight-check-in.test.ts` (one per superseder), and "writes nothing when a superseded validate() comes back" asserts the whole result where it asserted `valid: false`.
@@ -285,6 +284,14 @@ After a `reset()`, `cancel()` or `restore()` superseded a navigation, the machin
 **(a)** the documented `{ valid: false, errors: { general: "Validation error occurred" } }`, or **(b)** the validator's own result, unwritten, with the sentence in `defining-wizards.md` changed. **Encoded: (a)**, in one pin (`expectKnownMismatch` in `scenarios/tests/flight-check-in.test.ts`). With (b) the test is rewritten.
 
 **Reviewer's recommendation (not a decision):** (a): return the documented superseded result, and return it consistently for a reset, a cancel and a restore.
+
+### 11. What a second `validateAll({ updateStatuses: true })` does to an `"error"` mark (FINDING-32)
+
+**Decided (2026-12-03, fixed in group 3).** (a), narrowed to what the option owns, as the reviewer recommended. A run takes off the marks an earlier run put on steps that are valid now or no longer validated, and gives each step the status it would have had without the mark: the status the mark replaced ("completed", "visited", "pristine", for the current step "active" or "completed"), corrected by what the run knows about the guard, as a navigation would apply it (a step that is disabled now is "skipped", never the current step; a step that was "skipped" under the mark and is enabled now is "pristine"). A mark stops being `validateAll`'s own as soon as anything else writes the status of the step: entering or leaving it, a guard refresh, `setStepStatus()`, a validation gate that renews the "error"; `reset()`, `restore()` and `clearHistory()` forget the marks. `validate()` on the current step gives the step back what the mark replaced as well. Not taken: a mark that came with a `restore()`d state is not owned (the serialized state does not say who put it), and a navigation treats a mark like any other "error" status (entering a marked step makes it "active", also when it had been "completed": the observation "Only Next completes a step" stands). In the catalog the marker is gone, `trade-in-joins-the-review` asserts "skipped" at once where it asserted the stale mark, and four more walkthroughs assert marks coming off (see the entry).
+
+**(a)** it takes the mark off every step it found valid or disabled, or **(b)** the option only ever adds marks, documented. **Encoded: (a), narrowly**: one step expects the *current* step to be `"active"` again, the one case with an exact expectation. What status another step gets back (`"visited"`, `"pristine"`, `"skipped"`) is not encoded anywhere, and `product-configurator / trade-in-joins-the-review` asserts the disabled-step form as it is.
+
+**Reviewer's recommendation (not a decision):** (a), narrowed to what the option owns: clear an `"error"` mark that a validation put there when the step now passes or has become disabled, and give the step back the status it had underneath (`"completed"`, `"visited"`, `"pristine"`, `"skipped"`), not a fixed one. A mark that `setStepStatus()` put there is the application's.
 
 ### 13. A wizard that is destroyed while it submits (FINDING-34)
 
@@ -308,11 +315,11 @@ The reviewer's order, grouped by root cause, so that one change to the core does
 
 1. **Done (2026-12-03): destruction, cancellation and supersession around side effects**: 34, 23, 35, 22, and 24 with them (the note under group 5 said it follows from 23). One mechanism decides whether a continuation may still act: the generation counter, the `isTransitioning` lock and `isDestroyed`. Today `destroy()` does not bump the generation and is checked at the load sites only (34), `cancel()` takes no lock (23), `reset()` does not release the one it supersedes (35), and the error of an abandoned operation is reported into the session after it (22). Decisions 6, 7, 13 and 15 first.
 2. **Done (2026-12-03): coherent validation and submission**: 8, 6, 7, 10, 25, then 9 after decision 5. All of them are in `runValidation()` and its callers. The fix tracks four things separately that one generation number stands for today: the operation, the step it was started on, the session, and a revision of the data. *Note:* 10 is the same shape in miniature, one field of the machine (`validateAlreadyReported`) written by every validation in flight; it should become part of the result of the call in this change, not a patch of its own. *Done that way:* the record is `op.validation.reported`, kept on the operation the validation belongs to. *Note for group 5:* a move that is dropped for its data ends with the internal outcome `"outdated"`, next to `"vetoed"` and `"superseded"`; a binding has to resolve `false` for all three.
-3. **Speculative promise handling**: 5. `resolveNextStepSync()` and `evaluateGuardSync()` drop the promise of a resolver or a guard they only wanted to peek at. *Note:* the two pins on bare machines are the only tests that can see the fix; no walkthrough changes, because the harness handles those promises itself.
+3. **Done (2026-12-03): speculative promise handling**: 5. `resolveNextStepSync()` and `evaluateGuardSync()` drop the promise of a resolver or a guard they only wanted to peek at. *Note:* the two pins on bare machines are the only tests that can see the fix; no walkthrough changes, because the harness handles those promises itself. *Done with group 7, in one change:* the peek is kept per step and data and reports what it finds once; see the entry of FINDING-5 for the rule and for what was not done (the awaited resolution is not memoised, and a binding's navigation slice still asks, and reports, on its own).
 4. **Plugin ownership across teardown and remount**: 29, 31, 36. `PluginHost.destroyAll()` empties its list first and then awaits one `destroy()` after the other. *Note:* 36 belongs to this group by its cause (a teardown that overlaps the next start, which a binding cannot await) and not by its fix: calling every `destroy()` synchronously repairs 29 and leaves 36, because the persistence plugin's own flush is asynchronous even over a synchronous adapter (`plugin.flush()` writes a microtask later). 36 needs a change in `plugins/persistence.ts` as well. Decision 18 first.
 5. **Navigation outcome and availability**: 2, 3, 21, 17, 18 (24 was fixed with group 1). The bindings need the outcome of a navigation from the core (decision 12), not the mere fact that a promise fulfilled; 21 and 17 are about what the core commits and refuses; 18 and 24 are the slices of `WizardStateManager`. *Note:* what the loading slice should show during a cancel (24) followed from whether a cancel owns the session, which was group 1 (23): it does, and 24 was fixed there. *Note for this group:* the machine has an internal outcome for every navigation and submit since group 1 (`OperationOutcome`: `"done"`, `"vetoed"`, `"superseded"`), returned by `runOperation()` and dropped by the public methods; decision 12 can surface it.
 6. **Persistence and observer semantics**: 26, 28, 30, then 27 after decision 9. Decisions 14, 19 and 21 first.
-7. **Status and progress derivation**: 15, 19, 16, then 32 after decision 11. One function recalculates the skipped statuses and one computes the progress; 15 and 19 are two callers that do not ask the guards again (completion, `clearHistory()`).
+7. **Done (2026-12-03): status and progress derivation**: 15, 19, 16, then 32 after decision 11. One function recalculates the skipped statuses and one computes the progress; 15 and 19 are two callers that do not ask the guards again (completion, `clearHistory()`).
 8. **Examples, types and small validator behaviour**: 20 first (a documented quick start that cannot finish), then 11, 33, 1, 14, and 12, 13 and 4 once decisions 3, 17 and 16 have given them a contract.
 
 Every fix removes the markers and replaces the pins of its findings. What else changes with it is in the next section.
@@ -327,14 +334,12 @@ Assertions that state today's behaviour **without** a marker or a pin, in walkth
 | 4 | Probe `gated-entry` (`busy: ["onEnter:intro"]` with every flag off) and `server-draft / draft-arrives-late`: the state of things. They get a real expectation with decision 16 (a) or (b). | none |
 | 13 | `scenarios/tests/schema-registration.test.ts`: the default mapping of nested issue paths (seven issues under four keys). | none |
 | 17 | Nothing unmarked in the catalog. | `checkout/index.tsx`, `appointment-booking/index.tsx`, `job-application/index.tsx`, `product-configurator/index.tsx`: each takes Back away on a completed wizard. |
-| 19 | `scenarios/tests/review-and-edit.test.ts`, "what clearHistory() leaves of the skipped step is put right by the next navigation" (`"pristine"`, all five steps enabled). | none |
 | 21 | Nothing unmarked in the catalog. Showcase test `showcase-appointment-booking.test.tsx` covers the example's own retry. | `appointment-booking/use-booking-navigation.ts` (the step that failed to enter is kept in a ref, a move that failed there is retried by hand), `appointment-booking/index.tsx`, `appointment-booking/navigation-bar.tsx` (no Next on a step that failed to load). |
 | 26 | `scenarios/tests/job-application.test.ts`, "fails again on every page load while the record stays (FINDING-26)". Showcase test "starts clean over a draft that cannot be read, and removes it". | `job-application/draft-tracker.ts`: the example removes the unreadable record itself. |
 | 27 | Showcase test "asks before it continues a draft after a reload" (`showcase-job-application.test.tsx`): "the restored step was validated behind the user's back". | `job-application/wizard.ts` and `job-application/index.tsx` (`ErrorsShown`): the errors of a restored step are hidden until the user has tried to leave it. |
 | 29 | `scenarios/tests/onboarding-funnel.test.ts`, "destroys the plugins of the first machine after the second one initialised them (FINDING-29)": the whole order of the calls. In the catalog itself, two scenarios register their persistence plugin last because of it (`paywall-step/plugins.ts`, `price-calculator/index.ts`); the README rule that says so goes with the fix. | none |
-| 32 | `product-configurator / trade-in-joins-the-review`: a step that has become disabled keeps the `"error"` mark of the review before, until the wizard navigates. | `product-configurator/index.tsx`: the review does not let `validateAll()` mark the steps; the stepper draws its marks from the summary. |
 
-Rewritten with their fix, and no longer in this index: 23, 34 and 35 (group 1), 8 and 9 (group 2). The steps and tests they listed state the fixed behaviour now; which ones they were is in the entries. For 8 the workaround of the showcase stays as a feature: `shared/use-field.ts` still locks every input while `isNavigating` or `isSubmitting` is on, because a keystroke in that moment now costs the user the click, and the three showcase tests still assert the lock; the comments no longer name a finding.
+Rewritten with their fix, and no longer in this index: 23, 34 and 35 (group 1), 8 and 9 (group 2), 19 and 32 (group 3). The steps and tests they listed state the fixed behaviour now; which ones they were is in the entries. For 8 the workaround of the showcase stays as a feature: `shared/use-field.ts` still locks every input while `isNavigating` or `isSubmitting` is on, because a keystroke in that moment now costs the user the click, and the three showcase tests still assert the lock; the comments no longer name a finding. For 32 the showcase keeps drawing the marks of its stepper from the summary of a dry run, as a choice and no longer as a workaround: a step is repaired there by jumping to it from the review and back, entering a step that is marked "error" makes it "active", and a completed step would come back from its repair as "visited" ("not started" in that stepper). The comment in `product-configurator/index.tsx` says so and no longer names the finding. For 5 two rules of `examples/scenarios/README.md` asserted the defect as it was and are rewritten: "a resolver or a guard that fails throws synchronously" is no rule any more, and the banner after a move away from a step whose resolver throws is empty in every environment (`payment-confirmation / no-acquirer-for-the-card` and `no-acquirer-async-routing` assert `banner: null` there).
 
 ### Documented or undocumented behaviour that is no finding
 
@@ -671,6 +676,16 @@ The probe walkthrough `gated-entry` asserts the state of things: with the entry 
 ---
 
 ## FINDING-5: a rejecting async resolver or guard is an unhandled rejection on every state change
+
+**Status: fixed** (2026-12-03, group 3). The progress calculation asks through one function, `peekNextStep()` in `packages/core/src/machine/wizard-machine.ts`, and three rules hold there. *Nothing is left unhandled:* a promise that `resolveNextStepSync()` cannot wait for is handed to the peek, which attaches a handler. *A failure is reported once, for the state it was found in:* a callback that throws and a promise that rejects are the same failure and go to `onError` (plugins: phase `"transition"`), outside the call stack of the read, at most once per peek, and only while the wizard is still on that step with that data object and has not been destroyed; a rejection that arrives later is dropped, as the late error of a superseded operation is (decision 15). *Once per step and data:* the answer is kept while the wizard is on the same step with the same data object, so a read after a write that changed neither (a validation verdict, a status, the completion) calls no user code again. That replaces the cache per state version and the "reported once per state version" of FIX F2, and with it the report a binding made "once more" during a `goTo()` that left the step. The navigation that needs the answer asks again and reports its own failure, as before.
+
+Why a rejection is reported and not only swallowed: a callback that throws was reported already, the catalog relies on that report headless, and a guard written as `async` should not behave differently from the same guard written as a plain function. Measured after the fix, for a resolver that throws and for one that rejects alike (the count of `onError` calls): no read `0`, one read `1`, a second read of the same state `1`, a change and a read `2`, `goNext()` refused `3`, a read after the refusal `3` (it was `4`); through `createMachineAndManager()`: mounted `2`, one change `4`, a `validate()` after it `4`. No unhandled rejection in any of them.
+
+**What was not done, and why.** (1) The awaited resolution (`getNextStepId()`, `resolveNextStep()`) is not memoised and does not share the peek's call: a resolver may ask a server, so a memo would hand out a stale answer, and would pin a transient failure, until the data changes, and a navigation must ask at the time it navigates. Only the synchronous peek is kept, by its inputs. An async resolver is therefore still called by the peek and by a binding's navigation slice: through `WizardStateManager`, "the step is shown `2`, after typing three characters `8`, after Next `9`" (it was `10`: the read after the verdict of the Next no longer asks). (2) `WizardStateManager` is unchanged. Its background computation asks the transitions and the guards on its own and reports what fails there, so in a binding a failing resolver is reported twice for a change of the data, once by the machine and once by the slice (before: twice for one that throws; once, plus an unhandled rejection, for one that rejects). One reporter for both needs the machine to own that computation, which is the subject of group 5 (FINDING-18).
+
+The guard half is gone at its root as well: `andGuards`, `orGuards` and `notGuard` are as synchronous as their parts (`packages/core/src/machine/transitions.ts`), so a guard that throws inside a combinator of plain functions throws, and is caught and reported like a plain one.
+
+Tests: `packages/core/tests/speculative-evaluation.test.ts` (every way a transition or the next step's guard can fail, thrown and rejected; once per step and data; dropped after a data change, a move, `reset()`, `cancel()`, `restore()`, `destroy()`; how often user code is called), `packages/core/tests/transitions.test.ts` ("stay synchronous while their parts are"), `packages/state/tests/speculative-evaluation.test.ts` (through the manager: no unhandled rejection while typing, the counts above, nothing during a `goTo()`). The two pins are plain tests: "leaves no rejection unhandled, however often the page reads the progress" in `scenarios/tests/payment-confirmation.test.ts` and "leaves nothing unhandled on a page that reads the progress after every change, and reports the guard once per state" in `scenarios/tests/insurance-quote.test.ts`; the tests next to them that asserted one report (`[NO_ACQUIRER]`) assert two, the read and the navigation. In `examples/scenarios/README.md` the rule "a resolver or a guard that fails throws synchronously" is replaced by what happens now, the section on what `trackWork()` hides says that it would hide a regression (the pins and the library tests are what can see one), and the vanilla reference runner computes its navigation flags only when something they depend on has changed, as the manager does (it started a computation on every state change, the verdict of a `goTo()` included, which reported the failing resolver during the move).
 
 **Found in:** stage 1.3, while walking the catalog for scenario 12 (`payment-confirmation`, "throwing resolver"). Extended to guards by author B (`insurance-quote`). No walkthrough step can carry a marker: an unhandled rejection is not a mismatch of a step.
 
@@ -1722,6 +1737,10 @@ The second line belongs to the observation below about blanks.
 
 ## FINDING-15: completing the wizard does not re-evaluate the guards
 
+**Status: fixed** (2026-12-03, group 3, decision 8). `complete()` in `packages/core/src/machine/wizard-machine.ts` asks every `enabled` guard about the data the operation validated (`askGuards()`), **before** `definition.onComplete`, and applies the answers (`mergeGuardAnswers()`) in the one state write that sets `isCompleted`: a step whose guard says no is "skipped", a "skipped" step whose guard says yes is "pristine", the step the wizard completes on is "completed". The guards are asked first so that nothing awaits between the handler and the commit: a change of the data, a `reset()` or a `destroy()` while they answer drops the operation before `onComplete` has run. A guard that throws or rejects there does not fail the completion and leaves its step as it was; it is reported once (phase `"transition"`), after `events.onComplete`. An older refresh that is still waiting for its guards cannot overwrite these statuses. Wizards without function guards complete as before, with no extra `await`.
+
+Tests: `packages/core/tests/completion-progress.test.ts`, "completing the wizard asks the guards again (FINDING-15)" (by `submit()` and by `goNext()`, with asynchronous guards and combinators, a step the final answers open, a guard that fails, an `onComplete` that fails) and "completing while the guards are being asked" (a data change, `reset()`, `restore()`, `destroy()` and `cancel()` meanwhile; a late answer of an older refresh). The two markers are gone; `solo-user-no-follow-up` and `early-finish` assert the statuses and the binding's `availableSteps` on their last step.
+
 **Reported as:** FINDING-B1 (author B, `skip-logic-survey`). Related to FINDING-16 and distinct from it: here every step has the guard the docs ask for, the guards say no, and the statuses are stale.
 
 **Found in:** `skip-logic-survey`, walkthroughs `solo-user-no-follow-up` and `early-finish`. The completing step of each carries the marker.
@@ -1795,6 +1814,10 @@ knownIssue: {
 ---
 
 ## FINDING-16: a finished wizard reports less than 100% when an enabled step was never completed
+
+**Status: fixed** (2026-12-03, group 3, decision 8). `computeProgress()` in `packages/core/src/machine/wizard-machine.ts` reports `percentage: 100` whenever `isCompleted` is `true`. Nothing else changes: `completedSteps` counts the enabled steps whose status is "completed" and is not raised to `enabledSteps`, and no status is rewritten on completion but the last step's (and what the guards say, FINDING-15). What every field of `WizardProgress` means on a completed wizard is in its JSDoc (`packages/core/src/types/step.ts`), in `packages/docs/guide/api/core.md` and in `core-concepts.md`, "Step Status Tracking". Decided with it and left as it is: `percentage` can be 100 on a wizard that is not finished (the observation "100% on a wizard that is not finished"), and the texts say that `isCompleted`, not the percentage, tells that a wizard is finished.
+
+Tests: `packages/core/tests/completion-progress.test.ts`, "a completed wizard reports 100% (FINDING-16)": the three routes of this entry with their counts, a restored completed state, statuses changed afterwards, `reset()`, and the converse. The six markers are gone; each of the six steps asserts the statuses that keep the counts honest next to `progress: 100`.
 
 **Revised: Medium, not Low.** Three texts promise 100% on completion without a condition, quoted below. Two of them are public: the JSDoc of `WizardProgress`, which ships in the type declarations, and the API reference. The third is the JSDoc of the private `complete()` in the source, so "three public texts", as the review put it, is one too many; two are enough. A progress bar is the first thing an application binds to this number, and it shows less than 100% on a finished wizard after any jump, any Back and any early exit.
 
@@ -2195,6 +2218,10 @@ The vanilla runner and the headless run must pass the step, and do. The two step
 ---
 
 ## FINDING-19: `clearHistory()` forgets which steps a function guard disables
+
+**Status: fixed** (2026-12-03, group 3). Both halves of the suggested fix. `clearHistory()` keeps "skipped" for a step with a function guard that was "skipped" (never the current step), so the one state change of the call already has the closed steps closed; and it then asks the function guards again with the current data, as the entry of the first step does after `reset()` (`refreshGuardsInPlace()`), and announces a second state change only if an answer differs. A navigation that starts meanwhile overtakes that refresh, a `reset()` / `cancel()` / `restore()` / `destroy()` ends it, and a guard that fails is reported once. A status set by hand on a step without a guard is still reset. Wizards without function guards behave as before.
+
+Tests: `packages/core/tests/clear-history.test.ts`. The two pins are plain tests ("keeps the steps off the trail closed" in `scenarios/tests/support-triage.test.ts`, "keeps a step that its guard disables out of the progress" in `scenarios/tests/review-and-edit.test.ts`), each with a second test for the guards being asked again; the test that asserted the defect as it was ("what clearHistory() leaves of the skipped step is put right by the next navigation") is replaced by the second of them.
 
 **Reported as:** FINDING-C3 (author C, `support-triage`) and FINDING-H3 (author H, `review-and-edit`), independently, both in dedicated tests.
 
@@ -3517,6 +3544,12 @@ reporter.onError lifecycle: The socket was already closed
 
 ## FINDING-32: `validateAll({ updateStatuses: true })` never takes an `"error"` mark off
 
+**Status: fixed** (2026-12-03, group 3, decision 11). The machine remembers the marks `validateAll({ updateStatuses: true })` puts, each with the status it replaced (`errorMarks` in `packages/core/src/machine/wizard-machine.ts`). A run takes off every mark that is still its own on a step it found valid or did not validate (`clearedErrorMarks()`), in the same single state write that marks the invalid steps, and the step gets the status it would have had without the mark: what the mark replaced, corrected by the guard as a navigation would apply it. For the four cases of the decision: a step that was "completed" is "completed" again and the progress returns; a step nobody has visited is "pristine"; the current step gets back "active" (or "completed", when the user is back on a completed step); a step that is disabled now is "skipped" at once, without a navigation, unless it is the current step, which keeps what it had. A step whose mark had replaced a stale "skipped" and that is enabled now is "pristine".
+
+Ownership ends with any other write of the step's status: the `state` setter drops a mark whose step is no longer "error", `setStepStatusInternal()` drops one that a validation gate or `setStepStatus()` renews, and `reset()`, `restore()` and `clearHistory()` forget all of them. So an "error" from a refused `goNext()`, from `setStepStatus()` or from a restored state stays, as the reviewer asked. `validate()` on the current step restores what the mark replaced as well (it used to write "active"). Not done: the marks are not serialized, so after a `restore()` they are the restored state's and a later run leaves them (entering the step still takes them off); and entering or leaving a marked step treats the mark like any other "error".
+
+Tests: `packages/core/tests/validate-all-marks.test.ts`. In the catalog the marker of `review-finds-untouched-steps` is gone and the step asserts every status; `trade-in-joins-the-review` asserts "skipped" and the progress at once where it asserted the stale mark, and marks the step again when the box is ticked again; `skip-logic-survey / validate-all` has two more runs on the way (a question the last answer took off the route is "skipped" at once); `fifty-steps / validate-all` and `validate-all-failed-chunk` assert the mark of an answered question and of a chunk that loads on the second try coming off; `review-and-edit / edit-breaks-an-earlier-section` asserts a completed section marked, "completed" again when it is corrected, and the locked review "skipped" meanwhile. The showcase keeps its stepper on the summary, for the reason given under "Asserted as it is".
+
 **Reported as:** FINDING-G3 (author G, `product-configurator`), as "behaviour or docs": the documentation says nothing about a second call.
 
 **Revised: a contract gap, not a defect.** The documentation of `validateAll({ updateStatuses: true })` says what the call marks and nothing about a second call. That a later call takes the mark off a step it finds valid is this entry's choice, option (a) of decision 11, and the one marked step encodes it.
@@ -4050,6 +4083,96 @@ The `onDataChange` that failed was the one for `"old session"`, two sessions ear
 
 ---
 
+## FINDING-38: `validateAll()` rejects when an `enabled` guard fails, and nothing documents it
+
+**Found in:** the fix of group 3 (2026-12-03), while writing the tests for the reporting of a failing guard (`packages/core/tests/speculative-evaluation.test.ts`). Kind: contract gap. Not fixed there: what a failing guard should do to a validation of all steps needs a decision first (below), and the answer touches the bindings' `validateAll` action, whose contract is "resolves a summary".
+
+**What I did.** Called `validateAll()` on a wizard in which the `enabled` guard of one step throws (or rejects), on a bare machine and through the actions of `@wizardkit/state`.
+
+**What happened.** The call rejected with the guard's error. No summary, nothing in `onError`, nothing in a plugin's `onError`. The same wizard with a *validator* that throws resolves a summary that lists the step as invalid (`errors._error`), which is what the JSDoc promises ("a thrown validator is caught here and marked invalid"). A binding's `actions.validateAll()` rejects the same way and turns `isValidating` off.
+
+**What I expected.** Something that is written down. The JSDoc of `validateAll` and the guides say that it "is fully isolated", that a validator that throws counts as invalid, and (Solid guide, API tables) that it "resolves even with invalid steps" and rejects when the wizard was aborted. A failing guard is not mentioned, and it is the one case in which the call rejects for a reason of the definition. An application that calls it from an effect (`void validateAll().then(…)`, as the product-configurator showcase does) gets an unhandled rejection on every run while the guard is broken.
+
+`validateAll()` awaits `evaluateGuard(step.enabled, …)` for every step without a `try`, in both of its paths (with and without unloaded lazy steps); the validators have one.
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`:
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const rulesMissing = () => {
+	throw new Error("Underwriting rules are unavailable");
+};
+const build = (broken) =>
+	createWizard("guard")
+		.step("a", (step) => step.next("b"))
+		.step("b", (step) =>
+			step
+				.enabled(broken.guard ? rulesMissing : () => true)
+				.next("c")
+				.validate(broken.validator ? rulesMissing : () => ({ valid: true })),
+		)
+		.step("c", (step) => step)
+		.build();
+
+for (const broken of [{ validator: true }, { guard: true }]) {
+	const errors = [];
+	const machine = new WizardMachine(build(broken), {}, { n: 0 }, {
+		onError: (error) => errors.push(error.message),
+	});
+	await tick();
+	errors.length = 0; // the entry of the first step reported the guard once
+	const outcome = await machine.validateAll({ updateStatuses: true }).then(
+		(summary) => `resolved ${JSON.stringify(summary.invalidStepIds)}`,
+		(error) => `rejected: ${error.message}`,
+	);
+	console.log(JSON.stringify(broken), "machine.validateAll():", outcome, "| onError", errors.length);
+}
+{
+	const errors = [];
+	const { manager } = createMachineAndManager({
+		definition: build({ guard: true }),
+		context: {},
+		initialData: { n: 0 },
+		getCallbacks: () => ({ onError: (error) => errors.push(error.message) }),
+	});
+	const actions = createWizardActions(manager, () => {});
+	await tick();
+	errors.length = 0;
+	const outcome = await actions.validateAll().then(
+		(summary) => `resolved ${JSON.stringify(summary.invalidStepIds)}`,
+		(error) => `rejected: ${error.message}`,
+	);
+	console.log("binding validateAll():", outcome, "| onError", errors.length, "| isValidating", manager.getLoadingSnapshot().isValidating);
+}
+```
+
+```
+{"validator":true} machine.validateAll(): resolved ["b"] | onError 0
+{"guard":true} machine.validateAll(): rejected: Underwriting rules are unavailable | onError 0
+binding validateAll(): rejected: Underwriting rules are unavailable | onError 0 | isValidating false
+```
+
+**Affected.** `WizardMachine` and every binding. With `updateStatuses: true` nothing is written either: the marks of an earlier run stay.
+
+**Decision needed.** What a guard that fails does to `validateAll()`:
+
+- **(a) The step counts as invalid**, with the guard's message under `errors._error`, as a validator that throws does: the call resolves, and a review page shows the step as one that needs attention.
+- **(b) The step is left out** (a guard that cannot answer is treated as "no", or as "yes" without validating), and the failure is reported through `onError`.
+- **(c) As today, documented**: the call rejects with the guard's error, and the guides say so next to "rejects when the wizard was aborted".
+
+A navigation that needs the guard rejects (c), a refresh of the statuses reports and leaves the step as it was (b). `validateAll` is the only caller that promises isolation, which speaks for (a).
+
+**Suggested fix.** After the decision: wrap the two `evaluateGuard()` calls of `validateAll()` and do what was decided; a test next to `packages/core/tests/validate-all.test.ts`, "catches a thrown validator without plugin/event onError (case 10)".
+
+**Pinned by.** Nothing: recorded with its reproduction for the group that takes it. `packages/core/tests/speculative-evaluation.test.ts` avoids `validateAll()` in the cases with a failing guard for this reason.
+
+**Verified.** Run on 2026-12-03 against the packages built with the fix of group 3: the output above is what it printed.
+
+---
+
 ## Observations
 
 These are documented behaviours, or behaviours no document speaks about. They are not findings. They are recorded because scenario authors met them, and a user of the library will. Each was checked against the built packages by the author who reports it; the walkthrough that asserts it is named. Observations that several authors made are merged, and three of stage 1.3 are corrected where a later author showed them to be incomplete.
@@ -4077,6 +4200,8 @@ A step that was completed can become invalid by a change made on another step, a
 
 A completed step keeps "completed" while the user is back on it, and steps whose guard is false are left out of the progress. Each rule is documented; the sum looks like a bug to a user who shows a progress bar. In `loan-application` the three outcome steps are closed until the bureau has decided: after an applicant went back, changed the income and walked forward again, every open step is "completed" and `progress.percentage` is 100 on the consent step and on the review step, with `isCompleted: false` (five walkthroughs assert it; one Next later it is 83 or 86). In `appointment-booking / new-date-new-times` the four open steps are "completed", the two later ones "skipped" because no time is chosen, and the progress is 100 with nothing selected on the current step; one refused Next later it is 75. `onboarding-funnel / switch-role` shows the milder form: 50% on the goals step the second time, 33% the first. Reported by authors B, D and F.
 
+**Decided with FINDING-16 (group 3): this stays.** `percentage` is 100 on every completed wizard since the fix, and it can still be 100 on one that is not completed. Capping it below 100 until completion would make the number say something else than `completedSteps / enabledSteps` for the sake of one moment, and the walkthroughs named here assert it. The JSDoc of `WizardProgress`, the API reference and the guide now say that `isCompleted`, not the percentage, tells that a wizard is finished.
+
 #### A step that is locked is, to the library, a step that is skipped
 
 Scenario 23 wants "open a section again at any time once it was reached, never jump ahead". The only way to say that inside the wizard is an `enabled` guard per step ("every section before this one is complete"). What follows from it, all of it documented piece by piece:
@@ -4086,6 +4211,8 @@ Scenario 23 wants "open a section again at any time once it was reached, never j
 - `progress.isLastStep` (synchronous, optimistic about async guards) and a binding's `navigation.isLastStep` / `canGoNext` (asynchronous, exact) disagree on such a step: `false` and `true` / `false` on the first step of the scenario.
 - A completed step that an edit locks becomes "skipped" at the next navigation, and "pristine" when it is unlocked again. The fact that it was done is gone, and with it the progress (walkthrough `forced-past-a-broken-section`: 0% on the review step of a form that is entirely valid).
 - `validateAll()` leaves out every step whose guard is false, including the current one when `goTo(..., { skipGuards: true })` brought the wizard there.
+
+**Changed by group 3.** The accident of the second point is gone: a guard built with `andGuards` from plain functions answers synchronously, so `progress.isLastStep` is `true` on the first step of the scenario as well, and it agrees with a binding's `navigation.isLastStep` there (`review-and-edit / happy-path` asserts `isLastStep: true` on its first step now). The fourth point is softened in one place: a finished wizard reports 100% whatever its statuses say (`forced-past-a-broken-section` still ends with one completed step of four).
 
 A "reachable" notion of its own (visited or completed steps can be jumped to, others cannot) would make the guards unnecessary: something like `goTo(step, { onlyVisited: true })`, or `canNavigateToStep` taking the statuses into account.
 
@@ -4119,6 +4246,8 @@ combinator isLastStep before finishing: false next: null
 
 (The definition of FINDING-15, once with `asksMore` and once with `andGuards(asksMore)`; printed are `snapshot.progress.isLastStep` and `await getNextStepId()` after the last answer.) `insurance-quote` is not affected: its last step has no guard. The guide introduces the combinators without this consequence.
 
+**Changed by group 3: no longer so.** `andGuards`, `orGuards` and `notGuard` are as synchronous as their parts: they return a boolean while every guard they ask returns one, and a promise from the first guard on that returns one. The two lines above read `true` / `true` now. The type is unchanged (`StepGuard<T>`); a caller that used `.then()` on the result of a combinator of plain functions has to `await` it. The guide and the API reference say so.
+
 Author H met the other side of it in `review-and-edit`: whether `progress.isLastStep` is `true` on a step whose forward path is locked depends on whether a guard somewhere ahead happens to be built with a combinator. See also FINDING-5 for what a combinator does to a guard that throws.
 
 #### A resolver and the next step's guard are called on every snapshot, and by a binding on every change
@@ -4133,6 +4262,8 @@ after Next: 10
 ```
 
 Two calls when the step is shown, two per data change, two for the Next itself. The machine alone calls it once per snapshot read after a state change. `loan-application` is written around this and asserts it: the bureau is asked through a client that remembers its answers and joins an open question, the review step has no fields, and the resolver asks nothing before the applicant has agreed to the check. Without the memory a real bureau would be billed several times per applicant; without the consent check it would be asked about people who never agreed. The guide's example has neither, and no sentence of the guide says how often a resolver runs. Author C: with a gate held in the rule lookup, a `fill` on that step leaves `next:household` running headless too (`eligibility-screener / rules-arrive-for-an-old-answer`).
+
+**Changed by group 3.** The machine asks once for a step and the data object it holds, not once per state version: a read after a validation verdict or a status asks nothing again. Through `WizardStateManager` the same resolver is called `2` times when the step is shown, `8` after three characters and `9` after Next (it was `10`). The binding's own call per change is still there: the awaited resolution is not memoised, because a resolver may ask a server and a navigation must ask when it navigates (see the status of FINDING-5). The guide has a section on it now ("When the wizard asks on its own" in `core-concepts.md`).
 
 #### `goTo()` asks guards, not transitions, validates the step it leaves and does not submit it
 
@@ -4286,6 +4417,8 @@ Consequences for a walkthrough:
 - In a runner the banner shows the error of a throwing resolver as soon as the data it reads is typed. Headless it appears on the look after the first one: the look is what reports it. Assert the banner after the `next` that is refused, where both agree. `loan-application / bureau-outage` asserts the banner right after the move that arrives on the review step; both environments converge on it.
 - `events` after a `next` that such a resolver refuses holds one `error:Error` on the first read and two on every later one. Do not assert `events` on those steps.
 - A binding reports it once more after the wizard has left the step (author D): a `goTo()` away from the step whose resolver throws writes the validation result first, on the old step, and the error is reported during a move that goes through. In a runner the banner therefore shows the resolver's error on the step the wizard went to; headless it is empty (`payment-confirmation / no-acquirer-for-the-card` asserts no banner on that step for this reason).
+
+**Changed by group 3.** The report is made once for a step and its data, for a resolver that throws and for one that rejects alike: the table reads `0`, `1`, `1`, `2`, `3`, `3` for the machine (a read after the refused move adds nothing) and `2`, `4` for a binding. The second consequence no longer holds after the first read of a state: `events` after a refused `next` holds one `error:Error` on every read. The third is gone: a `goTo()` away from the step reports nothing, in a runner as headless, and `payment-confirmation / no-acquirer-for-the-card` asserts `banner: null` there. A binding still reports a failure of its own background computation next to the machine's.
 
 The same background work calls an async resolver that waits at a gate: see `examples/scenarios/README.md`, "A wizard at work".
 

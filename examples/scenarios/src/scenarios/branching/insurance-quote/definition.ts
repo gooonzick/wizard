@@ -32,8 +32,9 @@ const reachesExamAge: QuoteGuard = (data, ctx) =>
 	data.age >= (ctx as QuoteContext).underwriting.medicalExamAge();
 const smokes: QuoteGuard = (data) => data.smoker;
 
-// The rules. `andGuards`, `orGuards` and `notGuard` always return an
-// asynchronous guard, also when every part is synchronous.
+// The rules. A guard built with `andGuards`, `orGuards` or `notGuard` is as
+// synchronous as its parts: these answer at once, like the plain functions
+// they are made of.
 const needsNamedDriver = andGuards(insuresCar, wantsNamedDriver);
 const needsDrivingHistory = andGuards(
 	insuresCar,

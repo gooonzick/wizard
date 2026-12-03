@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { incompleteSection, MESSAGES, summarise } from "./sections";
 import { initialRentalApplication, type RentalApplicationData } from "./types";
 
@@ -35,18 +35,6 @@ const application: RentalApplicationData = {
 
 const NOT_ENABLED = (step: string): string => `Step "${step}" is not enabled`;
 
-/**
- * FINDING-16. `WizardProgress` documents that "a finished wizard reports
- * `percentage === 100`". Completion marks the last step only, so a step that
- * was left with `goTo()` ("visited") or never opened ("pristine") keeps a
- * finished wizard below 100.
- */
-const finishedBelowHundred = (percentage: number): KnownIssue => ({
-	finding:
-		"FINDING-16: a finished wizard reports less than 100% when an enabled step was never completed",
-	observed: { progress: percentage },
-});
-
 /** Fills the three sections and arrives on the review. */
 const toReview = (
 	earnings: Partial<RentalApplicationData> = income,
@@ -78,11 +66,14 @@ const happyPath: RentalWalkthrough = {
 					review: "skipped",
 				},
 				visibleFields: ["fullName", "email", "phone"],
-				isLastStep: false,
+				// Every step ahead is locked, so there is no step to go to yet:
+				// the way forward ends here. The guard of the guarantor step is
+				// built with `andGuards` from plain functions and answers at
+				// once, like the others, so the machine knows it synchronously.
+				isLastStep: true,
 				fixture: { summary: [], submitted: [] },
 				history: ["applicant"],
-				// What a binding works out by asking every guard: there is no
-				// step to go to yet.
+				// A binding works it out by asking every guard, and agrees.
 				navigation: {
 					canGoNext: false,
 					canGoPrevious: false,
@@ -584,7 +575,9 @@ const editFromReview: RentalWalkthrough = {
 					income: "completed",
 					review: "completed",
 				},
-				// Submitted, with every section valid.
+				// Submitted, with every section valid: a finished wizard is at
+				// 100%. The household step was left by a jump after its error
+				// and stays "visited": three of four steps are completed.
 				progress: 100,
 				fixture: {
 					submitted: [
@@ -599,8 +592,6 @@ const editFromReview: RentalWalkthrough = {
 					],
 				},
 			},
-			// The household step was left by a jump after its error: 3 of 4.
-			knownIssue: finishedBelowHundred(75),
 		},
 	],
 };
@@ -835,6 +826,26 @@ const editBreaksAnEarlierSection: RentalWalkthrough = {
 			expect: { step: "applicant", progress: 75 },
 		},
 		{
+			// The application marks what is still to do: the review is not
+			// confirmed.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				summary: {
+					valid: false,
+					invalidStepIds: ["review"],
+					firstInvalidStepId: "review",
+				},
+				statuses: {
+					applicant: "completed",
+					household: "completed",
+					income: "completed",
+					review: "error",
+				},
+				progress: 75,
+			},
+		},
+		{
 			do: "fill",
 			data: { email: "ada-at-example.com" },
 			expect: {
@@ -843,13 +854,65 @@ const editBreaksAnEarlierSection: RentalWalkthrough = {
 					applicant: "completed",
 					household: "completed",
 					income: "completed",
-					review: "visited",
+					review: "error",
 				},
 				progress: 75,
 				// A binding's list does.
 				navigation: { canGoNext: false, availableSteps: ["applicant"] },
 			},
 		},
+		{
+			// A run of validateAll does, for what it validates and for what it
+			// had marked. The applicant step is marked. The review is locked
+			// now: the run does not validate it and takes its mark off, and
+			// having asked the guard it knows that the step is off the path.
+			// The two sections in between are locked as well, but they carry
+			// no mark: their statuses wait for the next navigation.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				summary: {
+					valid: false,
+					invalidStepIds: ["applicant"],
+					firstInvalidStepId: "applicant",
+				},
+				statuses: {
+					applicant: "error",
+					household: "completed",
+					income: "completed",
+					guarantor: "skipped",
+					review: "skipped",
+				},
+				// Two of the three steps that count.
+				progress: 67,
+				errors: [],
+				isValid: true,
+			},
+		},
+		{ do: "fill", data: { email: applicant.email } },
+		{
+			// Corrected: the mark comes off, and the step is "completed" again,
+			// as it was before the run marked it. The review is back on the
+			// path and still not confirmed.
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				summary: {
+					valid: false,
+					invalidStepIds: ["review"],
+					firstInvalidStepId: "review",
+				},
+				statuses: {
+					applicant: "completed",
+					household: "completed",
+					income: "completed",
+					guarantor: "skipped",
+					review: "error",
+				},
+				progress: 75,
+			},
+		},
+		{ do: "fill", data: { email: "ada-at-example.com" } },
 		{
 			do: "goTo",
 			step: "review",
@@ -890,7 +953,9 @@ const editBreaksAnEarlierSection: RentalWalkthrough = {
 				step: "applicant",
 				isValid: true,
 				errors: [],
-				// A validation that passes takes the error status away.
+				// A validation that passes takes the error status away. This
+				// mark was put by the refused move, not by validateAll: nothing
+				// remembers that the step had been completed.
 				statuses: { applicant: "active" },
 			},
 		},
@@ -1010,16 +1075,18 @@ const forcedPastABrokenSection: RentalWalkthrough = {
 				completed: true,
 				// Every section is filled in and the application is sent.
 				fixture: { submitted: [{ ...application, confirmAccurate: true }] },
+				// Only the review is completed, one step of four, and the
+				// statuses keep saying so. The percentage is that of a finished
+				// wizard.
 				statuses: {
 					applicant: "visited",
 					household: "pristine",
 					income: "pristine",
+					guarantor: "skipped",
 					review: "completed",
 				},
 				progress: 100,
 			},
-			// Only the review counts as done: 1 of 4.
-			knownIssue: finishedBelowHundred(25),
 		},
 	],
 };

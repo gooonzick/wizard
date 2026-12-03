@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import { initialLaptopData, type LaptopData } from "./types";
 
 type LaptopWalkthrough = Walkthrough<LaptopData>;
@@ -129,16 +129,6 @@ const configureAndOrder: LaptopWalkthrough = {
 	],
 };
 
-// FINDING-32. `validateAll({ updateStatuses: true })` marks invalid steps
-// "error" and never takes the mark off: a step it reports valid a moment
-// later keeps it. For the current step `validate()` clears it and restores
-// "active", so that is what the step below expects.
-const errorMarkStays: KnownIssue = {
-	finding:
-		'FINDING-32: validateAll({ updateStatuses: true }) leaves "error" on a step it now reports valid',
-	observed: { "statuses.model": "error" },
-};
-
 const reviewFindsUntouchedSteps: LaptopWalkthrough = {
 	id: "review-finds-untouched-steps",
 	title: "validateAll reports steps nobody has visited, and can mark them",
@@ -204,12 +194,25 @@ const reviewFindsUntouchedSteps: LaptopWalkthrough = {
 					invalidStepIds: ["specs", "accessories", "delivery", "review"],
 					firstInvalidStepId: "specs",
 				},
-				statuses: { model: "active", specs: "error" },
+				// The run takes its own mark off the step it now finds valid,
+				// and the step is what it was before: the one the user is on.
+				// The others are still invalid and keep theirs.
+				statuses: {
+					model: "active",
+					specs: "error",
+					accessories: "error",
+					"trade-in": "skipped",
+					delivery: "error",
+					review: "error",
+				},
+				// Still nothing but the statuses.
+				errors: [],
+				isValid: true,
+				progress: 0,
 			},
-			knownIssue: errorMarkStays,
 		},
 		{
-			// validate() is what takes the mark off the current step.
+			// Nothing is left for validate() to take off.
 			do: "validate",
 			expect: { isValid: true, errors: [], statuses: { model: "active" } },
 		},
@@ -589,15 +592,54 @@ const tradeInJoinsTheReview: LaptopWalkthrough = {
 				summary: {
 					invalidStepIds: ["specs", "accessories", "delivery", "review"],
 				},
-				// Not validated any more, and still marked: the mark of the run
-				// before stays until the wizard navigates (FINDING-32).
+				// Not validated any more: the run takes the mark of the run
+				// before off. It asked the guard itself and knows that the step
+				// is off the path, so the step is "skipped" at once, without a
+				// navigation, and does not count: 0 of 5.
+				statuses: {
+					model: "active",
+					specs: "error",
+					accessories: "error",
+					"trade-in": "skipped",
+					delivery: "error",
+					review: "error",
+				},
+				progress: 0,
+				navigation: {
+					availableSteps: [
+						"model",
+						"specs",
+						"accessories",
+						"delivery",
+						"review",
+					],
+				},
+			},
+		},
+		{ do: "fill", data: { tradeIn: true } },
+		{
+			do: "validateAll",
+			updateStatuses: true,
+			expect: {
+				summary: {
+					invalidStepIds: [
+						"specs",
+						"accessories",
+						"trade-in",
+						"delivery",
+						"review",
+					],
+				},
+				// On the path again and still without a serial number.
 				statuses: { "trade-in": "error" },
 			},
 		},
+		{ do: "fill", data: { tradeIn: false } },
 		{
 			do: "next",
 			expect: {
 				step: "specs",
+				// The navigation asks the guards, as ever: the mark goes with it.
 				statuses: { model: "completed", "trade-in": "skipped" },
 				progress: 20,
 			},

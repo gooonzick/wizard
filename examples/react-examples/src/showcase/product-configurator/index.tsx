@@ -153,10 +153,15 @@ export function ProductConfiguratorShowcase({
 		if (stepId === state.currentStepId) {
 			return "current";
 		}
-		// FINDING-32: `validateAll({ updateStatuses: true })` would mark these
-		// steps "error", and no later call takes the mark off a step that has
-		// been fixed. The marks are drawn from the summary instead. A step the
-		// user has not been to yet is not held against them.
+		// The marks are drawn from the summary of the dry run, not from the
+		// statuses. `validateAll({ updateStatuses: true })` would write them
+		// into `stepStatuses` (and take them off again once a step is fixed),
+		// but here a step is fixed by jumping to it from the review and back,
+		// and entering a step that is marked "error" makes it "active": a
+		// completed step would come back from its repair as "visited", and
+		// the stepper would call it "not started". A dry run changes nothing
+		// the wizard has recorded, so it can run after every change. A step
+		// the user has not been to yet is not held against them.
 		if (
 			problems.some((problem) => problem.stepId === stepId) &&
 			state.stepStatuses[stepId] !== "pristine"

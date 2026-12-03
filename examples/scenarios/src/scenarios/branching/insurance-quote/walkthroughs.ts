@@ -1209,14 +1209,6 @@ const namedDriverRemoved: QuoteWalkthrough = {
 	],
 };
 
-// FINDING-16. A jump over an enabled step leaves it "pristine", and the
-// percentage of the finished wizard is counted with it.
-const finishedBelowHundred: KnownIssue = {
-	finding:
-		"FINDING-16: a finished wizard reports less than 100% when an enabled step was never completed",
-	observed: { progress: 50 },
-};
-
 const jumpToQuote: QuoteWalkthrough = {
 	id: "jump-to-quote",
 	title: "A jump from the applicant straight to the quote, and finishing there",
@@ -1259,6 +1251,10 @@ const jumpToQuote: QuoteWalkthrough = {
 			expect: {
 				step: "quote",
 				completed: true,
+				// The car step was jumped over and stays "pristine", the
+				// applicant step was left by the jump and stays "visited": two
+				// of four steps are completed. The percentage of a finished
+				// wizard is 100 all the same.
 				statuses: {
 					product: "completed",
 					applicant: "visited",
@@ -1268,7 +1264,6 @@ const jumpToQuote: QuoteWalkthrough = {
 				progress: 100,
 				events: ["complete"],
 			},
-			knownIssue: finishedBelowHundred,
 		},
 	],
 };

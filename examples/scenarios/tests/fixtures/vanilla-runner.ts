@@ -1,4 +1,8 @@
-import { type WizardData, WizardMachine } from "@wizardkit/core";
+import {
+	type WizardData,
+	WizardMachine,
+	type WizardState,
+} from "@wizardkit/core";
 import {
 	type AnyScenario,
 	controlShowsValue,
@@ -79,19 +83,24 @@ function h<K extends keyof HTMLElementTagNameMap>(
  *
  * Where it deliberately differs from the manager:
  *
- * - The navigation flags are "latest wins": every state change starts a
- *   computation and an older result is dropped. The manager runs one
- *   computation at a time and one trailing recompute, so while a resolver or
- *   a guard is waiting its flags can be older than these (FINDING-18).
- *   Transient navigation flags are therefore not comparable between this
- *   runner and a binding: a step that asserts them while a guard or a
- *   resolver is in flight is marked for the bindings, or asserts only what
- *   both show.
+ * - The navigation flags are "latest wins": every change of what they
+ *   depend on starts a computation and an older result is dropped. The
+ *   manager runs one computation at a time and one trailing recompute, so
+ *   while a resolver or a guard is waiting its flags can be older than these
+ *   (FINDING-18). Transient navigation flags are therefore not comparable
+ *   between this runner and a binding: a step that asserts them while a
+ *   guard or a resolver is in flight is marked for the bindings, or asserts
+ *   only what both show.
  *
  * Where it does the same as the manager, in its own code: `isNavigating` is
  * on for the whole of a `cancel()`, whatever settles meanwhile; a second
- * `cancel()` joins the one that is pending; and a cancel that a `reset()`
- * superseded leaves the flags of the session after it alone.
+ * `cancel()` joins the one that is pending; a cancel that a `reset()`
+ * superseded leaves the flags of the session after it alone; and the
+ * navigation flags are computed again only when something they depend on
+ * has changed (the data, the step, the statuses, the history), not for a
+ * state change that is only a validation verdict. A resolver that fails is
+ * therefore reported by this computation once per such change, and not once
+ * more by a `goTo()` that validates the step before it leaves it.
  *
  * Where it copies the bindings, bug included: a navigation that the machine
  * resolves is reported as `true`, also after a veto or a reset (FINDING-2,
@@ -141,8 +150,10 @@ export function mountVanillaRunner(
 		context,
 		instance.initialData,
 		{
-			onStateChange: () => {
-				recomputeNavigation();
+			onStateChange: (state) => {
+				if (navigationInputsChanged(state)) {
+					recomputeNavigation();
+				}
 				update();
 			},
 			onError: controller.onError,
@@ -197,6 +208,36 @@ export function mountVanillaRunner(
 		isLastStep: machine.snapshot.progress.isLastStep,
 		availableSteps: [],
 	};
+	// What the flags depend on, as of the last computation that was started.
+	let navigationInputs: {
+		data: WizardData;
+		stepId: string;
+		statuses: unknown;
+		canGoBack: boolean;
+		path: string;
+	} | null = null;
+	function navigationInputsChanged(state: WizardState<WizardData>): boolean {
+		if (!mounted) {
+			return true;
+		}
+		const next = {
+			data: state.data,
+			stepId: state.currentStepId,
+			statuses: state.stepStatuses,
+			canGoBack: state.canGoBack,
+			path: JSON.stringify([machine.history, machine.visited]),
+		};
+		const previous = navigationInputs;
+		navigationInputs = next;
+		return (
+			previous === null ||
+			previous.data !== next.data ||
+			previous.stepId !== next.stepId ||
+			previous.statuses !== next.statuses ||
+			previous.canGoBack !== next.canGoBack ||
+			previous.path !== next.path
+		);
+	}
 	let navigationRun = 0;
 	function recomputeNavigation(): void {
 		if (!mounted) {

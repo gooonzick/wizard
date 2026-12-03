@@ -61,14 +61,6 @@ const toLineTest: TriageStep[] = [
 	{ do: "next", expect: { step: "line-test" } },
 ];
 
-// FINDING-16. The docs promise 100% for a finished wizard. A wizard that was
-// finished without completing every enabled step reports less.
-const finishedBelowHundred = (observed: number): KnownIssue => ({
-	finding:
-		"FINDING-16: a finished wizard reports less than 100% when an enabled step was never completed",
-	observed: { progress: observed },
-});
-
 // FINDING-17. goNext(), goTo() and submit() refuse to move a completed
 // wizard; goPrevious() and goBack() move it and leave it completed.
 const backAfterCompletion = (
@@ -1644,7 +1636,10 @@ const jumpOverQuestions: TriageWalkthrough = {
 			expect: {
 				step: "contact-support",
 				completed: true,
-				// Two questions were never asked and stay "pristine".
+				// A finished wizard is at 100%. Two questions were never asked
+				// and stay "pristine", one was left by a jump and stays
+				// "visited": two of five steps are completed, and the statuses
+				// say so.
 				progress: 100,
 				statuses: onlyThese({
 					scope: "completed",
@@ -1663,7 +1658,6 @@ const jumpOverQuestions: TriageWalkthrough = {
 					],
 				},
 			},
-			knownIssue: finishedBelowHundred(40),
 		},
 	],
 };
