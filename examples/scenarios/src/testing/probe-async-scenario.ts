@@ -310,9 +310,10 @@ const gatedEntry: AsyncProbeWalkthrough = {
 	options: { hold: ["welcome"] },
 	steps: [
 		{
-			// Nothing in the library says that the wizard is still entering its
-			// first step (FINDING-4): no flag is on. The harness knows, because
-			// it watches the scenario's own code.
+			// The wizard says that it is still entering its first step:
+			// `isEntering` is on, headless and in every runner (FINDING-4). It is
+			// a flag, not a lock: `isBusy` is off, and so are the flags of the
+			// operations.
 			expect: {
 				step: "intro",
 				banner: null,
@@ -320,15 +321,18 @@ const gatedEntry: AsyncProbeWalkthrough = {
 				fixture: { welcomed: false, waiting: ["welcome"] },
 				events: [],
 				isBusy: false,
+				isEntering: true,
 				loading: {
 					isValidating: false,
 					isSubmitting: false,
 					isNavigating: false,
 					isLoadingStep: false,
+					isEntering: true,
 				},
 			},
 		},
 		{
+			// The state change that ends the entry turns the flag off.
 			do: "release",
 			gate: "welcome",
 			expect: {
@@ -336,6 +340,8 @@ const gatedEntry: AsyncProbeWalkthrough = {
 				banner: null,
 				fixture: { welcomed: true, waiting: [] },
 				events: ["enter:intro"],
+				isEntering: false,
+				loading: { isEntering: false },
 			},
 		},
 	],
@@ -349,22 +355,26 @@ const entryFailsAfterReset: AsyncProbeWalkthrough = {
 		{ expect: { step: "intro", banner: null, fixture: { welcomed: true } } },
 		{ do: "hold", gate: "welcome" },
 		{
-			// reset() has returned, the wizard has not finished entering.
+			// reset() has returned, the wizard has not finished entering, and
+			// says so.
 			do: "reset",
 			expect: {
 				step: "intro",
 				banner: null,
 				busy: ["onEnter:intro"],
 				events: ["reset"],
+				isEntering: true,
 			},
 		},
 		{
+			// An entry that fails has ended as well.
 			do: "release",
 			gate: "welcome",
 			expect: {
 				step: "intro",
 				banner: WELCOME_ERROR,
 				events: ["reset", "error:Error"],
+				isEntering: false,
 			},
 		},
 	],
@@ -379,6 +389,8 @@ const lazyEntry: AsyncProbeWalkthrough = {
 			expect: {
 				step: "intro",
 				isLoadingStep: true,
+				// The load is part of the entry.
+				isEntering: true,
 				busy: ["load:intro"],
 				fixture: { welcomed: false },
 				events: [],
@@ -390,6 +402,7 @@ const lazyEntry: AsyncProbeWalkthrough = {
 			expect: {
 				step: "intro",
 				isLoadingStep: false,
+				isEntering: false,
 				banner: null,
 				fixture: { welcomed: true },
 				events: ["enter:intro"],

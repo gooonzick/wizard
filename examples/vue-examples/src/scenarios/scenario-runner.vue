@@ -126,6 +126,7 @@ const isBusy = computed(
 		loading.isSubmitting.value ||
 		loading.isValidating.value ||
 		loading.isLoadingStep.value ||
+		loading.isEntering.value ||
 		runner.value.work.length > 0,
 );
 // What the binding derives, for the two elements that show it.
@@ -134,6 +135,7 @@ const loadingFlags = computed(() => ({
 	isSubmitting: loading.isSubmitting.value,
 	isNavigating: loading.isNavigating.value,
 	isLoadingStep: loading.isLoadingStep.value,
+	isEntering: loading.isEntering.value,
 }));
 const navigationFlags = computed(() => ({
 	canGoNext: navigation.canGoNext.value,

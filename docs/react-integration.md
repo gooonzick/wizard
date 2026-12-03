@@ -92,8 +92,9 @@ export function SignupForm() {
       </button>
       <button
         onClick={() => navigation.goNext()}
-        disabled={!navigation.canGoNext || loading.isNavigating}
+        disabled={loading.isNavigating}
       >
+        {/* On the last step goNext() completes the wizard; canGoNext is false there. */}
         {navigation.isLastStep ? "Complete" : "Next"}
       </button>
     </div>
@@ -176,6 +177,7 @@ loading.isValidating; // Validation in progress?
 loading.isSubmitting; // Submission in progress?
 loading.isNavigating; // Navigation in progress?
 loading.isLoadingStep; // A lazy step's implementation is loading? (see Lazy Steps)
+loading.isEntering; // The first step is still being entered? (see When the wizard is ready)
 ```
 
 #### Actions Slice
@@ -575,9 +577,10 @@ export function StepActions() {
 
       <button
         onClick={() => navigation.goNext()}
-        disabled={!navigation.canGoNext || loading.isValidating}
+        disabled={loading.isNavigating}
       >
-        {loading.isValidating ? "Validating..." : "Next"}
+        {/* On the last step goNext() completes the wizard; canGoNext is false there. */}
+        {loading.isValidating ? "Validating..." : navigation.isLastStep ? "Finish" : "Next"}
       </button>
 
       {loading.isSubmitting && <p>Submitting...</p>}
@@ -695,10 +698,13 @@ function MyWizardForm() {
   const { data, currentStepId } = useWizardData();
 
   // Only subscribes to navigation changes
-  const { canGoNext, goNext } = useWizardNavigation();
+  const { isLastStep, goNext } = useWizardNavigation();
 
   // Only subscribes to validation changes
   const { isValid, validationErrors } = useWizardValidation();
+
+  // Only subscribes to loading flags
+  const { isNavigating } = useWizardLoading();
 
   // Actions don't cause re-renders
   const { updateField } = useWizardActions();
@@ -716,8 +722,9 @@ function MyWizardForm() {
         <p className="error">{Object.values(validationErrors).join(", ")}</p>
       )}
 
-      <button onClick={() => goNext()} disabled={!canGoNext}>
-        Next
+      {/* On the last step goNext() completes the wizard; canGoNext is false there. */}
+      <button onClick={() => goNext()} disabled={isNavigating}>
+        {isLastStep ? "Finish" : "Next"}
       </button>
     </div>
   );
@@ -731,7 +738,7 @@ function MyWizardForm() {
 | `useWizardData<T>()`    | Current step, data, isCompleted          | Form inputs, step content |
 | `useWizardNavigation()` | canGoNext, goNext, goBack, etc.          | Navigation buttons        |
 | `useWizardValidation()` | isValid, validationErrors                | Error display             |
-| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep | Loading indicators        |
+| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering | Loading indicators        |
 | `useWizardActions<T>()` | updateField, validateAll, submit, reset, cancel, serialize, restore | Form handlers             |
 
 ### When to Use Granular Hooks

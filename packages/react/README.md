@@ -160,6 +160,7 @@ loading.isValidating;
 loading.isSubmitting;
 loading.isNavigating;
 loading.isLoadingStep; // a lazy step's implementation is loading
+loading.isEntering; // the first step's onEnter (or lazy load) is still pending
 
 // Actions slice
 actions.updateField("name", "John");
@@ -256,6 +257,7 @@ interface UseWizardLoading {
   isSubmitting: boolean;
   isNavigating: boolean;
   isLoadingStep: boolean; // a lazy step's implementation is loading
+  isEntering: boolean; // the first step is still being entered (after mount, reset, cancel)
 }
 
 interface UseWizardActions<T> {
@@ -329,7 +331,7 @@ function MyWizardForm() {
 - **`useWizardData<T>()`** - Current step ID, step definition, data, completion status
 - **`useWizardNavigation()`** - Navigation state and methods (canGoNext, goNext, etc.)
 - **`useWizardValidation()`** - Validation status and field errors
-- **`useWizardLoading()`** - Loading flags (isValidating, isSubmitting, isNavigating, isLoadingStep)
+- **`useWizardLoading()`** - Loading flags (isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering)
 - **`useWizardActions<T>()`** - All wizard action methods (updateField, submit, reset, preloadStep, etc.)
 
 ### When to Use Granular Hooks

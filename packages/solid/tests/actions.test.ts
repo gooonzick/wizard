@@ -156,6 +156,7 @@ describe("actions", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 	});
 

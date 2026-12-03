@@ -138,7 +138,7 @@ export function useWizardValidation(): UseWizardValidation {
  *
  * @example
  * ```tsx
- * const { isValidating, isSubmitting, isNavigating, isLoadingStep } = useWizardLoading();
+ * const { isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering } = useWizardLoading();
  * ```
  */
 export function useWizardLoading(): UseWizardLoading {
@@ -159,12 +159,14 @@ export function useWizardLoading(): UseWizardLoading {
 			isSubmitting: loadingSnapshot.isSubmitting,
 			isNavigating: loadingSnapshot.isNavigating,
 			isLoadingStep: loadingSnapshot.isLoadingStep,
+			isEntering: loadingSnapshot.isEntering,
 		}),
 		[
 			loadingSnapshot.isValidating,
 			loadingSnapshot.isSubmitting,
 			loadingSnapshot.isNavigating,
 			loadingSnapshot.isLoadingStep,
+			loadingSnapshot.isEntering,
 		],
 	);
 }

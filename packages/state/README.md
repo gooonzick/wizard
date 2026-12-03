@@ -82,7 +82,7 @@ const navUnsub = manager.subscribe(
 - `"state"` - Data or current step changes
 - `"navigation"` - Navigation capabilities (canGoNext, canGoPrevious)
 - `"validation"` - Validation state or errors
-- `"loading"` - Loading flags (isValidating, isSubmitting, isNavigating, isLoadingStep)
+- `"loading"` - Loading flags (isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering)
 - `"all"` - All channels (default)
 
 ### Snapshot Methods
@@ -143,7 +143,7 @@ Updates loading state and notifies loading channel subscribers.
 manager.setLoadingState({ isValidating: true });
 ```
 
-`isLoadingStep` (WIZ-013) is different from the other flags: it mirrors `machine.snapshot.isLoadingStep` and is seeded from the snapshot, so `trackLoading()` only accepts `TrackedLoadingFlag` (`"isValidating" | "isSubmitting" | "isNavigating"`) — `trackLoading("isLoadingStep")` is a type error. `setLoadingState()` likewise only accepts the tracked flags (`isLoadingStep` is a type error). When the machine replaces the current step's definition without any other state change (a background `preloadStep()` / `validateAll()` of the current step), the manager refreshes the `"state"` slice's `currentStep`. The navigation actions and `submit` built by `createWizardActions` resolve a boolean (`true` when the wizard moved or submitted) and never reject. `createWizardActions` also adds `preloadStep(stepId)`, which prefetches a lazy step without touching any loading flag and **never rejects** (failures are reported by the navigation that needs the step; `machine.preloadStep()` itself still rejects).
+`isLoadingStep` (WIZ-013) and `isEntering` are different from the other flags: they mirror `machine.snapshot.isLoadingStep` and `machine.snapshot.isEntering` and are seeded from the snapshot, so `trackLoading()` only accepts `TrackedLoadingFlag` (`"isValidating" | "isSubmitting" | "isNavigating"`) — `trackLoading("isLoadingStep")` and `trackLoading("isEntering")` are type errors. `setLoadingState()` likewise only accepts the tracked flags. `isEntering` is `true` while the step a session starts on is being entered (after the machine was built, a `reset()` or a `cancel()`, until that step's `onEnter` or lazy load has settled); a `restore()` during the entry turns it off. When the machine replaces the current step's definition without any other state change (a background `preloadStep()` / `validateAll()` of the current step), the manager refreshes the `"state"` slice's `currentStep`. The navigation actions and `submit` built by `createWizardActions` resolve a boolean (`true` when the wizard moved or submitted) and never reject. `createWizardActions` also adds `preloadStep(stepId)`, which prefetches a lazy step without touching any loading flag and **never rejects** (failures are reported by the navigation that needs the step; `machine.preloadStep()` itself still rejects).
 
 ### Notification
 

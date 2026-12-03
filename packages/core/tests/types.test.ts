@@ -1,10 +1,19 @@
-import { describe, expectTypeOf, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import { createStep } from "../src/builders/create-step";
+import { createWizard } from "../src/builders/create-wizard";
+import { WizardMachine } from "../src/machine/wizard-machine";
 import type {
 	SyncOrAsync,
 	ValidationResult,
 	WizardContext,
+	WizardData,
 } from "../src/types/base";
+import type {
+	ApiContext,
+	ExtendContext,
+	LoggerContext,
+	RouterContext,
+} from "../src/types/context";
 import type { LazyStepImplementation, StepLoader } from "../src/types/step";
 import type { StepTransition } from "../src/types/transitions";
 
@@ -33,6 +42,92 @@ describe("Base Types", () => {
 
 		expectTypeOf<ExtendedContext>().toMatchTypeOf<WizardContext>();
 		expectTypeOf<{ customField: "value" }>().toMatchTypeOf<ExtendedContext>();
+	});
+});
+
+describe("wizard data declared as the JSDoc of WizardData shows (FINDING-1)", () => {
+	test("a type alias satisfies WizardData as it is", () => {
+		type MyFormData = { name: string; email: string };
+		expectTypeOf<MyFormData>().toMatchTypeOf<WizardData>();
+		const definition = createWizard<MyFormData>("alias")
+			.step("a", (step) => step)
+			.build();
+		expect(definition.initialStepId).toBe("a");
+	});
+
+	test("an interface satisfies it when it extends Record<string, unknown>, and not without", () => {
+		interface WithRecord extends Record<string, unknown> {
+			name: string;
+		}
+		interface Plain {
+			name: string;
+		}
+		expectTypeOf<WithRecord>().toMatchTypeOf<WizardData>();
+		expectTypeOf<Plain>().not.toMatchTypeOf<WizardData>();
+	});
+});
+
+describe("the context helper types (FINDING-33)", () => {
+	const definition = createWizard<{ name: string }>("ctx")
+		.step("a", (step) => step)
+		.build();
+
+	test("each helper is a WizardContext", () => {
+		expectTypeOf<RouterContext>().toMatchTypeOf<WizardContext>();
+		expectTypeOf<LoggerContext>().toMatchTypeOf<WizardContext>();
+		expectTypeOf<ApiContext>().toMatchTypeOf<WizardContext>();
+		expectTypeOf<
+			ExtendContext<WizardContext, RouterContext>
+		>().toMatchTypeOf<WizardContext>();
+		expectTypeOf<
+			ExtendContext<RouterContext, { tenantId: string }>
+		>().toMatchTypeOf<WizardContext>();
+		expectTypeOf<
+			RouterContext & LoggerContext & ApiContext
+		>().toMatchTypeOf<WizardContext>();
+	});
+
+	test("Required<> of a helper asks for the helper's members only", () => {
+		const fetch = <R>(): Promise<R> => Promise.reject(new Error("offline"));
+		const context: WizardContext & Required<ApiContext> = { api: { fetch } };
+		expectTypeOf(context.api.fetch).toBeFunction();
+	});
+
+	test("a value of each helper type is accepted as the context of a wizard", () => {
+		const routerContext: RouterContext = {
+			router: { navigate: () => {}, back: () => {} },
+		};
+		const loggerContext: LoggerContext = {};
+		const apiContext: ApiContext = {};
+		const extended: ExtendContext<WizardContext, RouterContext> = routerContext;
+		const combined: RouterContext & LoggerContext = {
+			...routerContext,
+			logger: { log: () => {}, error: () => {}, debug: () => {} },
+		};
+		for (const context of [
+			routerContext,
+			loggerContext,
+			apiContext,
+			extended,
+			combined,
+		]) {
+			const machine = new WizardMachine(definition, context, { name: "" });
+			expect(machine.snapshot.currentStepId).toBe("a");
+		}
+	});
+
+	test("the router's methods may return a promise", async () => {
+		const visited: string[] = [];
+		const router: NonNullable<RouterContext["router"]> = {
+			navigate: async (path) => {
+				visited.push(path);
+			},
+			back: () => Promise.resolve(),
+		};
+		const context: RouterContext = { router };
+		await context.router?.navigate("/a");
+		await context.router?.back();
+		expect(visited).toEqual(["/a"]);
 	});
 });
 

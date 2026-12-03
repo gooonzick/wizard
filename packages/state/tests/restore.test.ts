@@ -66,6 +66,7 @@ describe("WizardStateManager.runRestore", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 	});
 
@@ -133,6 +134,7 @@ describe("WizardStateManager.runRestore", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 	});
 

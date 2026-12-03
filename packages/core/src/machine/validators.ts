@@ -13,8 +13,27 @@ type SchemaInput<Schema extends StandardSchemaV1> =
 		? Record<string, unknown>
 		: StandardSchemaV1.InferInput<Schema>;
 
+/**
+ * Options of {@link createStandardSchemaValidator}.
+ */
 export interface StandardSchemaValidatorOptions {
+	/**
+	 * The key an issue is filed under, in place of the default (the first
+	 * segment of the issue's path, see {@link createStandardSchemaValidator}).
+	 * Called for every issue. Return `undefined` (or `""`) to file the issue
+	 * under `"general"`, with the form-level issues.
+	 *
+	 * A segment of `issue.path` is a property key or an object `{ key }`,
+	 * depending on the schema library (Zod reports keys, Valibot objects):
+	 * normalise it before you use it, for example
+	 * `(issue) => issue.path?.map((s) => String(typeof s === "object" ? s.key : s)).join(".")`
+	 * for a dotted path.
+	 */
 	mapIssueToField?: (issue: SchemaIssue) => string | undefined;
+	/**
+	 * The message shown for an issue. Default: `issue.message`, or
+	 * `"Invalid value"` when the issue has none.
+	 */
 	formatMessage?: (issue: SchemaIssue) => string;
 }
 
@@ -38,8 +57,50 @@ function extractFieldFromIssue(issue: SchemaIssue): string | undefined {
 const defaultIssueMessage = (issue: SchemaIssue): string =>
 	issue.message ?? "Invalid value";
 
+/** The separator of several messages under one key. */
+const MESSAGE_SEPARATOR = "; ";
+
 /**
- * Creates a validator that combines multiple validators
+ * Collects error messages per key, keeping every message: several messages
+ * under one key are joined with `"; "` in the order they were added, and a
+ * message that is already there for that key is not added twice.
+ */
+class ErrorMessages {
+	private readonly byKey = new Map<string, string[]>();
+
+	add(key: string, message: string): void {
+		const messages = this.byKey.get(key);
+		if (!messages) {
+			this.byKey.set(key, [message]);
+		} else if (!messages.includes(message)) {
+			messages.push(message);
+		}
+	}
+
+	/** The errors, one joined message per key; `undefined` when there is none. */
+	toErrors(): Record<string, string> | undefined {
+		if (this.byKey.size === 0) {
+			return undefined;
+		}
+		const errors: Record<string, string> = {};
+		for (const [key, messages] of this.byKey) {
+			errors[key] = messages.join(MESSAGE_SEPARATOR);
+		}
+		return errors;
+	}
+}
+
+/**
+ * Creates a validator that combines multiple validators: valid when all of
+ * them are. The validators run side by side, and the errors of the ones that
+ * fail are merged.
+ *
+ * **Several messages under one key are all kept**: two validators that report
+ * an error under the same key (two form-level rules made with
+ * `createValidator(predicate, message)`, which both use `"general"`, or two
+ * rules of one field) give one message, the messages joined with `"; "` in
+ * the order of the validators. A message that is already there for the key
+ * is not repeated.
  */
 export function combineValidators<T>(
 	...validators: Validator<T>[]
@@ -47,19 +108,18 @@ export function combineValidators<T>(
 	return async (data: T, ctx: WizardContext): Promise<ValidationResult> => {
 		const results = await Promise.all(validators.map((v) => v(data, ctx)));
 
-		const allErrors = results.reduce(
-			(acc, result) => {
-				if (!result.valid && result.errors) {
-					Object.assign(acc, result.errors);
+		const messages = new ErrorMessages();
+		for (const result of results) {
+			if (!result.valid && result.errors) {
+				for (const [key, message] of Object.entries(result.errors)) {
+					messages.add(key, message);
 				}
-				return acc;
-			},
-			{} as Record<string, string>,
-		);
+			}
+		}
 
 		return {
 			valid: results.every((r) => r.valid),
-			errors: Object.keys(allErrors).length > 0 ? allErrors : undefined,
+			errors: messages.toErrors(),
 		};
 	};
 }
@@ -70,7 +130,10 @@ export function combineValidators<T>(
 export interface RequiredFieldsOptions<T> {
 	/** Custom error messages per field */
 	messages?: Partial<Record<keyof T, string>>;
-	/** Default message template. Use {field} as placeholder */
+	/**
+	 * Default message template. Use {field} as placeholder; every occurrence
+	 * is replaced by the field name.
+	 */
 	defaultMessage?: string;
 }
 
@@ -99,7 +162,7 @@ export function requiredFields<T extends WizardData>(
 			if (value === undefined || value === null || value === "") {
 				const message =
 					options.messages?.[field] ??
-					defaultMessage.replace("{field}", String(field));
+					defaultMessage.replaceAll("{field}", () => String(field));
 				errors[String(field)] = message;
 			}
 		}
@@ -134,7 +197,25 @@ export function createValidator<T>(
 export const alwaysValid: Validator<unknown> = () => ({ valid: true });
 
 /**
- * Wraps a Standard Schema definition into a Wizard validator
+ * Wraps a Standard Schema definition (Zod, Valibot, ArkType, ...) into a
+ * Wizard validator.
+ *
+ * Where an issue goes:
+ *
+ * - **by default under the first segment of its path**: an issue of `email`
+ *   under `"email"`, and an issue inside a nested object
+ *   (`address.city`) under the top-level property (`"address"`). A segment
+ *   that is an object `{ key }` (Valibot) counts by its `key`. An issue
+ *   without a path (a refinement of the whole object) goes under
+ *   `"general"`;
+ * - `options.mapIssueToField` replaces that rule for every issue; when it
+ *   returns `undefined` (or `""`) the issue goes under `"general"`.
+ *
+ * **Several issues under one key are all kept**: their messages are joined
+ * with `"; "`, in the order the schema reported them (a message that is
+ * already there for the key is not repeated). So two broken rules of one
+ * field, two properties of one nested object and two form-level
+ * refinements each give one message that names both.
  */
 export function createStandardSchemaValidator<Schema extends StandardSchemaV1>(
 	schema: Schema,
@@ -147,26 +228,21 @@ export function createStandardSchemaValidator<Schema extends StandardSchemaV1>(
 			return { valid: true };
 		}
 
-		const errors: Record<string, string> = {};
-
+		const messages = new ErrorMessages();
 		for (const issue of result.issues) {
-			const field =
-				options.mapIssueToField?.(issue) ?? extractFieldFromIssue(issue);
+			// A mapping the application gives decides alone: `undefined` from
+			// it means "form-level", not "use the default".
+			const field = options.mapIssueToField
+				? options.mapIssueToField(issue)
+				: extractFieldFromIssue(issue);
 			const message =
 				options.formatMessage?.(issue) ?? defaultIssueMessage(issue);
-
-			if (field) {
-				errors[field] = message;
-			} else if (errors.general) {
-				errors.general = `${errors.general}; ${message}`;
-			} else {
-				errors.general = message;
-			}
+			messages.add(field || "general", message);
 		}
 
 		return {
 			valid: false,
-			errors: Object.keys(errors).length > 0 ? errors : undefined,
+			errors: messages.toErrors(),
 		};
 	};
 }

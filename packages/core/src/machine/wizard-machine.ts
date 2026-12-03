@@ -62,14 +62,36 @@ export interface WizardState<T> {
 	 * step being navigated to) is loading. Transient — never serialized.
 	 */
 	isLoadingStep: boolean;
+	/**
+	 * True while the wizard is entering the step a session starts on: from
+	 * the construction of the machine, a `reset()` (and the reset that ends a
+	 * `cancel()`) until that step's `onEnter` has settled, after the load of
+	 * a lazy initial step and the refresh of function `enabled` guards, and
+	 * `onStepEnter` has been fired. The state change that ends the entry says
+	 * `false`, also when the entry failed (the error goes to `onError` as
+	 * before) or was skipped because the load failed. An entry with nothing
+	 * to wait for (no `onEnter`, no lazy load, no function guard) ends within
+	 * the call that starts it, and the flag is never on for it.
+	 *
+	 * A flag, not a lock: nothing is refused while it is on, so code that
+	 * navigates right after construction works as before (`isBusy` stays
+	 * `false`). It is `false` while the wizard is on another step (a move
+	 * made during the entry), after a `restore()` (which drops a pending
+	 * entry, see `restore()`) and on a destroyed machine. Transient — never
+	 * serialized.
+	 */
+	isEntering: boolean;
 }
 
 /**
  * Versioned internal state: everything in the snapshot except the derived
- * `progress` and the transient `isLoadingStep` flag (WIZ-013), which are
- * merged in by the `snapshot` getter.
+ * `progress` and the transient `isLoadingStep` (WIZ-013) and `isEntering`
+ * flags, which are merged in by the `snapshot` getter.
  */
-type InternalState<T> = Omit<WizardState<T>, "progress" | "isLoadingStep">;
+type InternalState<T> = Omit<
+	WizardState<T>,
+	"progress" | "isLoadingStep" | "isEntering"
+>;
 
 /**
  * JSON-safe serialized wizard runtime state
@@ -546,6 +568,15 @@ export class WizardMachine<T extends WizardData> {
 	 */
 	private loadingStep = false;
 	/**
+	 * The generation whose entry of the initial step is pending
+	 * (`snapshot.isEntering`, FINDING-4): set when a session begins with that
+	 * entry (the constructor, `reset()`), cleared by the entry itself right
+	 * before the state change that ends it. Like `loadingStep` it is kept
+	 * outside `_state`. A session that ends (reset / cancel / restore /
+	 * destroy) makes it stale: the flag is read against the generation.
+	 */
+	private enteringGen: number | undefined;
+	/**
 	 * WIZ-013: generation whose initial-step entry was skipped because the
 	 * initial step's load failed — while set (for the current generation and
 	 * the wizard is still on the initial step) the step has NOT been entered.
@@ -714,6 +745,12 @@ export class WizardMachine<T extends WizardData> {
 		// reset()/cancel() does not fire onStepEnter/onStateChange.
 		const gen = this.generation;
 		const initialStepId = this.definition.initialStepId;
+		// `snapshot.isEntering` is on until this entry ends (FINDING-4), when
+		// it has something to wait for. A reset() has set it already, before
+		// its own state change.
+		if (this.entryWillWait()) {
+			this.enteringGen = gen;
+		}
 
 		// WIZ-013: load a lazy initial step first. On failure the error is
 		// reported (phase "load") and onEnter/onStepEnter are skipped, but the
@@ -742,6 +779,9 @@ export class WizardMachine<T extends WizardData> {
 				this.initialLoadInFlightGen = undefined;
 			}
 			if (prepared.status === "stale") {
+				// The session is over, or the wizard left the step while it
+				// loaded: this entry will not happen.
+				this.endEntering(gen);
 				return;
 			}
 			if (prepared.status === "failed") {
@@ -766,6 +806,7 @@ export class WizardMachine<T extends WizardData> {
 					this.generation !== gen ||
 					(wasLazy && this.state.currentStepId !== initialStepId)
 				) {
+					this.endEntering(gen);
 					return;
 				}
 				this.events.onStepEnter?.(initialStepId, this.state.data);
@@ -789,6 +830,8 @@ export class WizardMachine<T extends WizardData> {
 			}
 			// FIX 7: emit a state change after the awaited onEnter so async onEnter
 			// side effects reach subscribers (harmless when there are none yet).
+			// It is the state change that ends the entry: `isEntering` is off.
+			this.endEntering(gen);
 			this.notifyStateChange();
 			if (guardRefresh?.failure && this.generation === gen) {
 				this.handleError(guardRefresh.failure.error, "transition");
@@ -800,8 +843,49 @@ export class WizardMachine<T extends WizardData> {
 			if (this.generation !== gen) {
 				return;
 			}
+			// The entry has ended, failed: the flag goes off with a state change
+			// of its own, before the error is reported.
+			this.endEntering(gen);
+			this.notifyStateChange();
+			if (this.generation !== gen) {
+				return;
+			}
 			this.handleError(error, "lifecycle");
 		}
+	}
+
+	/**
+	 * Whether the entry of the initial step has something to wait for: a
+	 * lazy load, an `onEnter`, or the refresh of function guards. An entry
+	 * without any of them ends inside the call that starts it, and
+	 * `isEntering` is never turned on for it.
+	 */
+	private entryWillWait(): boolean {
+		const initialStepId = this.definition.initialStepId;
+		return (
+			this.hasFunctionGuards ||
+			this.needsLoad(initialStepId) ||
+			this.resolvedStep(initialStepId).onEnter !== undefined
+		);
+	}
+
+	/** Ends the entry of `gen` (`snapshot.isEntering`), if it is still pending. */
+	private endEntering(gen: number): void {
+		if (this.enteringGen === gen) {
+			this.enteringGen = undefined;
+		}
+	}
+
+	/**
+	 * `snapshot.isEntering`: the entry of the initial step that began this
+	 * session is pending, the wizard is still on that step, and alive.
+	 */
+	private isEnteringInitialStep(): boolean {
+		return (
+			this.enteringGen === this.generation &&
+			!this.isDestroyed &&
+			this.state.currentStepId === this.definition.initialStepId
+		);
 	}
 
 	/**
@@ -851,6 +935,7 @@ export class WizardMachine<T extends WizardData> {
 		const snapshot = {
 			...this.state,
 			isLoadingStep: this.loadingStep,
+			isEntering: this.isEnteringInitialStep(),
 			progress: this.computeProgress(),
 		};
 		// FIX 8: shallow-freeze the snapshot and its stepStatuses to prevent
@@ -938,7 +1023,8 @@ export class WizardMachine<T extends WizardData> {
 	 * - **the frozen state** keeps answering, with the state the wizard was
 	 *   destroyed in and without calling any code of the application:
 	 *   `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`,
-	 *   `visited`, `history`. `isBusy` is `false`. A lazy step whose load
+	 *   `visited`, `history`. `isBusy` and `snapshot.isEntering` are
+	 *   `false`. A lazy step whose load
 	 *   answers later is not installed: `currentStep` stays the object it
 	 *   was. `snapshot.progress.isLastStep` is what the wizard last found out
 	 *   for that step and data, and `false` when it was never asked (nobody
@@ -1043,6 +1129,17 @@ export class WizardMachine<T extends WizardData> {
 	 * of committing over (or emitting against) the restored state. An invalid
 	 * payload throws `WizardRestoreError` BEFORE the bump, leaving in-flight work
 	 * untouched.
+	 *
+	 * **A restore while the first step is being entered** (`snapshot.isEntering`:
+	 * right after construction or a `reset()`, while the initial step's
+	 * `onEnter` or lazy load is pending; the persistence plugin restores in
+	 * `onInit`, exactly then) drops that entry. The `onEnter` that was called
+	 * runs to its end, but nothing comes of it: `onStepEnter` is not fired
+	 * for it, a failure it ends with is not reported, and the restored step
+	 * is not entered (no step hook is replayed, as for any restore). The
+	 * restore's one `onStateChange` already says `isEntering: false`: an
+	 * indicator built on the flag ends there, where one built on
+	 * `onStepEnter` would wait for ever.
 	 *
 	 * The wizard is free at once (`isBusy` is `false`): the lock of the
 	 * superseded operation is dropped with it, and so is a pending `cancel()`,
@@ -1761,6 +1858,13 @@ export class WizardMachine<T extends WizardData> {
 	 * Steps without a `validate` are considered valid. Steps whose `enabled`
 	 * guard resolves to false are skipped entirely (not included in the summary).
 	 *
+	 * A step whose validator throws, or whose `enabled` guard throws or
+	 * rejects, counts as **invalid** with the error's message under
+	 * `errors._error`; its validator is then not called (for a failing
+	 * guard) and nothing is reported through `onError` or to a plugin. The
+	 * call resolves its summary either way: it rejects only when the
+	 * context's `signal` was already aborted (`WizardAbortError`).
+	 *
 	 * By default this does NOT mutate stepStatuses, isValid, or validationErrors,
 	 * does NOT fire onValidation/onStateChange, and is FULLY ISOLATED from plugins
 	 * (no plugin hook — including onError — is dispatched).
@@ -1830,6 +1934,23 @@ export class WizardMachine<T extends WizardData> {
 			},
 		});
 
+		// A guard that fails (throws or rejects) makes its step invalid, with the
+		// guard's message under `_error`, as a validator that throws does
+		// (FINDING-38): the run goes on and resolves its summary, and nothing is
+		// reported (validateAll is fully isolated from the plugin system).
+		const guardErrors = new Map<StepId, ValidationResult>();
+		const askGuard = async (
+			stepId: StepId,
+			step: WizardStepDefinition<T>,
+		): Promise<boolean> => {
+			try {
+				return await evaluateGuard(step.enabled, this.state.data, this.context);
+			} catch (error) {
+				guardErrors.set(stepId, toErrorResult(error));
+				return true;
+			}
+		};
+
 		const entries = Object.entries(this.definition.steps);
 		// WIZ-013: with unloaded lazy steps, evaluate all guards first, load the
 		// enabled lazy steps in parallel, then validate in insertion order.
@@ -1843,11 +1964,7 @@ export class WizardMachine<T extends WizardData> {
 		if (hasUnloaded) {
 			enabledIds = new Set();
 			for (const [stepId, step] of entries) {
-				const enabled = await evaluateGuard(
-					step.enabled,
-					this.state.data,
-					this.context,
-				);
+				const enabled = await askGuard(stepId, step);
 				if (over()) {
 					return validationSummaryUnavailable();
 				}
@@ -1855,7 +1972,10 @@ export class WizardMachine<T extends WizardData> {
 					enabledIds.add(stepId);
 				}
 			}
-			const toLoad = [...enabledIds].filter((id) => this.needsLoad(id));
+			// A step whose guard failed is not loaded: it is invalid already.
+			const toLoad = [...enabledIds].filter(
+				(id) => this.needsLoad(id) && !guardErrors.has(id),
+			);
 			if (toLoad.length > 0) {
 				// Background loads: no isLoadingStep flip, no onError (validateAll is
 				// fully isolated from plugins).
@@ -1880,7 +2000,7 @@ export class WizardMachine<T extends WizardData> {
 			// Skip disabled steps (boolean false OR guard resolving to false).
 			const enabled = enabledIds
 				? enabledIds.has(stepId)
-				: await evaluateGuard(step.enabled, this.state.data, this.context);
+				: await askGuard(stepId, step);
 			if (over()) {
 				return validationSummaryUnavailable();
 			}
@@ -1888,7 +2008,7 @@ export class WizardMachine<T extends WizardData> {
 				continue;
 			}
 
-			let result = loadErrors.get(stepId);
+			let result = guardErrors.get(stepId) ?? loadErrors.get(stepId);
 			if (!result) {
 				const validator = this.resolvedStep(stepId).validate || alwaysValid;
 				try {
@@ -3309,7 +3429,9 @@ export class WizardMachine<T extends WizardData> {
 	 * - Clears validation errors and `isCompleted`.
 	 * - Emits `onStateChange`, then `onReset`, then re-fires `onEnter` /
 	 *   `onStepEnter` for the initial step (async, non-blocking — mirrors
-	 *   constructor behavior).
+	 *   constructor behavior). The state change already says
+	 *   `isEntering: true`; the state change that follows the entry says
+	 *   `false`.
 	 *
 	 * Does NOT call `onComplete` and does NOT fire `onLeave` for the
 	 * outgoing step — `reset()` is a destructive restart, not navigation.
@@ -3351,6 +3473,11 @@ export class WizardMachine<T extends WizardData> {
 		const initialStepId = this.definition.initialStepId;
 		// WIZ-013: loads of the superseded generation no longer drive the flag.
 		this.loadingStep = false;
+		// The state change of this reset already says that the first step is
+		// being entered (`isEntering`); `initializeFirstStep()` ends it.
+		if (this.entryWillWait()) {
+			this.enteringGen = gen;
+		}
 		this.errorMarks.clear();
 		this.stepHistory = [initialStepId];
 		this.visitedSteps = new Set([initialStepId]);

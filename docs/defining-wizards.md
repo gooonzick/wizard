@@ -344,6 +344,8 @@ const step = (s) =>
     );
 ```
 
+`combineValidators` runs the validators side by side and merges their errors. Two errors under one key are both kept: the messages are joined with `"; "` in the order of the validators. That matters for form-level rules: `createValidator(predicate, message)` without a field name files its error under `"general"`, so two such rules that fail together give `{ general: "First rule; Second rule" }`. A message that is already there for the key is not repeated.
+
 ### Using Schema Validation
 
 ```typescript
@@ -358,6 +360,12 @@ const schema = v.object({
 
 const step = (s) => s.title("Account Setup").validateWithSchema(schema);
 ```
+
+Where the issues of a schema go:
+
+- An issue is filed under the **first segment of its path**: `email` under `"email"`, and every issue inside a nested object (`address.city`, `address.postalCode`) under the top-level property, `"address"`. An issue without a path (a refinement of the whole object) goes under `"general"`.
+- **Several issues under one key are all kept**, joined with `"; "` in the order the schema reported them: an empty password that is too short and lacks a digit shows `"Use at least 8 characters; Include at least one digit"`.
+- `mapIssueToField` replaces the first-segment rule, for nested fields for example. Its answer is the key; `undefined` (or `""`) files the issue under `"general"`. A path segment is a key (Zod) or an object `{ key }` (Valibot): see [`createStandardSchemaValidator`](./api/core.md#createstandardschemavalidator-schema-options) for a mapping that handles both.
 
 ### Conditional Step Availability
 
@@ -490,6 +498,20 @@ If you end the session from inside a completion, do it in the `onComplete` event
 So an order is not placed for a user who has left the page: a `submit()` that was waiting for its validator when the component unmounted does not go on to `onSubmit` and `onComplete`. And actions that outlive their wizard (kept in a ref, a closure of a timer, a toast) are inert: in a binding, navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
 
 The commands reject and the validations do not for a reason. An effect that validates when the data changes can run once more with the actions of a wizard that is gone (React StrictMode does exactly that), and nothing is lost when it gets "not valid" for an answer. A `cancel()` that arrives too late has lost something: `definition.onCancel`, the server-side half of the cancel, did not run, and the rejection says so. To cancel a wizard when its component goes away, call `cancel()` in the handler that closes it, before the unmount. What decides is whether the owner of the wizard has already destroyed it when your call runs, not where the call is written: the cleanup of an effect in the component that created the wizard (or in a child of it) usually runs after the binding's own teardown, and then the wizard is destroyed; a cleanup that is guaranteed to run before that teardown still cancels.
+
+### When the wizard is ready
+
+The first step is entered in the background: right after the machine is built, after `reset()`, and after the reset that ends a `cancel()`. Its `onEnter` (and, for a lazy first step, its load) runs while the step is already on screen. `snapshot.isEntering` — `isEntering` in every binding's loading slice — is `true` for exactly that time, and the state change that ends the entry says `false`:
+
+```tsx
+{loading.isEntering && <Spinner label="Preparing the form…" />}
+```
+
+- **It ends** when the entry has ended: `onEnter` settled and `onStepEnter` fired, or the entry failed (the error goes to `onError` as before) or was skipped because the load failed. An entry with nothing to wait for (no `onEnter`, no lazy load, no function `enabled` guard) ends within the call that starts it, and the flag is never on.
+- **It is a flag, not a lock.** Nothing is refused while it is on: code that navigates right after construction works as before, and `isBusy` stays `false`. A navigation that leaves the first step during its entry has its own flags (`isNavigating`); `isEntering` is `false` on the step it arrives on.
+- **A `restore()` during the entry drops it.** This is what the persistence plugin does with a stored draft, in `onInit`, exactly while the first step is entered. The `onEnter` that was called runs to its end, but nothing comes of it: `onStepEnter` is not fired for it, a failure it ends with is not reported, and the restored step is not entered (a restore replays no hook). The restore's one state change already says `isEntering: false`, so a spinner built on the flag ends there — one built on `onStepEnter` would wait for ever.
+- **It says nothing about a persistence load.** A draft that an asynchronous storage adapter is still loading is not an entry: await `plugin.ready` (see [the persistence plugin](./plugins.md#built-in-plugin-createpersistenceplugin)).
+- After `destroy()` it is `false`.
 
 ### When a navigation does not happen
 

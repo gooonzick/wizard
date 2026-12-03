@@ -303,6 +303,7 @@ export function ScenarioRunner(props: ScenarioRunnerProps) {
 		loading.isSubmitting ||
 		loading.isValidating ||
 		loading.isLoadingStep ||
+		loading.isEntering ||
 		runner.work.length > 0;
 
 	return (

@@ -130,6 +130,8 @@ interface WizardStoreLoading {
   isNavigating: boolean;
   /** True while a lazy step's implementation loads (WIZ-013). Mirrored from the machine. */
   isLoadingStep: boolean;
+  /** True while the first step is entered (after creation, reset, cancel): its onEnter or lazy load is pending. Mirrored from the machine; a flag, not a lock. */
+  isEntering: boolean;
 }
 
 interface WizardSnapshot<T>
@@ -235,6 +237,7 @@ interface Wizard<T> {
   readonly isSubmitting: boolean;
   readonly isNavigating: boolean;
   readonly isLoadingStep: boolean;
+  readonly isEntering: boolean;
 
   // Slice getters — parity with the store layer's sub-stores
   readonly state: WizardStoreState<T>;

@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import { USERNAME_SERVICE_ERROR } from "./rules";
 import {
 	initialRegistrationData,
@@ -38,19 +38,6 @@ const registered: RegisteredAccount = {
 };
 
 const ADA_IS_TAKEN = '"ada" is already taken';
-
-// ---------------------------------------------------------------------------
-// Library bugs these walkthroughs expose
-// (docs/superpowers/plans/2026-12-02-example-scenarios-findings.md)
-// ---------------------------------------------------------------------------
-
-// FINDING-13. createStandardSchemaValidator keeps one message per field, the
-// last one. It joins the messages of form-level issues with "; ".
-const fieldMessageLost: KnownIssue = {
-	finding:
-		"FINDING-13: createStandardSchemaValidator keeps only the last issue of a field",
-	observed: { errors: { password: "Include at least one digit" } },
-};
 
 /**
  * The walkthroughs for one schema library. They are the same for both: what
@@ -209,7 +196,8 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 				},
 			},
 			{
-				// An empty password breaks two rules of one field.
+				// An empty password breaks two rules of one field: both messages,
+				// joined in the order the schema reported them.
 				do: "next",
 				refused: true,
 				expect: {
@@ -220,7 +208,6 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					},
 					statuses: { password: "error" },
 				},
-				knownIssue: fieldMessageLost,
 			},
 			{ do: "fill", data: { password: "hunter2", confirmPassword: "hunter" } },
 			{

@@ -199,7 +199,7 @@ Main composable for wizard state management. Returns organized state slices.
 - `state` - Current step, data, `stepStatuses`, `progress` (`ComputedRef`s)
 - `validation` - Validation state and errors
 - `navigation` - Navigation state and methods (`goPrevious`, `goTo`, …)
-- `loading` - Async operation states (`isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`)
+- `loading` - Async operation states (`isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, `isEntering`)
 - `actions` - Data mutations, `validate` / `validateAll`, `submit`, `reset` / `cancel`, `serialize` / `restore`, `preloadStep`
 
 The navigation methods and `actions.submit()` return `Promise<boolean>` and never reject: `true` when the wizard moved (or submitted, or completed), `false` when it did not. On a validation failure the messages are in `validation.validationErrors`. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.

@@ -59,6 +59,7 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 | `isSubmitting` | `boolean` | loading |
 | `isNavigating` | `boolean` | loading |
 | `isLoadingStep` | `boolean` | loading — `true` while a lazy step's implementation loads (WIZ-013) |
+| `isEntering` | `boolean` | loading — `true` while the first step is entered (after creation, `reset`, `cancel`): its `onEnter` or lazy load is pending. A flag, not a lock; `restore` turns it off |
 | `state` | `WizardStoreState<T>` | state |
 | `validation` | `WizardStoreValidation` | validation |
 | `navigation` | `WizardStoreNavigation` | navigation |
@@ -82,7 +83,7 @@ Navigation and `actions.submit()` resolve `true` when the wizard moved (or submi
 | `updateData` | `(updater: (data: T) => T) => void` | |
 | `setData` | `(data: T) => void` | |
 | `validate` | `() => Promise<void>` | Toggles `isValidating`. Resolves on an invalid step; rejects only if aborted. |
-| `validateAll` | `(options?: { updateStatuses?: boolean }) => Promise<ValidationSummary>` | Toggles `isValidating`. Resolves even with invalid steps (a throwing validator counts as invalid); rejects if aborted or if a step's `enabled` guard throws. With `updateStatuses: true`, statuses are not written if `reset()` / `cancel()` / `restore()` / `destroy()` happened while it was running. |
+| `validateAll` | `(options?: { updateStatuses?: boolean }) => Promise<ValidationSummary>` | Toggles `isValidating`. Resolves even with invalid steps (a throwing validator counts as invalid); so does a step whose `enabled` guard throws or rejects (`errors._error`); rejects only if aborted. With `updateStatuses: true`, statuses are not written if `reset()` / `cancel()` / `restore()` / `destroy()` happened while it was running. |
 | `canSubmit` | `() => Promise<boolean>` | |
 | `submit` | `() => Promise<boolean>` | Toggles `isSubmitting`. Resolves `false` when the step was not submitted. |
 | `reset` | `(data?: T) => void` | Fire-and-forget; errors → `onError` (else `console.error`). |

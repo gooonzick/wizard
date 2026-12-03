@@ -243,6 +243,14 @@ describe("a failure the progress calculation finds", () => {
 				// status. The failure is the one that was reported already.
 				await machine.validate();
 				look(machine);
+				// validateAll() asks every guard itself: a failing one makes its
+				// step invalid in the summary and is reported nowhere
+				// (FINDING-38). The error mark it writes is a status.
+				const summary = await machine.validateAll({ updateStatuses: true });
+				expect(summary.invalidStepIds).toEqual(
+					what === "the guard of the next step" ? ["b"] : [],
+				);
+				look(machine);
 				machine.setStepStatus("c", "visited");
 				look(machine);
 				machine.clearHistory();

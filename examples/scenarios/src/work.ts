@@ -8,12 +8,12 @@ import type {
 import type { ScenarioInstance } from "./types";
 
 // Why this exists. A test may only look at a wizard that has stopped working,
-// and the library does not say when that is: no flag is on while the initial
-// step's `onEnter` runs (after the mount, a reset or a cancel), while
-// `restore()` validates the restored step, or while a binding recomputes its
-// navigation slice (FINDING-4). All of these wait for code of the scenario,
-// so the harness watches that code instead: every function of the definition
-// that returns a promise is "running" until the promise settles.
+// and the library does not say all of it: `isEntering` covers the entry of
+// the initial step (after the mount, a reset or a cancel), but no flag is on
+// while a binding recomputes its navigation slice, or while the snapshot asks
+// a guard or a resolver for `progress.isLastStep`. These wait for code of the
+// scenario, so the harness watches that code as well: every function of the
+// definition that returns a promise is "running" until the promise settles.
 
 const HOOKS = ["validate", "onEnter", "onLeave", "onSubmit"] as const;
 

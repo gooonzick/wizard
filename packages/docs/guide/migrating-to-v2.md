@@ -1,11 +1,11 @@
 ---
 title: Migrating to 2.0
-description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well. A navigation says what became of it, a target that fails to enter is taken back, and a completed wizard refuses Back. A restore puts the state back as it was saved and tells the plugins, and only a corrupt stored draft is cleared.
+description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well. A navigation says what became of it, a target that fails to enter is taken back, and a completed wizard refuses Back. A restore puts the state back as it was saved and tells the plugins, and only a corrupt stored draft is cleared. Validators keep every message, a failing guard no longer makes validateAll reject, the state says when the first step is still being entered, and the context helper types work as a context.
 ---
 
 # Migrating to 2.0
 
-WizardKit 2.0 changes seven things:
+WizardKit 2.0 changes eight things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
 - In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something, also when one of your own callbacks calls them while the wizard is calling it. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
@@ -14,6 +14,7 @@ WizardKit 2.0 changes seven things:
 - In every package, a plugin object serves one wizard at a time and is torn down before the next wizard gets it, a wizard that replaces another one starts from the draft its predecessor had not saved yet, listeners, field watchers and plugins hear data changes in the order they were made, and a plugin hook that fails late is not reported against a session it does not belong to. See [Plugins and data notifications](#plugins-and-data-notifications).
 - In every package, the machine's navigation methods resolve what became of the move, so a binding resolves `false` for a move that was vetoed, superseded or dropped; a move whose target fails to enter is taken back; Back is refused on a completed wizard; and a binding's navigation flags no longer wait for a step the wizard has left. See [Navigation outcome and availability](#navigation-outcome-and-availability).
 - In every package, `restore()` puts the validation state back as it was serialized instead of validating the restored step, plugins hear of a restore through a new `onRestore` hook (the analytics report follows a resumed session), and the persistence plugin clears a stored draft after a failed load only when the record is corrupt. See [Restore and persistence](#restore-and-persistence).
+- In every package, several error messages under one key are kept (joined with `"; "`) by `combineValidators` and the schema validator, `validateAll()` resolves its summary when an `enabled` guard fails, the state says when the first step is still being entered (`isEntering`), and the context helper types are wizard contexts. See [Validators, readiness and types](#validators-readiness-and-types).
 
 ## What changed
 
@@ -640,3 +641,47 @@ In 1.x a record that the built-in adapters could not parse (a write cut off by a
 In 2.0 the persistence plugin clears the stored record after a failed load **only when the failure says the record is corrupt**: a `WizardRestoreError`, which the built-in adapters throw for a value that is not JSON, and which the plugin raises itself for a malformed envelope or a state `restore()` refuses. Any other failure of `load()` (a server that cannot be reached, a refused request, an exception of your own adapter) keeps the record: the draft is there for the next page load. As before, nothing is cleared when a write of the record was scheduled while the load was out.
 
 **What to change:** a custom adapter whose stored value can be corrupt should throw (or reject with) a `WizardRestoreError` for it, so that the plugin clears it; anything else it throws keeps the record. If your application removed an unreadable record itself in `onRestoreError`, it can stop doing so for the built-in adapters.
+
+## Validators, readiness and types
+
+These changes are in `@wizardkit/core`; `isEntering` reaches every binding through its loading slice.
+
+### Several messages under one key are kept
+
+In 1.x `combineValidators` merged the errors of its validators with `Object.assign`: of two errors under one key the last one won. Two form-level rules made with `createValidator(predicate, message)` both use the key `"general"`, so a user who broke both was shown one, fixed it, and was refused again with the other. `createStandardSchemaValidator` kept the last issue of a field the same way (an empty password showed "Include at least one digit" and not "Use at least 8 characters"), and the last issue of a nested object.
+
+In 2.0 both keep every message: the messages under one key are joined with `"; "`, in the order of the validators for `combineValidators` and in the order the schema reported the issues for the schema validator. A message that is already there for the key is not repeated. The default key of a schema issue is still the first segment of its path (`address.city` and `address.postalCode` both go under `"address"`, now with both messages), and an issue without a path still goes under `"general"`.
+
+`requiredFields(…, { defaultMessage })` replaces every `{field}` of the template; 1.x replaced the first one only.
+
+**What to change:** if your UI split or matched a message under a key, expect `"first; second"` where it found one message. If you gave form-level validators distinct keys to keep both messages, you may keep doing so.
+
+### A `mapIssueToField` that returns `undefined` files the issue under `"general"`
+
+In 1.x a `mapIssueToField` that returned `undefined` fell back to the default (the first path segment), so it could not make an issue form-level. In 2.0 what it returns is the key, and `undefined` (or `""`) files the issue under `"general"`.
+
+**What to change:** a mapping that returned `undefined` to mean "use the default" must return the default itself. A path segment is a property key (Zod) or an object `{ key }` (Valibot); the reference of [`createStandardSchemaValidator`](./api/core.md#createstandardschemavalidator-schema-options) shows a mapping that handles both, and documents `formatMessage`.
+
+### `validateAll()` resolves when an `enabled` guard fails
+
+In 1.x `validateAll()` rejected with the error of an `enabled` guard that threw or rejected, without a summary and without `onError`, and with `updateStatuses: true` it wrote nothing. A review page that called it without a `catch` got an unhandled rejection.
+
+In 2.0 the step of a failing guard counts as invalid, with the guard's message under `errors._error`, as a step whose validator throws always has: its validator is not called, nothing is reported to `onError` or the plugins, and the call resolves its summary (with `updateStatuses: true` the step is marked `"error"`). The same holds for a binding's `validateAll` action. It still rejects when the context's `signal` was already aborted.
+
+**What to change:** a `catch` around `validateAll()` for a broken guard can go; look for `errors._error` in the summary instead.
+
+### `isEntering`: the first step is still being entered
+
+The first step is entered in the background after the machine is built, after `reset()` and after the reset of a `cancel()`. In 1.x nothing said so: every loading flag was off while the first step's `onEnter` ran, and a "loading" state built on `onStepEnter` never ended after a `restore()` had dropped the entry (the persistence plugin restores exactly then).
+
+In 2.0 `WizardState` has `isEntering: boolean`, and every binding's loading slice has `isEntering` (React `loading.isEntering` and `useWizardLoading()`, Vue `loading.isEntering`, Svelte `$wizard.isEntering` and the runes getter, Solid `wizard.isEntering`). It is `true` from the start of the entry until its `onEnter` (and the load of a lazy first step) has settled; the state change that ends the entry says `false`, also when the entry failed. An entry with nothing to wait for never turns it on. It is a flag, not a lock: nothing is refused while it is on. A `restore()` during the entry drops the entry (its `onEnter` runs to its end, `onStepEnter` is not fired for it, a failure it ends with is not reported) and its one state change says `isEntering: false`. One more state change than in 1.x: an entry that fails now emits `onStateChange` (with `isEntering: false`) before its error is reported. See [When the wizard is ready](./defining-wizards.md#when-the-wizard-is-ready).
+
+**What to change:** code that builds a `WizardState` or a `LoadingState` object literal (a test double, a mock of a binding) adds `isEntering`, and a test that compares a whole loading slice with `toEqual` adds `isEntering: false`. A spinner for the first step that you built from `onStepEnter`, `onReset` and `onError` can use the flag instead.
+
+### The context helper types are wizard contexts
+
+In 1.x `RouterContext`, `LoggerContext` and `ApiContext` were interfaces without the index signature of `WizardContext`, so a value of one of them was refused as the context of a wizard (TS2345), and the API reference described other members than the source.
+
+In 2.0 they are object type aliases, so a value of one of them, or of an intersection of them, is a `WizardContext` as it is. The members are those of the source: `RouterContext["router"]` has `navigate(path)` and `back()`, both of which may now return a promise (`SyncOrAsync<void>`); `LoggerContext["logger"]` has `log`, `error` and `debug`; `ApiContext["api"]` has `fetch`. `ExtendContext<Base, Extra>` is `Base & Extra`. The JSDoc of `WizardData` no longer shows an interface as wizard data: an interface has no implicit index signature and must extend `Record<string, unknown>`.
+
+**What to change:** nothing for code that compiled. The intersection you may have written to make a helper usable (`WizardContext & RouterContext`) still works and can be shortened to `RouterContext`. A module augmentation of one of these interfaces (`declare module "@wizardkit/core" { interface RouterContext { … } }`) no longer merges: intersect your own type instead.

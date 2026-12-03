@@ -106,13 +106,15 @@ export class WizardStateManager<T extends WizardData> {
 		// Initialize state cache
 		const snapshot = this.machine.snapshot;
 
-		// Loading flags: the three UI flags start off; isLoadingStep mirrors the
-		// machine, which may already be loading a lazy initial step (WIZ-013).
+		// Loading flags: the three UI flags start off; isLoadingStep and
+		// isEntering mirror the machine, which may already be loading a lazy
+		// initial step (WIZ-013) or waiting for the initial step's onEnter.
 		this.loadingCache = {
 			isValidating: false,
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: snapshot.isLoadingStep,
+			isEntering: snapshot.isEntering,
 		};
 
 		this.snapshotCache = snapshot;
@@ -566,8 +568,8 @@ export class WizardStateManager<T extends WizardData> {
 
 	/**
 	 * Update the manager-owned loading flags and notify the loading channel.
-	 * `isLoadingStep` is machine-owned (mirrored in handleStateChange) and is
-	 * deliberately not accepted here.
+	 * `isLoadingStep` and `isEntering` are machine-owned (mirrored in
+	 * handleStateChange) and are deliberately not accepted here.
 	 */
 	setLoadingState(
 		update: Partial<Pick<LoadingState, TrackedLoadingFlag>>,
@@ -941,12 +943,16 @@ export class WizardStateManager<T extends WizardData> {
 			affected.push("navigation");
 		}
 
-		// WIZ-013: isLoadingStep is owned by the machine. Mirror it into the
-		// loading cache.
-		if (newState.isLoadingStep !== oldState.isLoadingStep) {
+		// WIZ-013: isLoadingStep is owned by the machine, and so is isEntering.
+		// Mirror them into the loading cache.
+		if (
+			newState.isLoadingStep !== this.loadingCache.isLoadingStep ||
+			newState.isEntering !== this.loadingCache.isEntering
+		) {
 			this.loadingCache = {
 				...this.loadingCache,
 				isLoadingStep: newState.isLoadingStep,
+				isEntering: newState.isEntering,
 			};
 			affected.push("loading");
 		}

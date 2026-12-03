@@ -303,7 +303,7 @@ export function ScenarioRunner(props: ScenarioRunnerProps) {
 				validating: {String(wizard.isValidating)} · submitting:{" "}
 				{String(wizard.isSubmitting)} · navigating:{" "}
 				{String(wizard.isNavigating)} · loading a step:{" "}
-				{String(wizard.isLoadingStep)}
+				{String(wizard.isLoadingStep)} · entering: {String(wizard.isEntering)}
 			</p>
 			<p class="description" {...navigationAttributes(wizard.navigation)}>
 				can go next: {String(wizard.canGoNext)} · can go back:{" "}

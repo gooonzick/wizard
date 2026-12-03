@@ -381,10 +381,17 @@ import { createStandardSchemaValidator } from "@wizardkit/core";
 import { mySchema } from "./schema"; // Anything exposing the ~standard interface
 
 const step = {
-  validate: createStandardSchemaValidator(mySchema, {
-    mapIssueToField: (issue) => issue.path?.[0]?.toString(),
-  }),
+  // Issues go under the first segment of their path (`address.city` under
+  // "address"); several messages under one key are joined with "; ".
+  validate: createStandardSchemaValidator(mySchema),
 };
+
+// Your own keys: a path segment is a key (Zod) or an object { key } (Valibot).
+// Returning undefined files the issue under "general".
+const dotted = createStandardSchemaValidator(mySchema, {
+  mapIssueToField: (issue) =>
+    issue.path?.map((s) => String(typeof s === "object" ? s.key : s)).join("."),
+});
 ```
 
 ### Guard Combinators

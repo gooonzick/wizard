@@ -711,6 +711,9 @@ function checkExpectation(
 	if (expectation.isLoadingStep !== undefined) {
 		check("isLoadingStep", expectation.isLoadingStep, observed.isLoadingStep);
 	}
+	if (expectation.isEntering !== undefined) {
+		check("isEntering", expectation.isEntering, observed.isEntering);
+	}
 
 	if (Array.isArray(expectation.errors)) {
 		check(

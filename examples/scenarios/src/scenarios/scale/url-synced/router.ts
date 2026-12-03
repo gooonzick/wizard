@@ -1,4 +1,4 @@
-import type { RouterContext, StepId, WizardContext } from "@wizardkit/core";
+import type { RouterContext, StepId } from "@wizardkit/core";
 
 // The wizard does not know about URLs. It gets a router through its context
 // (`RouterContext`), and the hooks of the definition tell that router where
@@ -26,22 +26,23 @@ export function stepOfPath(path: string): StepId | null {
  * where the address bar is, so that it neither pushes the page it is on nor
  * grows the history when the user steps back.
  *
- * Both methods may return a promise: the hook that calls them returns it,
- * and the wizard waits for the router before it reports the step as entered.
+ * Both methods may return a promise (`RouterContext` allows it): the hook
+ * that calls them returns it, and the wizard waits for the router before it
+ * reports the step as entered. `navigate` rejects or throws when the router
+ * refuses; `back` is the browser's Back button.
  */
 export interface StepRouter extends NonNullable<RouterContext["router"]> {
-	/** Pushes a new entry. Rejects or throws when the router refuses. */
-	navigate: (path: string) => void | Promise<void>;
-	/** One entry back, as the browser's Back button. */
-	back: () => void | Promise<void>;
 	/** The path in the address bar. */
 	current: () => string;
 	/** The path Back would return to, or `null` at the start of the history. */
 	behind: () => string | null;
 }
 
-/** What the sign-up wizard expects to find in its context. */
-export type UrlSyncedContext = WizardContext & { router: StepRouter };
+/**
+ * What the sign-up wizard expects to find in its context: the library's
+ * `RouterContext`, with a router that is always there.
+ */
+export type UrlSyncedContext = RouterContext & { router: StepRouter };
 
 /**
  * The session history of a browser tab, in memory. A walkthrough reads it

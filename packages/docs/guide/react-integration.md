@@ -181,6 +181,7 @@ loading.isValidating; // Validation in progress?
 loading.isSubmitting; // Submission in progress?
 loading.isNavigating; // Navigation in progress?
 loading.isLoadingStep; // A lazy step's implementation is loading? (see Lazy Steps)
+loading.isEntering; // The first step is still being entered? (see When the wizard is ready)
 ```
 
 #### Actions Slice
@@ -749,7 +750,7 @@ function MyWizardForm() {
 | `useWizardData<T>()`    | Current step, data, isCompleted          | Form inputs, step content |
 | `useWizardNavigation()` | canGoNext, goNext, goBack, etc.          | Navigation buttons        |
 | `useWizardValidation()` | isValid, validationErrors                | Error display             |
-| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep | Loading indicators        |
+| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering | Loading indicators        |
 | `useWizardActions<T>()` | updateField, validateAll, submit, reset, cancel, serialize, restore | Form handlers             |
 
 ### When to Use Granular Hooks

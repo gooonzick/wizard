@@ -183,7 +183,7 @@ creation — they are not reactive; recreate the store to reconfigure):
 | `state` | `Readable<WizardStoreState<T>>` | `currentStepId`, `currentStep`, `data`, `isCompleted`, `stepStatuses`, `progress` |
 | `validation` | `Readable<WizardStoreValidation>` | `isValid`, `validationErrors` |
 | `navigation` | `Readable<WizardStoreNavigation>` | `canGoNext`, `canGoPrevious`, `canGoBack`, `isFirstStep`, `isLastStep`, `visitedSteps`, `availableSteps`, `stepHistory` |
-| `loading` | `Readable<WizardStoreLoading>` | `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep` |
+| `loading` | `Readable<WizardStoreLoading>` | `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, `isEntering` |
 | `actions` | `WizardStoreActions<T>` | see below |
 | `goNext` / `goPrevious` / `goTo` | `() => Promise<boolean>` | flat navigation methods; resolve `false` when the wizard did not move, never reject |
 | `goBack` / `goToStep` | deprecated | use `goPrevious()` / `goTo(stepId)` |

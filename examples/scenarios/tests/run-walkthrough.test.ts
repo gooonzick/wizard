@@ -59,6 +59,7 @@ const idleState = (step: string): ObservedState => ({
 	fields: {},
 	options: {},
 	isLoadingStep: false,
+	isEntering: false,
 	summary: null,
 	work: [],
 	unsettled: [],
@@ -842,6 +843,8 @@ describe("a wizard that is still working", () => {
 		expect(result.failure?.problems).toEqual([
 			"the wizard did not become idle after it was mounted",
 			'busy: expected [], got ["onEnter:intro"]',
+			// The library says so itself now (FINDING-4).
+			'flags: expected [], got ["isEntering"]: nothing is supposed to run and these busy flags of the library are on',
 		]);
 	});
 
@@ -859,7 +862,7 @@ describe("a wizard that is still working", () => {
 		expect(result.failure?.problems).toEqual([
 			"the wizard did not become idle after it was mounted",
 			'busy: expected [], got ["load:intro"]',
-			'flags: expected [], got ["isLoadingStep"]: nothing is supposed to run and these busy flags of the library are on',
+			'flags: expected [], got ["isEntering","isLoadingStep"]: nothing is supposed to run and these busy flags of the library are on',
 		]);
 	});
 

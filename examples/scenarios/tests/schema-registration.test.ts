@@ -53,31 +53,41 @@ describe.each(
 		]);
 	});
 
-	it("keys an issue by the first segment of its path when mapIssueToField is not given", async () => {
+	// What the issues of each top-level property say, in the order both
+	// libraries report them.
+	const NESTED_MESSAGES = {
+		account:
+			"Use lowercase letters, digits and underscores only; Enter a valid email address",
+		credentials: "Use at least 8 characters; The passwords do not match",
+		profile:
+			"Enter a name of at least 2 characters; You must be 16 or older to register",
+	};
+
+	it("files an issue under the first segment of its path when mapIssueToField is not given, and keeps every message", async () => {
 		const validate = createStandardSchemaValidator(request);
 		const result = await validate(invalid, {});
 
-		// Seven issues under four keys: the two of "account" share one message.
+		// Seven issues under four keys: the two issues of "account",
+		// "credentials" and "profile" are joined with "; ", in the order the
+		// schema reported them (FINDING-13, decisions 3 and 17).
 		expect(result.valid).toBe(false);
-		expect(Object.keys(result.errors ?? {}).sort()).toEqual([
-			"account",
-			"consents",
-			"credentials",
-			"profile",
-		]);
+		expect(result.errors).toEqual({
+			...NESTED_MESSAGES,
+			// Each library words the missing consent its own way.
+			consents: expect.any(String),
+		});
+		expect(result.errors?.consents).not.toContain("; ");
 	});
 
-	it("falls back to the first segment when mapIssueToField returns undefined", async () => {
+	it("files every issue under general when mapIssueToField returns undefined", async () => {
 		const validate = createStandardSchemaValidator(request, {
 			mapIssueToField: () => undefined,
 		});
 		const result = await validate(invalid, {});
 
-		expect(Object.keys(result.errors ?? {}).sort()).toEqual([
-			"account",
-			"consents",
-			"credentials",
-			"profile",
-		]);
+		// Not the first segment: undefined means "form-level" (decision 17).
+		expect(Object.keys(result.errors ?? {})).toEqual(["general"]);
+		expect(result.errors?.general.split("; ")).toHaveLength(7);
+		expect(result.errors?.general).toContain(NESTED_MESSAGES.account);
 	});
 });

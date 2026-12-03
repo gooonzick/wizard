@@ -223,6 +223,7 @@ loading.isValidating.value; // Validation in progress? (ComputedRef)
 loading.isSubmitting.value; // Submission in progress? (ComputedRef)
 loading.isNavigating.value; // Navigation in progress? (ComputedRef)
 loading.isLoadingStep.value; // A lazy step's implementation is loading? (ComputedRef, see Lazy Steps)
+loading.isEntering.value; // The first step is still being entered? (see When the wizard is ready)
 ```
 
 #### Actions Slice
@@ -732,10 +733,13 @@ import {
 const { data, currentStepId } = useWizardData();
 
 // Only subscribes to navigation changes
-const { canGoNext, goNext } = useWizardNavigation();
+const { isLastStep, goNext } = useWizardNavigation();
 
 // Only subscribes to validation changes
 const { isValid, validationErrors } = useWizardValidation();
+
+// Only subscribes to loading flags
+const { isNavigating } = useWizardLoading();
 
 // Actions don't cause re-renders
 const { updateField } = useWizardActions();
@@ -755,7 +759,10 @@ const name = useWizardField<{ name: string }, "name">("name");
       <p>{{ Object.values(validationErrors.value).join(", ") }}</p>
     </div>
 
-    <button @click="goNext" :disabled="!canGoNext.value">Next</button>
+    <!-- On the last step goNext() completes the wizard; canGoNext is false there. -->
+    <button @click="goNext()" :disabled="isNavigating">
+      {{ isLastStep ? "Finish" : "Next" }}
+    </button>
   </div>
 </template>
 ```
@@ -767,7 +774,7 @@ const name = useWizardField<{ name: string }, "name">("name");
 | `useWizardData<T>()`    | Current step, data, isCompleted          | Form inputs, step content |
 | `useWizardNavigation()` | canGoNext, goNext, goBack, etc.          | Navigation buttons        |
 | `useWizardValidation()` | isValid, validationErrors                | Error display             |
-| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep | Loading indicators        |
+| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering | Loading indicators        |
 | `useWizardActions<T>()` | updateField, validateAll, submit, reset, cancel, serialize, restore | Form handlers             |
 | `useWizardField<T>()`   | Writable computed ref (`wizard, field` or field-only in Provider) | `v-model` field binding   |
 

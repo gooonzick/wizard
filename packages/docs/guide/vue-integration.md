@@ -228,6 +228,7 @@ loading.isValidating.value; // Validation in progress? (ComputedRef)
 loading.isSubmitting.value; // Submission in progress? (ComputedRef)
 loading.isNavigating.value; // Navigation in progress? (ComputedRef)
 loading.isLoadingStep.value; // A lazy step's implementation is loading? (ComputedRef, see Lazy Steps)
+loading.isEntering.value; // The first step is still being entered? (see When the wizard is ready)
 ```
 
 #### Actions Slice
@@ -785,7 +786,7 @@ const name = useWizardField<{ name: string }, "name">("name");
 | `useWizardData<T>()`    | Current step, data, isCompleted          | Form inputs, step content |
 | `useWizardNavigation()` | canGoNext, goNext, goBack, etc.          | Navigation buttons        |
 | `useWizardValidation()` | isValid, validationErrors                | Error display             |
-| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep | Loading indicators        |
+| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering | Loading indicators        |
 | `useWizardActions<T>()` | updateField, validateAll, submit, reset, cancel, serialize, restore | Form handlers             |
 | `useWizardField<T>()`   | Writable computed ref (`wizard, field` or field-only in Provider) | `v-model` field binding   |
 

@@ -364,6 +364,8 @@ describe("the DOM driver waits for a wizard that is still working", () => {
 		expect(result.failure?.problems).toEqual([
 			"the wizard did not become idle after it was mounted",
 			'busy: expected [], got ["onEnter:intro"]',
+			// The library says so itself now (FINDING-4).
+			'flags: expected [], got ["isEntering"]: nothing is supposed to run and these busy flags of the library are on',
 		]);
 	});
 
@@ -381,7 +383,7 @@ describe("the DOM driver waits for a wizard that is still working", () => {
 		expect(result.failure?.problems).toEqual([
 			"the wizard did not become idle after it was mounted",
 			'busy: expected [], got ["load:intro"]',
-			'flags: expected [], got ["isLoadingStep"]: nothing is supposed to run and these busy flags of the library are on',
+			'flags: expected [], got ["isEntering","isLoadingStep"]: nothing is supposed to run and these busy flags of the library are on',
 		]);
 	});
 
@@ -780,6 +782,7 @@ describe("the DOM driver detects a runner that breaks the contract", () => {
 			fields: { quantity: 1, hasPromoCode: false },
 			options: {},
 			isLoadingStep: false,
+			isEntering: false,
 			summary: null,
 			work: [],
 			unsettled: [],
@@ -790,6 +793,7 @@ describe("the DOM driver detects a runner that breaks the contract", () => {
 					isSubmitting: false,
 					isNavigating: false,
 					isLoadingStep: false,
+					isEntering: false,
 				},
 				navigation: { isFirstStep: true, isLastStep: false },
 			},

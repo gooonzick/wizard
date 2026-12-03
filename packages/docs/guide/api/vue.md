@@ -99,6 +99,8 @@ interface UseWizardLoading {
   isNavigating: ComputedRef<boolean>;
   /** True while a lazy step's implementation loads (WIZ-013). Mirrored from the machine. */
   isLoadingStep: ComputedRef<boolean>;
+  /** True while the first step is entered (after mount, reset, cancel): its onEnter or lazy load is pending. Mirrored from the machine; a flag, not a lock. */
+  isEntering: ComputedRef<boolean>;
 }
 
 interface UseWizardActions<T> {
@@ -182,7 +184,7 @@ For fine-grained subscriptions, use `WizardProvider` with these composables:
 const { data, currentStepId, currentStep, isCompleted } = useWizardData<T>();
 const { canGoNext, canGoPrevious, canGoBack, goNext, goPrevious, goTo, ... } = useWizardNavigation();
 const { isValid, validationErrors } = useWizardValidation();
-const { isValidating, isSubmitting, isNavigating, isLoadingStep } = useWizardLoading();
+const { isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering } = useWizardLoading();
 const {
   updateField,
   updateData,

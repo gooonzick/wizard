@@ -167,6 +167,7 @@ export function useWizard<T extends WizardData>(
 		isSubmitting: computed(() => loading.value.isSubmitting),
 		isNavigating: computed(() => loading.value.isNavigating),
 		isLoadingStep: computed(() => loading.value.isLoadingStep),
+		isEntering: computed(() => loading.value.isEntering),
 	};
 
 	const actionsSlice: UseWizardActions<T> = {

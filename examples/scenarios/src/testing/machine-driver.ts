@@ -281,6 +281,9 @@ export async function createMachineDriver(
 			if (snapshot.isLoadingStep) {
 				flags.push("isLoadingStep");
 			}
+			if (snapshot.isEntering) {
+				flags.push("isEntering");
+			}
 			return {
 				step: snapshot.currentStepId,
 				completed: snapshot.isCompleted,
@@ -294,6 +297,7 @@ export async function createMachineDriver(
 				fields,
 				options,
 				isLoadingStep: snapshot.isLoadingStep,
+				isEntering: snapshot.isEntering,
 				summary,
 				work: running(),
 				unsettled: [...unsettled],

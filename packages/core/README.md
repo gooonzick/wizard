@@ -200,6 +200,7 @@ createWizard<Application>("loan")
   .build();
 
 machine.snapshot.isLoadingStep; // true while the current/target step loads
+machine.snapshot.isEntering; // true while the first step's onEnter (or lazy load) is pending
 machine.preloadStep("documents").catch(() => {}); // prefetch, e.g. on hover of "Next"
 ```
 

@@ -483,6 +483,8 @@ const machine = new WizardMachine(definition, context, initialData, {
 
 `WizardState` carries `isLoadingStep: boolean` — `true` while a lazy step's implementation loads (WIZ-013). It is transient, never serialized, and flips back to `false` once the load settles. Only foreground loads (navigation, `submit()`, the initial step) set it; background loads (`preloadStep()`, `validateAll()`, `canSubmit()`) do not, but a background load that replaces the **current** step's definition emits one `onStateChange` so bindings refresh `currentStep`. See [Lazy Steps](./defining-wizards.md#lazy-steps).
 
+`WizardState` also carries `isEntering: boolean` — `true` while the step a session starts on is being entered: after the machine was built, after `reset()` and after the reset that ends a `cancel()`, until that step's `onEnter` (and the load of a lazy initial step) has settled. Show a spinner for the first step with it. It is a flag, not a lock: nothing is refused while it is on. See [When the wizard is ready](./defining-wizards.md#when-the-wizard-is-ready).
+
 ### Reacting to data changes
 
 `onDataChange` fires after any data mutation (`updateField`, `updateData`, or `setData`) that actually changes at least one top-level field, with the previous data, the next data, and the list of changed keys. It fires **after** `onStateChange`, and is **not** fired by `reset()`, `restore()`, or navigation. A no-op update (setting a field to its current value) fires nothing.

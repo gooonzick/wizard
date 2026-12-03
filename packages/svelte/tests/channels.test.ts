@@ -50,6 +50,7 @@ describe("channel sub-stores", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 	});
 
@@ -108,6 +109,7 @@ describe("channel sub-stores", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 		unsubscribe();
 	});

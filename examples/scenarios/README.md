@@ -232,7 +232,7 @@ The compiler holds `name` to the last column. A `number` field on a property of 
 
 Option values are non-empty and unique. When the data holds a value the field does not offer at the moment, the control shows "nothing chosen" (the placeholder of a select, no radio checked) and the data keeps the value. `fill` only accepts a value the field offers at the moment.
 
-A hook cannot write wizard data, so what it loads lives in a service of the context, and `options` reads it from there. A runner reads the options again whenever the wizard state changes. It shows a step it navigated to after that step's `onEnter` has ended, so the loaded options are there. The **first** step is different: it is shown before its `onEnter` has ended and nothing is reported when it does (FINDING-4). Do not let the options of the first step depend on its own `onEnter`.
+A hook cannot write wizard data, so what it loads lives in a service of the context, and `options` reads it from there. A runner reads the options again whenever the wizard state changes. It shows a step it navigated to after that step's `onEnter` has ended, so the loaded options are there. The **first** step is different: it is shown while its `onEnter` is still running (`isEntering` is on until it has ended). Do not let the options of the first step depend on its own `onEnter`.
 
 `visibleWhen(data)` hides a field. Hiding never clears the value.
 
@@ -347,13 +347,14 @@ For `validate` and `validateAll`, `refused` means the call rejected: the wizard 
 | `visibleFields` | Exactly the fields rendered on the current step, in order | both |
 | `options` | The option values a `select` or `radio` of the current step offers, in order, only the listed fields | both |
 | `isLoadingStep` | A lazy step is loading in the foreground | both |
+| `isEntering` | The step a session starts on is being entered (after the mount, a reset or a cancel): its `onEnter` or lazy load is pending | both |
 | `summary` | The result of the last `validateAll`: `valid`, `invalidStepIds`, `firstInvalidStepId`, only the listed ones. `null` before the first one. | both |
 | `fixture` | `fixture.observe()`, only the listed properties | both |
 | `busy` | What is still running, exactly (see "A wizard at work") | both |
 | `history`, `visited` | Navigation history and visited steps | headless |
 | `events` | Machine events since the last action started: `enter:<step>`, `leave:<step>`, `submit:<step>`, `complete`, `cancel`, `reset`, `error:<ErrorName>` | headless |
 | `isBusy` | `machine.isBusy`: a navigation, a submit or a cancel owns the wizard | headless |
-| `loading` | The binding's loading slice: `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, only the listed flags | runners |
+| `loading` | The binding's loading slice: `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, `isEntering`, only the listed flags | runners |
 | `navigation` | The binding's navigation slice: `canGoNext`, `canGoPrevious`, `isFirstStep`, `isLastStep`, `availableSteps`, only the listed ones | runners |
 
 An expectation is checked on an **idle** wizard: no action unsettled, none of the scenario's code still running, no busy flag of the library on. The interpreter waits for that after the mount and after every step, then reads the state at the start of a task, when everything the wizard does in microtasks has happened. A wizard that is not idle within the timeout (1 second by default) fails the step, and the report says what is still running:
@@ -467,11 +468,11 @@ const doubleClick: Walkthrough<BookingData, BookingOptions> = {
 
 #### What "idle" means, and what it does not cover
 
-The library has no flag for some of the work a wizard does (FINDING-4), so the harness watches the scenario's own code. A wizard is **idle** when all three hold:
+The library has no flag for some of the work a wizard does (a binding's navigation slice is computed in the background, and a guard or a resolver may be asked by the snapshot itself), so the harness watches the scenario's own code. A wizard is **idle** when all three hold:
 
 1. every action the driver started has settled (the promise of the machine's method headless, the entry of the action log in a runner);
 2. no function of the definition has returned a promise that is still pending: the `validate`, `onEnter`, `onLeave` and `onSubmit` of a step or of a lazy implementation, a `load`, an `enabled` guard, a `next` / `previous` transition, `onComplete`, `onCancel` (`trackWork()`, `src/work.ts`);
-3. the library's own busy flags are off: `isBusy` and `isLoadingStep` headless, the four flags of the loading slice in a runner.
+3. the library's own busy flags are off: `isBusy`, `isLoadingStep` and `isEntering` headless, the five flags of the loading slice in a runner.
 
 Nothing else counts. An idle wizard may still have this under way, and an expectation may be read before it ends:
 
@@ -758,7 +759,7 @@ import { TEST_IDS, GOTO_OPTIONS, PRIMARY_LABELS, visibleFields, fieldOptions, to
 | --- | --- | --- | --- | --- | --- |
 | Root | `scenario-runner` | any | 1 | `data-scenario` = `scenario.id`<br>`data-step` = `state.currentStepId`<br>`data-completed` = `"true"` or `"false"` from `state.isCompleted`<br>`data-valid` = `"true"` or `"false"` from `validation.isValid`<br>`data-work` = `JSON.stringify(runner.work)` | Contains every other element. Stays mounted after completion. |
 | Progress | `progress` | any | 1 | `data-percentage` = `state.progress.percentage` | Free |
-| Loading | `loading` | any | 1 | `loadingAttributes(loading)`: `data-is-validating`, `data-is-submitting`, `data-is-navigating`, `data-is-loading-step`, each `"true"` or `"false"` | Free |
+| Loading | `loading` | any | 1 | `loadingAttributes(loading)`: `data-is-validating`, `data-is-submitting`, `data-is-navigating`, `data-is-loading-step`, `data-is-entering`, each `"true"` or `"false"` | Free |
 | Navigation | `navigation` | any | 1 | `navigationAttributes(navigation)`: `data-can-go-next`, `data-can-go-previous`, `data-is-first-step`, `data-is-last-step`, each `"true"` or `"false"`, and `data-available-steps` = `JSON.stringify(navigation.availableSteps)` | Free |
 | Step | `step` | `<button>` | One per entry of `controller.steps`: every step of the definition, in definition order, skipped steps included | `data-step-id` = step id<br>`data-status` = `state.stepStatuses[id]`, the raw value with no fallback | Click: `buttons.step(id, options)` with the options currently ticked |
 | Preload | `preload` | `<button>` | One per step, in the same order | `data-step-id` = step id | Click: `buttons.preload(id)` |
@@ -900,9 +901,9 @@ The factory is called again for every `remount`, so it mounts a new runner each 
 | `runner-probe` | `controls-follow-data` | Every field kind starts with a value, so every control shows the data on mount. Controls follow the data after typing, after emptying, when the step is entered again and after `reset()`. A `visibleWhen` field appears and disappears. |
 | | `plugin-veto` | The runner passes `plugins` on: a plugin vetoes every move while a box is ticked. The wizard stays and nothing is shown. The two vetoed moves are `dropped`: headless the machine resolves `"vetoed"`, a runner reports `false`. |
 | | `cancel-refused` | The cancel handler throws: `cancel` is `"refused"`, the banner shows the error, the wizard is reset, and the next `reset` clears the banner. |
-| `runner-probe-async` | `gated-entry` | The runner passes the fixture on and shows `data-work`: the first step is being entered while its `onEnter` waits at a gate, and no flag of the library is on (FINDING-4). |
+| `runner-probe-async` | `gated-entry` | The runner passes the fixture on and shows `data-work`: the first step is being entered while its `onEnter` waits at a gate. `isEntering` is on, and no other flag of the library (FINDING-4); it turns off with the state change that ends the entry. |
 | | `entry-fails-after-reset` | `reset` is logged at once while the entry it starts is still running; the error of that entry reaches the banner later. |
-| | `lazy-entry` | A lazy first step: `isLoadingStep` while it loads, entered afterwards. |
+| | `lazy-entry` | A lazy first step: `isLoadingStep` and `isEntering` while it loads, entered afterwards. |
 | | `overlapping-clicks` | Two actions in the log at once. The second is refused while the first is pending, and each keeps its own result. |
 | | `superseded-navigation` | A reset during a pending validation. The superseded navigation is `dropped`: headless the machine resolves `"superseded"`, a runner reports `false`. |
 | | `lazy-step` | `isLoadingStep` during a navigation, a failed load in the banner, the `preload` buttons, no second load afterwards. |

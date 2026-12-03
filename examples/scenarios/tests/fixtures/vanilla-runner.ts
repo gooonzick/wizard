@@ -199,6 +199,7 @@ export function mountVanillaRunner(
 		isSubmitting: inFlight.isSubmitting > 0,
 		isNavigating: inFlight.isNavigating > 0,
 		isLoadingStep: machine.snapshot.isLoadingStep,
+		isEntering: machine.snapshot.isEntering,
 	});
 
 	// Derived from the machine after every state change, asynchronously.

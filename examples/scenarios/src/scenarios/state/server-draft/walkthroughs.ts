@@ -126,8 +126,10 @@ const draftArrivesLate: ServerDraftWalkthrough = {
 	options: { serverDraft: true, hold: ["draft:load"], debounceMs: 0 },
 	steps: [
 		{
-			// The wizard is usable and looks idle: no flag of the library says
-			// that a draft is on its way.
+			// The wizard is usable and looks idle: its first step has been
+			// entered (`isEntering` is off), and no flag of the library says
+			// that a draft is on its way. A load of the persistence plugin is no
+			// entry of a step: `plugin.ready` is what says when it has ended.
 			expect: {
 				step: "basics",
 				data: initialListingData,
@@ -135,11 +137,13 @@ const draftArrivesLate: ServerDraftWalkthrough = {
 				banner: null,
 				fixture: { restore: "pending", waiting: ["draft:load"] },
 				isBusy: false,
+				isEntering: false,
 				loading: {
 					isValidating: false,
 					isSubmitting: false,
 					isNavigating: false,
 					isLoadingStep: false,
+					isEntering: false,
 				},
 				history: ["basics"],
 			},

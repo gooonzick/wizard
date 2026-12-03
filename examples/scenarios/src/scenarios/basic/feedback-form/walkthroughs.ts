@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import { type FeedbackData, initialFeedbackData } from "./types";
 
 type FeedbackWalkthrough = Walkthrough<FeedbackData>;
@@ -858,19 +858,6 @@ const blockerNeedsReply: FeedbackWalkthrough = {
 	],
 };
 
-// FINDING-12. Two validators that report a form-level error both write the
-// key "general", and `combineValidators` keeps the last one. The schema
-// validator of the same module joins such messages with "; ".
-const formLevelMessageLost: KnownIssue = {
-	finding:
-		"FINDING-12: combineValidators keeps only the last of two form-level errors",
-	observed: {
-		errors: {
-			general: "We need to reach you about a blocker: allow a reply",
-		},
-	},
-};
-
 const twoFormLevelErrors: FeedbackWalkthrough = {
 	id: "two-form-level-errors",
 	title: "Two form-level errors at once: both must reach the user",
@@ -903,7 +890,6 @@ const twoFormLevelErrors: FeedbackWalkthrough = {
 				statuses: { review: "error" },
 				fixture: { sent: [] },
 			},
-			knownIssue: formLevelMessageLost,
 		},
 		{
 			// Step by step nothing is lost: each step reports its own.
@@ -935,8 +921,9 @@ const twoFormLevelErrors: FeedbackWalkthrough = {
 		{ do: "fill", data: { email: "ada@example.com" } },
 		{ do: "goTo", step: "review", expect: { step: "review", errors: [] } },
 		{
-			// The user fixed what the form asked for, and is refused again with
-			// the message that was withheld the first time.
+			// The user fixed one of the two, and is refused with the other: the
+			// message they were shown the first time, next to the one they
+			// fixed.
 			do: "next",
 			refused: true,
 			expect: {

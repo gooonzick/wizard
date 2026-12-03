@@ -122,6 +122,7 @@ describe("createWizard (runes)", () => {
 			"isSubmitting",
 			"isNavigating",
 			"isLoadingStep",
+			"isEntering",
 		].sort();
 
 		expect(runesKeys).toEqual(expected);

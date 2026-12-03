@@ -79,8 +79,9 @@ object *is* a store (it has `subscribe`), so `$wizard` works in templates.
 {/if}
 
 <button onclick={wizard.goPrevious} disabled={!$wizard.canGoPrevious}>Back</button>
-<button onclick={wizard.goNext} disabled={!$wizard.canGoNext || $wizard.isNavigating}>
-  Next
+<!-- On the last step goNext() completes the wizard. canGoNext is false there, so don't disable on it. -->
+<button onclick={wizard.goNext} disabled={$wizard.isNavigating}>
+  {$wizard.isLastStep ? "Finish" : "Next"}
 </button>
 ```
 
@@ -107,7 +108,9 @@ Svelte 4 users write `on:click={wizard.goNext}` instead of `onclick=`.
 <input bind:value={name.value} />
 
 <button onclick={wizard.goPrevious} disabled={!wizard.canGoPrevious}>Back</button>
-<button onclick={wizard.goNext} disabled={!wizard.canGoNext}>Next</button>
+<button onclick={wizard.goNext} disabled={wizard.isNavigating}>
+  {wizard.isLastStep ? "Finish" : "Next"}
+</button>
 ```
 
 Every flat key is a getter over a `$state.raw` snapshot, so plain reads are reactive in
@@ -145,6 +148,7 @@ $wizard.isValidating;
 $wizard.isSubmitting;
 $wizard.isNavigating;
 $wizard.isLoadingStep; // a lazy step's implementation is loading (see Lazy Steps)
+$wizard.isEntering; // the first step is still being entered (see When the wizard is ready)
 ```
 
 The aggregate is subscribed to the manager's `"all"` channel, so it re-emits on *any*
@@ -156,8 +160,9 @@ instead and it will not be woken by unrelated notifies:
   const { navigation, loading } = wizard;
 </script>
 
-<button onclick={wizard.goNext} disabled={!$navigation.canGoNext || $loading.isNavigating}>
-  Next
+<!-- On the last step goNext() completes the wizard. canGoNext is false there, so don't disable on it. -->
+<button onclick={wizard.goNext} disabled={$loading.isNavigating}>
+  {$navigation.isLastStep ? "Finish" : "Next"}
 </button>
 ```
 

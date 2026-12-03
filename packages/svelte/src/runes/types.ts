@@ -101,6 +101,12 @@ export interface WizardStoreLoading {
 	isNavigating: boolean;
 	/** A lazy step implementation is loading (WIZ-013). */
 	isLoadingStep: boolean;
+	/**
+	 * The step a session starts on is being entered (after creation, a reset
+	 * or a cancel): its `onEnter` or lazy load is pending. A flag, not a
+	 * lock; a `restore()` during the entry turns it off.
+	 */
+	isEntering: boolean;
 }
 
 /**
@@ -167,6 +173,7 @@ export interface Wizard<T extends WizardData> {
 	readonly isSubmitting: boolean;
 	readonly isNavigating: boolean;
 	readonly isLoadingStep: boolean;
+	readonly isEntering: boolean;
 
 	// ---- slice getters (parity with the store layer's sub-stores) ----
 	readonly state: WizardStoreState<T>;

@@ -209,6 +209,9 @@ export function createWizard<T extends WizardData>(
 		get isLoadingStep() {
 			return loadingSnapshot().isLoadingStep;
 		},
+		get isEntering() {
+			return loadingSnapshot().isEntering;
+		},
 		get state() {
 			return stateSnapshot();
 		},

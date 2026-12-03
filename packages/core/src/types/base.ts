@@ -32,12 +32,23 @@ export interface ValidationSummary {
 }
 
 /**
- * Base constraint for wizard data types.
- * Any object type with string keys is allowed - no need to extend Record<string, unknown>.
+ * Base constraint for wizard data types: an object type with string keys.
+ *
+ * Declare the data with a **type alias**: TypeScript gives an object type
+ * alias an implicit index signature, so it satisfies this constraint as it
+ * is. An **interface** gets no implicit index signature and is refused
+ * (TS2344, "Index signature for type 'string' is missing") unless it
+ * extends `Record<string, unknown>`.
  *
  * @example
- * // Just define a regular interface - it works!
- * interface MyFormData {
+ * // A type alias works as it is.
+ * type MyFormData = {
+ *   name: string;
+ *   email: string;
+ * };
+ *
+ * // An interface has to extend Record<string, unknown>.
+ * interface MyOtherFormData extends Record<string, unknown> {
  *   name: string;
  *   email: string;
  * }

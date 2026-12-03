@@ -64,6 +64,7 @@ export const LOADING_ATTRIBUTES = {
 	isSubmitting: "data-is-submitting",
 	isNavigating: "data-is-navigating",
 	isLoadingStep: "data-is-loading-step",
+	isEntering: "data-is-entering",
 } as const satisfies Record<keyof LoadingFlags, string>;
 
 /** The attribute of the `navigation` element that shows each property. */
@@ -88,6 +89,7 @@ export function loadingAttributes(
 		[LOADING_ATTRIBUTES.isSubmitting]: String(loading.isSubmitting),
 		[LOADING_ATTRIBUTES.isNavigating]: String(loading.isNavigating),
 		[LOADING_ATTRIBUTES.isLoadingStep]: String(loading.isLoadingStep),
+		[LOADING_ATTRIBUTES.isEntering]: String(loading.isEntering),
 	};
 }
 

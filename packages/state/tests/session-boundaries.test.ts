@@ -72,6 +72,7 @@ const IDLE = {
 	isSubmitting: false,
 	isNavigating: false,
 	isLoadingStep: false,
+	isEntering: false,
 };
 
 describe("a callback ends the session through a binding action (FINDING-39)", () => {

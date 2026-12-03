@@ -108,6 +108,7 @@ describe("WizardStateManager.trackLoading", () => {
 			isValidating: false,
 			isSubmitting: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 
 		nav.resolve();

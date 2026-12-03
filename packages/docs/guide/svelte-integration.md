@@ -152,6 +152,7 @@ $wizard.isValidating;
 $wizard.isSubmitting;
 $wizard.isNavigating;
 $wizard.isLoadingStep; // a lazy step's implementation is loading (see Lazy Steps)
+$wizard.isEntering; // the first step is still being entered (see When the wizard is ready)
 ```
 
 The aggregate is subscribed to the manager's `"all"` channel, so it re-emits on *any*

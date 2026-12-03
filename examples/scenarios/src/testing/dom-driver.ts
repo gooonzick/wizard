@@ -476,6 +476,7 @@ export function createDomDriver(
 			isSubmitting: flag(element, LOADING_ATTRIBUTES.isSubmitting),
 			isNavigating: flag(element, LOADING_ATTRIBUTES.isNavigating),
 			isLoadingStep: flag(element, LOADING_ATTRIBUTES.isLoadingStep),
+			isEntering: flag(element, LOADING_ATTRIBUTES.isEntering),
 		};
 	};
 
@@ -698,6 +699,7 @@ export function createDomDriver(
 			fields,
 			options,
 			isLoadingStep: loading.isLoadingStep,
+			isEntering: loading.isEntering,
 			summary: readSummary(),
 			work,
 			unsettled: actions

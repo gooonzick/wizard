@@ -129,6 +129,7 @@ interface WizardState<T> {
   stepStatuses: Record<StepId, StepStatus>; // Status of every step
   progress: WizardProgress; // Computed progress snapshot
   isLoadingStep: boolean; // true while a lazy step's implementation loads (WIZ-013)
+  isEntering: boolean; // true while the step a session starts on is entered (after construction, reset, cancel)
 }
 ```
 
@@ -276,13 +277,24 @@ type Validator<T> = (
 
 #### `combineValidators(...validators)`
 
-Combine multiple validators (all must pass).
+Combine multiple validators (all must pass). They run side by side, and the errors of the ones that fail are merged.
 
 ```ts
 const combined = combineValidators(
   requiredFields("name", "email"),
   createValidator((data) => data.age >= 18, "Must be 18+", "age"),
 );
+```
+
+**Several messages under one key are all kept.** When two validators report an error under the same key — two form-level rules made with `createValidator(predicate, message)`, which both use `"general"`, or two rules of one field — the key holds both messages, joined with `"; "` in the order of the validators (not the order they answered in). A message that is already there for that key is not repeated.
+
+```ts
+const rules = combineValidators(
+  createValidator((d) => d.rating !== null || d.comment !== "", "Give a rating or write a comment"),
+  createValidator((d) => d.severity !== "blocker" || d.wantsReply, "Allow a reply for a blocker"),
+);
+// both broken:
+// { valid: false, errors: { general: "Give a rating or write a comment; Allow a reply for a blocker" } }
 ```
 
 #### `requiredFields(...fields, options?)`
@@ -299,7 +311,7 @@ const validator = requiredFields("name", "email");
 interface RequiredFieldsOptions<T> {
   /** Custom error messages per field */
   messages?: Partial<Record<keyof T, string>>;
-  /** Default message template. Use {field} as placeholder */
+  /** Default message template. Use {field} as placeholder; every occurrence is replaced */
   defaultMessage?: string;
 }
 ```
@@ -318,9 +330,9 @@ requiredFields("name", "email", {
   },
 });
 
-// Custom default message template
+// Custom default message template: every {field} is replaced
 requiredFields("name", "email", {
-  defaultMessage: "{field} cannot be empty",
+  defaultMessage: "{field} cannot be empty. Enter your {field}.",
 });
 ```
 
@@ -348,16 +360,34 @@ const step = {
 
 #### `createStandardSchemaValidator(schema, options?)`
 
-Wrap Standard Schema validators (Valibot, ArkType, etc.).
+Wrap Standard Schema validators (Zod, Valibot, ArkType, etc.).
 
 ```ts
 import { createStandardSchemaValidator } from "@wizardkit/core";
 
 const validator = createStandardSchemaValidator(mySchema);
+```
 
-// Custom issue mapping
+**Where an issue goes.**
+
+- **By default under the first segment of its path.** An issue of `email` goes under `"email"`; an issue inside a nested object (`address.city`, `address.postalCode`) goes under the top-level property, `"address"`. The default understands both kinds of path segment: a property key (Zod) and an object `{ key }` (Valibot).
+- **An issue without a path** (a refinement of the whole object) goes under `"general"`.
+- **Several issues under one key are all kept**: their messages are joined with `"; "`, in the order the schema reported them. Two broken rules of one field, two properties of one nested object and two form-level refinements each give one message that names both. A message that is already there for the key is not repeated.
+- **`mapIssueToField`** replaces the default for every issue. Whatever it returns is the key; when it returns `undefined` (or `""`), the issue goes under `"general"` — it does not fall back to the default.
+
+```ts
+import type { StandardSchemaV1 } from "@standard-schema/spec";
+
+// A path segment is a property key (Zod) or an object { key } (Valibot):
+// normalise it before you use it.
+const segmentKey = (segment: PropertyKey | StandardSchemaV1.PathSegment) =>
+  String(typeof segment === "object" ? segment.key : segment);
+
+// Nested issues under their dotted path: "address.city", "address.postalCode".
+// An issue without a path gives "" and goes under "general".
 const custom = createStandardSchemaValidator(mySchema, {
-  mapIssueToField: (issue) => issue.path?.[0]?.toString(),
+  mapIssueToField: (issue) => issue.path?.map(segmentKey).join("."),
+  formatMessage: (issue) => `⚠ ${issue.message}`,
 });
 ```
 
@@ -365,7 +395,10 @@ const custom = createStandardSchemaValidator(mySchema, {
 
 ```ts
 interface StandardSchemaValidatorOptions {
-  mapIssueToField?: (issue: any) => string | undefined;
+  /** The key an issue is filed under; undefined or "" → "general". Default: the first path segment. */
+  mapIssueToField?: (issue: StandardSchemaV1.Issue) => string | undefined;
+  /** The message of an issue. Default: issue.message, or "Invalid value". */
+  formatMessage?: (issue: StandardSchemaV1.Issue) => string;
 }
 ```
 
@@ -587,6 +620,10 @@ class WizardMachine<T> {
    * With updateStatuses: true every invalid step is marked "error", and a
    * mark an earlier such call put on a step that is valid now, or disabled
    * now, is taken off again. See "The marks of validateAll" below.
+   * A step whose validator throws, or whose enabled guard throws or rejects,
+   * is invalid with the message under errors._error; nothing
+   * reaches onError and the call still resolves its summary. It rejects only
+   * when the context's signal was already aborted.
    * A run that reset() / cancel() / restore() / destroy() supersedes stops
    * (no further guard, load or validator) and resolves
    * { valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }.
@@ -996,50 +1033,65 @@ const ctx = createWizardContext({
 
 ### `ExtendContext`
 
-Helper type for extending context.
+Helper type that adds members to a context type.
 
 ```ts
-interface ExtendContext extends WizardContext {
-  [key: string]: unknown;
-}
+type ExtendContext<Base extends WizardContext, Extra> = Base & Extra;
+
+type MyContext = ExtendContext<RouterContext, { tenantId: string }>;
 ```
 
 ### `LoggerContext`
 
-Helper interface for logger context.
+Helper type for logger context. The helpers are object type aliases, so a value of one of them (or of an intersection of them) is a `WizardContext` as it is.
 
 ```ts
-interface LoggerContext extends WizardContext {
+type LoggerContext = {
   logger?: {
-    log: (msg: string) => void;
-    error: (msg: string) => void;
+    log: (message: string, ...args: unknown[]) => void;
+    error: (message: string, error?: unknown) => void;
+    debug: (message: string, ...args: unknown[]) => void;
   };
-}
+};
 ```
 
 ### `RouterContext`
 
-Helper interface for router context.
+Helper type for router context. Both methods may return a promise, which a hook can await.
 
 ```ts
-interface RouterContext extends WizardContext {
+type RouterContext = {
   router?: {
-    navigate: (path: string) => void | Promise<void>;
+    navigate: (path: string) => SyncOrAsync<void>;
+    back: () => SyncOrAsync<void>;
   };
-}
+};
 ```
 
 ### `ApiContext`
 
-Helper interface for API context.
+Helper type for API context.
 
 ```ts
-interface ApiContext extends WizardContext {
+type ApiContext = {
   api?: {
-    [key: string]: (...args: any[]) => Promise<any>;
+    fetch: <T>(url: string, options?: RequestInit) => Promise<T>;
   };
-}
+};
 ```
+
+Combine the helpers by intersection; the result is still a `WizardContext`:
+
+```ts
+type AppContext = RouterContext & LoggerContext & { currency: string };
+const context: AppContext = { router, logger: console, currency: "EUR" };
+const machine = new WizardMachine(definition, context, initialData);
+
+// Members your hooks rely on, required:
+type ShopContext = Required<ApiContext> & { currency: string };
+```
+
+Use a type alias, not an `interface ... extends RouterContext`, for your own context type: an interface has no implicit index signature and is not a `WizardContext` unless it also extends `WizardContext` (see [`WizardData`](#wizarddata)).
 
 ---
 
@@ -1141,6 +1193,27 @@ class WizardAbortError extends WizardError {
 ---
 
 ## Type Aliases
+
+### `WizardData`
+
+The constraint of wizard data: an object type with string keys.
+
+```ts
+type WizardData = { [key: string]: unknown };
+```
+
+Declare your data with a **type alias**: an object type alias satisfies the index signature as it is. An **interface** does not (TypeScript gives it no implicit index signature, error TS2344) unless it extends `Record<string, unknown>`:
+
+```ts
+type SignupData = { name: string; email: string }; // works
+
+interface CheckoutData extends Record<string, unknown> {
+  // works
+  total: number;
+}
+```
+
+The same holds for a context type and `WizardContext`.
 
 ### `StepId`
 

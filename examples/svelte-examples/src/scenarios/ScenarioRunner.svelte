@@ -255,10 +255,12 @@
 			isSubmitting: wizard.isSubmitting,
 			isNavigating: wizard.isNavigating,
 			isLoadingStep: wizard.isLoadingStep,
+			isEntering: wizard.isEntering,
 		})}
 	>
 		validating: {wizard.isValidating} · submitting: {wizard.isSubmitting} ·
-		navigating: {wizard.isNavigating} · loading a step: {wizard.isLoadingStep}
+		navigating: {wizard.isNavigating} · loading a step: {wizard.isLoadingStep} ·
+		entering: {wizard.isEntering}
 	</p>
 	<p
 		class="description"

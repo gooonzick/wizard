@@ -267,9 +267,9 @@ interface FieldBase<T, Name> {
  *
  * The options are read again whenever the wizard state changes. A step that
  * is entered by a navigation is shown after its `onEnter`, so what that hook
- * loaded is there. The first step is shown before its `onEnter` has ended,
- * and the bindings report nothing when it does (FINDING-4): do not let the
- * options of the first step depend on its own `onEnter`.
+ * loaded is there. The first step is shown while its `onEnter` is still
+ * running (`isEntering`): do not let the options of the first step depend
+ * on its own `onEnter`.
  */
 export type FieldSpec<T extends WizardData> =
 	| (FieldBase<T, FieldTarget<T, string>> & {
@@ -465,14 +465,16 @@ export interface KnownIssue {
 	 * machine resolved without making it), and the paths the report prints:
 	 * `step`, `completed`, `isLastStep`, `isValid`, `progress`, `banner`, `errors`,
 	 * `statuses.<step>`, `data.<name>`, `field.<name>`, `visibleFields`,
-	 * `options.<name>`, `isLoadingStep`, `summary.<key>`, `fixture.<key>`,
+	 * `options.<name>`, `isLoadingStep`, `isEntering`, `summary.<key>`,
+	 * `fixture.<key>`,
 	 * `busy`, `flags`, `history`, `visited`, `events`, `isBusy`,
 	 * `loading.<flag>`, `navigation.<flag>`.
 	 *
 	 * `busy` is the list of what is running (pending actions and scenario
 	 * code). `flags` is the sorted list of the library's busy flags that are
-	 * on while nothing is supposed to run: `isBusy` / `isLoadingStep` headless,
-	 * the flags of the loading slice in a runner, so a marker that announces
+	 * on while nothing is supposed to run: `isBusy` / `isLoadingStep` /
+	 * `isEntering` headless, the flags of the loading slice in a runner, so a
+	 * marker that announces
 	 * it applies in one environment only. An action the harness lost track of
 	 * can not be announced.
 	 *
@@ -527,6 +529,8 @@ export interface LoadingFlags {
 	isSubmitting: boolean;
 	isNavigating: boolean;
 	isLoadingStep: boolean;
+	/** The step a session starts on is being entered (`snapshot.isEntering`). */
+	isEntering: boolean;
 }
 
 /** What a binding's navigation slice derives, asynchronously, from the machine. */
@@ -577,6 +581,13 @@ export interface Expectation<T extends WizardData> {
 	options?: Partial<Record<FieldName<T, string>, string[]>>;
 	/** `isLoadingStep`: a lazy step is loading in the foreground. */
 	isLoadingStep?: boolean;
+	/**
+	 * `isEntering`: the step a session starts on is being entered (after the
+	 * mount, a reset or a cancel), its `onEnter` or lazy load is pending.
+	 * The machine's `snapshot.isEntering` headless, the loading slice's flag
+	 * in a runner.
+	 */
+	isEntering?: boolean;
 	/**
 	 * The result of the last `validateAll`, only the listed properties, or
 	 * `null` when none has finished since the wizard was mounted.
@@ -645,6 +656,7 @@ export interface ObservedState<T extends WizardData = WizardData> {
 	/** Option values of the rendered `select` and `radio` fields. */
 	options: Record<string, string[]>;
 	isLoadingStep: boolean;
+	isEntering: boolean;
 	/** The result of the last `validateAll`, `null` before the first one. */
 	summary: ValidationSummary | null;
 	/** Labels of the scenario code that is still running, sorted. */
@@ -652,8 +664,8 @@ export interface ObservedState<T extends WizardData = WizardData> {
 	/** Handles of started actions that have not settled. */
 	unsettled: number[];
 	/**
-	 * The library's own busy flags that are on: `isBusy` and `isLoadingStep`
-	 * headless, the loading slice in a runner.
+	 * The library's own busy flags that are on: `isBusy`, `isLoadingStep` and
+	 * `isEntering` headless, the loading slice in a runner.
 	 */
 	flags: string[];
 	/** Set by the interpreter from `fixture.observe()`. */
