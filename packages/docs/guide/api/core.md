@@ -513,15 +513,39 @@ class WizardMachine<T> {
   watchField<K extends keyof T>(field: K, callback: (newValue: T[K], oldValue: T[K]) => void): () => void;
 
   // Validation & submission
-  /** A passing result also clears an "error" status on the current step. */
+  /**
+   * Validates the current step and writes the verdict (isValid,
+   * validationErrors). A passing result also clears an "error" status on the
+   * current step. A validator that throws is reported to onError and resolves,
+   * and writes, { valid: false, errors: { general: "Validation error occurred" } }.
+   * Takes no lock. Its answer is written only while it is the latest
+   * validation of the step the wizard is on: after a newer validation started,
+   * or after the wizard moved, the call resolves what its validator answered
+   * and nothing is written. Superseded by reset() / cancel() / restore() /
+   * destroy(), it resolves { valid: false, errors: { general: "Validation
+   * error occurred" } } whatever its validator answers.
+   */
   validate(): Promise<ValidationResult>;
   // Validate ALL enabled steps without navigating (dry-run by default).
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
-  /** A validation failure marks the current step "error". */
+  /**
+   * A validation failure marks the current step "error". Decided on the data
+   * its validator was given: dropped (the promise resolves, nothing further
+   * runs, the wizard is not completed) when the data changes before the
+   * wizard has completed. See "Validation and outdated operations" below.
+   */
   submit(): Promise<void>;
 
   // Navigation
+  /**
+   * Validates, runs onSubmit, resolves the next step, asks the plugins, runs
+   * onLeave and moves (or completes the wizard when there is no next step).
+   * A validation failure marks the current step "error". Decided on the data
+   * its validator was given: dropped (the promise resolves, nothing further
+   * runs, the wizard stays) when the data changes before the step has been
+   * left.
+   */
   goNext(): Promise<void>;
   /**
    * History-first: goes to the nearest earlier history entry whose `enabled`
@@ -531,7 +555,12 @@ class WizardMachine<T> {
   goPrevious(): Promise<void>;
   /** @deprecated Use goPrevious() instead */
   goBack(steps?: number): Promise<void>;
-  /** A validation failure (unless skipValidation) marks the current step "error". */
+  /**
+   * A validation failure (unless skipValidation) marks the current step
+   * "error". With validation it is dropped like goNext() when the data
+   * changes before the step has been left; with skipValidation nothing is
+   * validated and a change drops nothing.
+   */
   goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
   /** @deprecated Use goTo(stepId) instead */
   goToStep(stepId: StepId): Promise<void>;
@@ -593,6 +622,15 @@ class WizardMachine<T> {
 - **Reads keep answering** with the state the wizard was destroyed in: `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`, `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()`, `canNavigateToStep()`. `isBusy` is `false`.
 
 See [Reset, cancel and destroy while the wizard is working](../defining-wizards.md#reset-cancel-and-destroy-while-the-wizard-is-working).
+
+### Validation and outdated operations
+
+- **The validation state** (`isValid`, `validationErrors`) is written by the latest validation of the step the wizard is on, and by no other: not by a `validate()` that a newer validation overtook, and not by one whose step was left meanwhile. Such a call still resolves what its validator answered; no `onValidation` fires.
+- **A superseded `validate()`** (`reset()`, `cancel()`, `restore()`, `destroy()` while it waited) resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, whatever its validator answers, and writes and reports nothing.
+- **A validator that throws** is reported to `onError` (phase `"validation"`) once, and the verdict `{ valid: false, errors: { general: "Validation error occurred" } }` is what `validate()` resolves, what the state holds and what the `WizardValidationError` of a refused `goNext()` / `goTo()` / `submit()` carries. `validate()` on a lazy step whose load fails does the same with `{ general: "Failed to load step" }`.
+- **`goNext()`, `goTo()` (without `skipValidation`) and `submit()` are decided on the data their validator was given.** When the data changes (an `updateField` / `updateData` / `setData` that changes a top-level field) after the validator was called and before the step has been left or the wizard completed, the operation is dropped at its next step: no `onSubmit`, no further `beforeTransition`, no `onLeave`, no `onComplete` and none of their events; the wizard stays where it is; nothing is reported; the promise resolves. The same call made again starts from the validator. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` are never dropped for a data change.
+
+See [Validation and data that changes while the wizard is working](../defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
 
 ### Constructor
 

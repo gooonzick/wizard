@@ -68,12 +68,13 @@ const supersededReportedAsMoved: KnownIssue = {
 	observed: { result: "ok" },
 };
 
-// FINDING-7. validate() commits its result to whatever step is current
-// when the validator answers.
-const validationLandsOnAnotherStep: KnownIssue = {
+// FINDING-3 again, for a move that was dropped because the data changed
+// while it was being decided: the same `true` for a move that was not made.
+const droppedReportedAsMoved: KnownIssue = {
 	finding:
-		"FINDING-7: a validation that ends after the wizard has moved on writes its result onto the new step",
-	observed: { isValid: false, errors: { seat: SEAT_TAKEN } },
+		"FINDING-3: a binding's navigation resolves true after the move was dropped",
+	environments: ["dom"],
+	observed: { result: "ok" },
 };
 
 const checkIn: CheckInWalkthrough = {
@@ -339,16 +340,16 @@ const lookupTimeout: CheckInWalkthrough = {
 	steps: [
 		{ do: "fill", data: booking },
 		{
-			// A validator that throws is not a validator that says "invalid":
-			// its error is reported once, as an error, and the step is marked.
-			// No validation error is written, and `isValid` stays as it was.
+			// A validator that throws is a validation that failed: its error is
+			// reported once, as the error it is, the step is marked, and the
+			// validation state says that the check could not be made.
 			do: "next",
 			refused: true,
 			expect: {
 				step: "booking",
 				banner: LOOKUP_TIMEOUT,
-				errors: [],
-				isValid: true,
+				errors: { general: "Validation error occurred" },
+				isValid: false,
 				statuses: { booking: "error" },
 				fixture: { lookups: [REFERENCE] },
 				events: ["error:Error"],
@@ -360,6 +361,7 @@ const lookupTimeout: CheckInWalkthrough = {
 				step: "passengers",
 				banner: null,
 				errors: [],
+				isValid: true,
 				statuses: { booking: "completed" },
 				fixture: { lookups: [REFERENCE, REFERENCE] },
 			},
@@ -1226,7 +1228,7 @@ const cancelGivesSeatBack: CheckInWalkthrough = {
 
 const editDuringLookup: CheckInWalkthrough = {
 	id: "edit-during-lookup",
-	title: "What is typed while a validator runs is not validated",
+	title: "What is typed while a validator runs drops the move",
 	options: { hold: [`lookup:${REFERENCE}`] },
 	steps: [
 		{ do: "fill", data: booking },
@@ -1237,7 +1239,7 @@ const editDuringLookup: CheckInWalkthrough = {
 		},
 		{
 			// A runner never disables a control. An application would, while
-			// `isNavigating` is on, and this is why.
+			// `isNavigating` is on: what is typed now costs the user the click.
 			do: "fill",
 			data: { bookingRef: UNKNOWN_REFERENCE },
 			expect: {
@@ -1247,16 +1249,46 @@ const editDuringLookup: CheckInWalkthrough = {
 		},
 		{ do: "release", gate: `lookup:${REFERENCE}` },
 		{
-			// The validator saw the data of the moment it was called. The wizard
-			// moves on with a reference nobody has looked up.
+			// The validator saw the data of the moment it was called, and found
+			// the booking. The wizard holds a reference nobody has looked up, so
+			// it stays where it is, without a word.
 			do: "await",
 			pending: "lookup",
+			dropped: true,
+			expect: {
+				step: "booking",
+				banner: null,
+				errors: [],
+				isValid: true,
+				statuses: { booking: "active", passengers: "pristine" },
+				data: { bookingRef: UNKNOWN_REFERENCE },
+				fixture: { lookups: [REFERENCE] },
+				history: ["booking"],
+				events: [],
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+			knownIssue: droppedReportedAsMoved,
+		},
+		{
+			// The second click looks up what is on screen.
+			do: "next",
+			refused: true,
+			expect: {
+				step: "booking",
+				errors: { bookingRef: NOT_FOUND },
+				statuses: { booking: "error" },
+				fixture: { lookups: [REFERENCE, UNKNOWN_REFERENCE] },
+			},
+		},
+		{ do: "fill", data: { bookingRef: REFERENCE } },
+		{
+			do: "next",
 			expect: {
 				step: "passengers",
 				errors: [],
 				statuses: { booking: "completed" },
-				data: { bookingRef: UNKNOWN_REFERENCE },
-				fixture: { lookups: [REFERENCE] },
+				fixture: { lookups: [REFERENCE, UNKNOWN_REFERENCE, REFERENCE] },
 			},
 		},
 	],
@@ -1305,7 +1337,6 @@ const validateThenBack: CheckInWalkthrough = {
 				statuses: { passengers: "completed", seats: "visited" },
 				loading: { isValidating: false },
 			},
-			knownIssue: validationLandsOnAnotherStep,
 		},
 		{
 			do: "next",

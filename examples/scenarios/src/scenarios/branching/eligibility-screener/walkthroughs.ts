@@ -58,6 +58,16 @@ const toNorthernHouseholdAboveLimit: ScreenerStep[] = [
 	},
 ];
 
+// FINDING-3. A move whose data changed while it was being decided is
+// dropped: `WizardMachine` resolves, and a binding promises `false` for a
+// move that was not made. The bindings resolve `true`.
+const droppedReportedAsMoved: KnownIssue = {
+	finding:
+		"FINDING-3: a binding's navigation resolves true after the move was dropped",
+	environments: ["dom"],
+	observed: { result: "ok" },
+};
+
 // FINDING-16. The docs promise 100% for a finished wizard. A wizard that
 // ends early leaves enabled steps that were never completed, and reports
 // what it had reached.
@@ -608,7 +618,8 @@ const fundLookupPending: ScreenerWalkthrough = {
 
 const answerChangedWhileRulesLoad: ScreenerWalkthrough = {
 	id: "answer-changed-while-rules-load",
-	title: "An income corrected while the rule book is asked comes too late",
+	title:
+		"An income corrected while the rule book is asked drops the move; the second click decides on the corrected income",
 	steps: [
 		...toNorthernHouseholdAboveLimit,
 		{ do: "hold", gate: "limit:north" },
@@ -634,28 +645,38 @@ const answerChangedWhileRulesLoad: ScreenerWalkthrough = {
 		},
 		{ do: "release", gate: "limit:north" },
 		{
-			// The resolver was asked with 2000 and found no next step, so the
-			// wizard ends here. `onComplete` gets the data as it is now, so the
-			// decision is "eligible", from a wizard that never asked for an
-			// email address. Not documented either way: see the findings.
+			// The resolver was asked with 2000 and found no next step: the
+			// wizard would end here. It holds 1500 by now, an income nobody
+			// decided on, so it neither ends nor moves, and `onComplete` is not
+			// called.
 			do: "await",
 			pending: "go",
+			dropped: true,
 			expect: {
 				step: "household",
-				completed: true,
+				completed: false,
 				banner: null,
 				data: { monthlyIncome: 1500 },
-				fixture: {
-					waiting: [],
-					decisions: [
-						{
-							eligible: true,
-							region: "north",
-							email: "",
-							hardshipGrant: false,
-						},
-					],
-				},
+				statuses: { residency: "completed", household: "active" },
+				fixture: { waiting: [], decisions: [] },
+				history: ["residency", "household"],
+				events: [],
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+			knownIssue: droppedReportedAsMoved,
+		},
+		{
+			// The second click asks the rule book about 1500, which is below
+			// the limit: there is a next step after all.
+			do: "next",
+			expect: {
+				step: "circumstances",
+				completed: false,
+				banner: null,
+				statuses: { household: "completed", circumstances: "active" },
+				fixture: { decisions: [] },
+				history: ["residency", "household", "circumstances"],
 			},
 		},
 	],

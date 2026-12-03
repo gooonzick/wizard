@@ -222,6 +222,10 @@ Provider component for sharing wizard state via provide/inject.
 
 **Props:** Same as `useWizard` options, plus `children`
 
+## Things to know
+
+A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the wizard completed (the user types during a slow check), the wizard drops the move: nothing further runs, nothing is reported, and it stays on its step. Lock a step's inputs while `loading.isNavigating.value` or `loading.isSubmitting.value` is on. A validator that throws shows as `isValid: false` with `validationErrors` set to `{ general: "Validation error occurred" }`, next to the error `onError` receives. See [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
+
 ## TypeScript Support
 
 All composables and components are fully typed with TypeScript generics:

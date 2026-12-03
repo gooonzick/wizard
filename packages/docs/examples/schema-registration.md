@@ -47,7 +47,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | Two checks answered out of order: the older answer must not win (zod) | `zod-stale-answer-overwrites-newer` |
 | A late "available" must not clear the error of the name on screen (zod) | `zod-stale-pass-hides-an-error` |
 | A check answered after the step was left must not touch the next step (zod) | `zod-stale-answer-on-next-step` |
-| Next is pressed, and the name is changed before the check answers (zod) | `zod-typing-during-next` |
+| Next is pressed, and the name is changed before the check answers: the move is dropped (zod) | `zod-typing-during-next` |
 | The username service fails once, the second attempt goes through (zod) | `zod-service-error-on-next` |
 | A failed check must not leave the verdict of the check before it (zod) | `zod-service-error-on-validate` |
 | Clicks during a pending check are refused and ask the service nothing (zod) | `zod-double-click-during-check` |
@@ -59,7 +59,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | Two checks answered out of order: the older answer must not win (valibot) | `valibot-stale-answer-overwrites-newer` |
 | A late "available" must not clear the error of the name on screen (valibot) | `valibot-stale-pass-hides-an-error` |
 | A check answered after the step was left must not touch the next step (valibot) | `valibot-stale-answer-on-next-step` |
-| Next is pressed, and the name is changed before the check answers (valibot) | `valibot-typing-during-next` |
+| Next is pressed, and the name is changed before the check answers: the move is dropped (valibot) | `valibot-typing-during-next` |
 | The username service fails once, the second attempt goes through (valibot) | `valibot-service-error-on-next` |
 | A failed check must not leave the verdict of the check before it (valibot) | `valibot-service-error-on-validate` |
 | Clicks during a pending check are refused and ask the service nothing (valibot) | `valibot-double-click-during-check` |

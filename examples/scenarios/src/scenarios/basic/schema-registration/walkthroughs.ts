@@ -44,51 +44,14 @@ const ADA_IS_TAKEN = '"ada" is already taken';
 // (docs/superpowers/plans/2026-12-02-example-scenarios-findings.md)
 // ---------------------------------------------------------------------------
 
-// FINDING-6 and FINDING-7. `validate()` writes its answer into whatever the
-// state is when the validator returns. Only reset(), cancel() and restore()
-// supersede it: a newer validation of the same step does not (FINDING-6),
-// and a navigation to another step does not either (FINDING-7).
-const staleAnswerOverNewer = (
-	observed: KnownIssue["observed"],
-): KnownIssue => ({
+// FINDING-3. A move whose data changed while it was being decided is
+// dropped: `WizardMachine` resolves, and a binding promises `false` for a
+// move that was not made. The bindings resolve `true`.
+const droppedReportedAsMoved: KnownIssue = {
 	finding:
-		"FINDING-6: a validation overtaken by a newer one of the same step still writes its result",
-	observed,
-});
-const staleAnswerOnAnotherStep = (
-	observed: KnownIssue["observed"],
-): KnownIssue => ({
-	finding:
-		"FINDING-7: a validation that ends after the wizard has moved on writes its result onto the new step",
-	observed,
-});
-
-// FINDING-8. goNext() validates the data it finds when it starts and moves
-// on with the data it finds when the validator returns.
-const movedOnWithUncheckedData: KnownIssue = {
-	finding:
-		"FINDING-8: goNext() leaves a step whose data changed while it was being validated",
-	observed: { result: "ok", step: "password" },
-};
-
-// FINDING-9. A validator that throws makes validate() answer "invalid", but
-// nothing is written: isValid and validationErrors keep what the validation
-// before it said.
-const thrownValidatorNotInState = (
-	observed: KnownIssue["observed"],
-): KnownIssue => ({
-	finding:
-		"FINDING-9: the result of a validation whose validator threw is not written into the state",
-	observed,
-});
-
-// FINDING-10. One flag for "this failure was reported already" is shared by
-// every validation that is in flight.
-const refusalNotReported: KnownIssue = {
-	finding:
-		"FINDING-10: a refused goNext() is not reported to onError when a validate() threw meanwhile",
-	environments: ["machine"],
-	observed: { events: ["error:Error"] },
+		"FINDING-3: a binding's navigation resolves true after the move was dropped",
+	environments: ["dom"],
+	observed: { result: "ok" },
 };
 
 // FINDING-13. createStandardSchemaValidator keeps one message per field, the
@@ -548,13 +511,8 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					statuses: { account: "active" },
 					loading: { isValidating: false },
 				},
-				knownIssue: staleAnswerOverNewer({
-					isValid: false,
-					errors: { username: ADA_IS_TAKEN },
-				}),
 			},
 			{
-				// Next validates again, so the wrong verdict does not hold the user.
 				do: "next",
 				expect: {
 					step: "password",
@@ -608,15 +566,11 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					data: { username: "ada" },
 					isValid: false,
 					errors: { username: ADA_IS_TAKEN },
-					statuses: { account: "error" },
-				},
-				knownIssue: staleAnswerOverNewer({
-					isValid: true,
-					errors: {},
 					// "A validation that passes clears the mark": this one passed
-					// for another name.
-					"statuses.account": "active",
-				}),
+					// for another name, and clears nothing.
+					statuses: { account: "error" },
+					banner: null,
+				},
 			},
 			{
 				do: "next",
@@ -670,12 +624,8 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					visibleFields: ["password", "confirmPassword"],
 					statuses: { account: "completed", password: "active" },
 					banner: null,
+					data: { username: "grace_h" },
 				},
-				// The password step shows an error about a username.
-				knownIssue: staleAnswerOnAnotherStep({
-					isValid: false,
-					errors: { username: ADA_IS_TAKEN },
-				}),
 			},
 			{ do: "fill", data: passwords },
 			{ do: "next", expect: { step: "profile", isValid: true, errors: [] } },
@@ -684,7 +634,7 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 
 	const typingDuringNext: RegistrationWalkthrough = {
 		id: `${library}-typing-during-next`,
-		title: `Next is pressed, and the name is changed before the check answers (${library})`,
+		title: `Next is pressed, and the name is changed before the check answers: the move is dropped (${library})`,
 		options: { library, hold: ["username:grace_h"] },
 		steps: [
 			{ do: "fill", data: account },
@@ -712,16 +662,49 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 			{ do: "release", gate: "username:grace_h" },
 			{
 				// "grace_h" is available. The step holds "ada", which nobody
-				// checked and which is taken.
+				// checked: the wizard neither moves nor refuses, and says nothing
+				// about a name it was not asked about.
 				do: "await",
 				pending: "go",
-				refused: true,
+				dropped: true,
 				expect: {
 					step: "account",
 					completed: false,
 					data: { username: "ada" },
+					isValid: true,
+					errors: [],
+					banner: null,
+					statuses: { account: "active", password: "pristine" },
+					fixture: { checks: ["grace_h"], waiting: [] },
+					history: ["account"],
+					events: [],
+					isBusy: false,
+					loading: { isNavigating: false },
 				},
-				knownIssue: movedOnWithUncheckedData,
+				knownIssue: droppedReportedAsMoved,
+			},
+			{
+				// The user presses Next again, and the name on screen is checked.
+				do: "next",
+				refused: true,
+				expect: {
+					step: "account",
+					isValid: false,
+					errors: { username: ADA_IS_TAKEN },
+					statuses: { account: "error" },
+					fixture: { checks: ["grace_h", "ada"] },
+				},
+			},
+			{ do: "fill", data: { username: "grace_h" } },
+			{
+				do: "next",
+				expect: {
+					step: "password",
+					isValid: true,
+					errors: [],
+					statuses: { account: "completed", password: "active" },
+					fixture: { checks: ["grace_h", "ada", "grace_h"] },
+				},
 			},
 		],
 	};
@@ -746,9 +729,6 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					// Reported once, as the error it is.
 					events: ["error:Error"],
 				},
-				// The step is marked and the move refused, and the validation
-				// slice still says that everything is fine.
-				knownIssue: thrownValidatorNotInState({ isValid: true, errors: {} }),
 			},
 			{
 				do: "next",
@@ -782,7 +762,8 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 			{ do: "fill", data: { username: "grace_h" } },
 			{
 				// The service is down for this one. validate() resolves, as it
-				// does for any invalid step.
+				// does for any invalid step, and the page no longer says that
+				// "ada" is taken, next to "grace_h".
 				do: "validate",
 				expect: {
 					step: "account",
@@ -793,10 +774,6 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					fixture: { checks: ["ada", "grace_h"] },
 					events: ["error:Error"],
 				},
-				// The page still says that "ada" is taken, next to "grace_h".
-				knownIssue: thrownValidatorNotInState({
-					errors: { username: ADA_IS_TAKEN },
-				}),
 			},
 			{
 				do: "validate",
@@ -926,11 +903,15 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 				},
 			},
 			{
-				// A second check of the same name, started by hand. It fails.
+				// A second check of the same name, started by hand. It fails, and
+				// says so until the answer of the first one arrives.
 				do: "validate",
 				expect: {
 					step: "account",
 					banner: USERNAME_SERVICE_ERROR,
+					isValid: false,
+					errors: { general: "Validation error occurred" },
+					statuses: { account: "active" },
 					busy: ["go", "validate:account"],
 					fixture: { checks: ["ada", "ada"] },
 					events: ["error:Error"],
@@ -949,7 +930,6 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					// The failed check, then the refusal of the move.
 					events: ["error:Error", "error:WizardValidationError"],
 				},
-				knownIssue: refusalNotReported,
 			},
 		],
 	};

@@ -1,4 +1,4 @@
-import type { Walkthrough, WalkthroughStep } from "../../../types";
+import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
 import {
 	initialVerificationData,
 	type VerificationData,
@@ -43,6 +43,16 @@ const application: VerificationData = {
 	...documentKind,
 	...documentDetails,
 	...proof,
+};
+
+// FINDING-3. A move whose data changed while it was being decided is
+// dropped: `WizardMachine` resolves, and a binding promises `false` for a
+// move that was not made. The bindings resolve `true`.
+const droppedReportedAsMoved: KnownIssue = {
+	finding:
+		"FINDING-3: a binding's navigation resolves true after the move was dropped",
+	environments: ["dom"],
+	observed: { result: "ok" },
 };
 
 // What the service remembers of a step it has checked.
@@ -572,7 +582,8 @@ const lostDocument: VerificationWalkthrough = {
 
 const doubleClickDuringACheck: VerificationWalkthrough = {
 	id: "double-click-during-a-check",
-	title: "A second click and an edit while a check is on its way",
+	title:
+		"While a check is on its way a second click is refused, and an edit drops the move",
 	options: { hold: ["check:personal"] },
 	steps: [
 		{ do: "fill", data: person },
@@ -612,29 +623,38 @@ const doubleClickDuringACheck: VerificationWalkthrough = {
 		},
 		{ do: "release", gate: "check:personal" },
 		{
-			// The wizard moves on with a name the service has not seen.
+			// The service has checked "Ada", and the step holds a name it has
+			// not seen: the wizard does not move on with it. The check that was
+			// made stays made (`onSubmit` had run), and nobody is told anything.
 			do: "await",
 			pending: "go",
+			dropped: true,
+			expect: {
+				step: "personal",
+				banner: null,
+				errors: [],
+				data: { firstName: "Augusta" },
+				statuses: { personal: "active", "document-type": "pristine" },
+				fixture: {
+					checks: ["personal"],
+					verified: { personal: PERSON_CHECKED },
+				},
+				history: ["personal"],
+				events: [],
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+			knownIssue: droppedReportedAsMoved,
+		},
+		{
+			// The second click has the step checked again, with the name it
+			// holds now.
+			do: "next",
 			expect: {
 				step: "document-type",
 				banner: null,
 				data: { firstName: "Augusta" },
 				statuses: { personal: "completed" },
-				fixture: {
-					checks: ["personal"],
-					verified: { personal: PERSON_CHECKED },
-				},
-				loading: { isNavigating: false },
-			},
-		},
-		{
-			do: "previous",
-			expect: { step: "personal", data: { firstName: "Augusta" } },
-		},
-		{
-			do: "next",
-			expect: {
-				step: "document-type",
 				fixture: {
 					checks: ["personal", "personal"],
 					verified: { personal: "Augusta Lovelace, born 1990-12-10" },

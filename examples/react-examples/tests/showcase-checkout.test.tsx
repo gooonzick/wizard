@@ -289,7 +289,8 @@ describe("Checkout showcase", () => {
 		expect(busy.getAttribute("aria-busy")).toBe("true");
 		expect((busy as HTMLButtonElement).disabled).toBe(true);
 		expect(button("Back").disabled).toBe(true);
-		// FINDING-8: nothing can be changed while the order is on its way.
+		// Nothing can be changed while the order is on its way: a change would
+		// make the wizard drop the submit.
 		expect(
 			screen.getByRole<HTMLInputElement>("checkbox", {
 				name: "I accept the terms of sale",

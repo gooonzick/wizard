@@ -60,7 +60,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | A cancel during the seat check, done before the check is answered | `cancel-outruns-seat-check` |
 | A cancel during onSubmit: the seat is held after it was given back | `cancel-while-holding-seat` |
 | Cancelling a check-in gives the held seat back | `cancel-gives-seat-back` |
-| What is typed while a validator runs is not validated | `edit-during-lookup` |
+| What is typed while a validator runs drops the move | `edit-during-lookup` |
 | The answer to a seat check does not follow the user to another step | `validate-then-back` |
 
 A walkthrough is one test, named `flight-check-in / <walkthrough id>`. To run the ones of this scenario headless, from `examples/scenarios`:

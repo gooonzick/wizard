@@ -511,6 +511,10 @@ demo and `.../state-persistence-example.vue` for the manual one.
 
 After unmount a wizard does nothing more. A `submit()` that was waiting for a validator when the component unmounted does not go on to `onSubmit` and `onComplete`, and actions you kept (in a ref, a timer, a toast) are inert: navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
 
+**While Next or Finish is working.** A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the wizard completed (the user keeps typing during a slow check), the wizard drops the move: nothing further runs (`onSubmit`, `onLeave` and `onComplete` are never handed data that was not validated), nothing is reported, and the wizard stays on its step until the button is pressed again. Disable the inputs of a step while `loading.isNavigating.value` or `loading.isSubmitting.value` is on, so that a keystroke does not cost the user the click. A hook must not write wizard data while its step is being left, for the same reason.
+
+**The validation slice.** It shows the verdict of the latest validation of the step the wizard is on: an answer that arrives after a newer validation was started, or after the wizard moved to another step, is not written. A validator that throws is a failed validation: next to the error `onError` receives, `isValid` is `false` and `validation.validationErrors.value` is `{ general: "Validation error occurred" }`. See [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
+
 `onError` also receives validation failures, as a `WizardValidationError`. Skip those when you show a failure message:
 
 ```typescript

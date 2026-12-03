@@ -23,10 +23,13 @@ const FINDING = /^FINDING-\d+(: \S.*)?$/;
  * gets wrong to this function, with the value it should be and the exact
  * wrong value that was recorded:
  *
- *     expectKnownMismatch("FINDING-25: a superseded validate() resolves the validator's answer", {
- *       expected: { valid: false, errors: { general: "Validation error occurred" } },
- *       observed: { valid: true },
- *       actual: await checking,
+ *     expectKnownMismatch("FINDING-19: clearHistory() forgets which steps a function guard disables", {
+ *       expected: { guarantor: "skipped", enabledSteps: 4 },
+ *       observed: { guarantor: "pristine", enabledSteps: 5 },
+ *       actual: {
+ *         guarantor: machine.getStepStatus("guarantor"),
+ *         enabledSteps: machine.snapshot.progress.enabledSteps,
+ *       },
  *     });
  *
  * It passes only while `actual` is the recorded wrong value. Once the

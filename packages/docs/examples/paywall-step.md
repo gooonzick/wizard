@@ -52,7 +52,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | A jump to the advanced options is vetoed, whatever it skips | `paywall-blocks-goto` |
 | While billing checks the licence every other click is refused | `licence-check-double-click` |
 | A plan that changes while billing answers is read again | `downgrade-during-licence-check` |
-| Unticking the option while billing answers does not stop the move | `untick-during-licence-check` |
+| Unticking the option while billing answers drops the move | `untick-during-licence-check` |
 | A reset while billing answers leaves the wizard on its first step | `reset-during-licence-check` |
 | A slow afterTransition keeps the wizard busy after it has moved | `slow-audit-log` |
 | Every refusal, reset and cancel reaches the plugins once | `plugins-hear-errors-and-resets` |

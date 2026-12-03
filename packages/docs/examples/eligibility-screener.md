@@ -53,7 +53,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | The rule book answers late, and the wizard goes on | `slow-rules-then-on` |
 | The rule book answers late, and the "Next" that waited ends the wizard | `slow-rules-then-out` |
 | The guard of the last step answers late, and there is no last step | `fund-lookup-pending` |
-| An income corrected while the rule book is asked comes too late | `answer-changed-while-rules-load` |
+| An income corrected while the rule book is asked drops the move; the second click decides on the corrected income | `answer-changed-while-rules-load` |
 | Going back and changing an answer opens and closes the way on | `answers-change-the-ending` |
 | The income changes twice while the rule book is asked: the last answer counts | `rules-arrive-for-an-old-answer` |
 | The applicant goes back and changes the region while the rule book is asked | `left-the-step-while-rules-load` |

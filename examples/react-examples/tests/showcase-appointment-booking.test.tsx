@@ -119,7 +119,8 @@ describe.each(modes)("Appointment booking showcase ($mode)", ({ mount }) => {
 		const booking = await screen.findByRole("button", { name: "Booking…" });
 		expect((booking as HTMLButtonElement).disabled).toBe(true);
 		expect(booking.getAttribute("aria-busy")).toBe("true");
-		// FINDING-8: nothing can be changed while the booking is on its way.
+		// Nothing can be changed while the booking is on its way: a change
+		// would make the wizard drop the submit.
 		expect(
 			screen.getByRole<HTMLInputElement>("checkbox", {
 				name: "I accept the cancellation policy",

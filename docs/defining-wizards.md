@@ -438,7 +438,7 @@ When a background load (`preloadStep()` or `validateAll()`) replaces the definit
 
 **Initial lazy step.** If the initial step's load fails, its `onEnter` and `events.onStepEnter` have not run — the step has not been entered. They run once, the next time the step is used — validated by `validate()`, `canSubmit()`, or the validation in `goNext()`, `goTo()` and `submit()` — while it is still the current step. Operations that use the step while that entry is running (another `validate()`, `goNext()`, `submit()`, leaving the step unless `skipLifecycle` is set) wait for its `onEnter` to finish instead of running it again. Lifecycle hooks of a step run only if the step was entered, so leaving it without validation (`goPrevious()`, `goTo(id, { skipValidation: true })`) does not load it and skips its `onLeave` and `events.onStepLeave` (a skeleton `onLeave` on that step does not run either); `beforeTransition` / `afterTransition`, history and statuses behave as usual. Coming back to it later loads it as the target and enters it normally. The same applies while the initial step's first load is still in flight: leaving it (without validation) does not wait for that load and skips its leave hooks, and when the load settles the step is not entered (a failure is not reported). `reset()`, `cancel()` and `restore()` discard the pending entry.
 
-**Validation.** `validate()` on an unloaded lazy step resolves `{ valid: false, errors: { general: "Failed to load step" } }` when the load fails; `validateAll()` marks the step invalid with `errors._error`. If the user moves to another step while `validate()` is waiting for the load, the step they left is neither validated nor reported — `validate()` validates the **new** current step instead. A `validate()` superseded by `reset()` / `cancel()` / `restore()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`. The `AbortSignal` is checked only when `validate()` is called: aborting while it waits for the load does not reject it.
+**Validation.** `validate()` on an unloaded lazy step resolves `{ valid: false, errors: { general: "Failed to load step" } }` when the load fails, and writes that verdict into the state (`isValid: false`), like every validation that could not be made; `validateAll()` marks the step invalid with `errors._error`. If the user moves to another step while `validate()` is waiting for the load, the step they left is neither validated nor reported — `validate()` validates the **new** current step instead. A `validate()` superseded by `reset()` / `cancel()` / `restore()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, whatever its validator answers. The `AbortSignal` is checked only when `validate()` is called: aborting while it waits for the load does not reject it. See [Validation and data that changes while the wizard is working](#validation-and-data-that-changes-while-the-wizard-is-working).
 
 ### Reset, cancel and destroy while the wizard is working
 
@@ -453,7 +453,7 @@ Such an operation spends most of its time waiting for your code: a validator, `o
 - **A late failure reaches nobody.** When the abandoned request fails instead (a `401` because the session it belonged to is over), `onError` and the plugins' `onError` are not called and the promise still resolves. The error belongs to a session that no longer exists.
 - **The request itself is not taken back.** A hook that had already asked a server gets its answer. The wizard stops itself, not the network: make such requests safe to arrive late (an idempotency key, a session id the server checks), or pass an `AbortSignal` of your own to `fetch`.
 
-`validate()` is not a navigation. It takes no lock and is not refused while the wizard is busy; one that is superseded writes nothing.
+`validate()` is not a navigation. It takes no lock and is not refused while the wizard is busy; one that is superseded writes nothing and resolves `{ valid: false, errors: { general: "Validation error occurred" } }`.
 
 **`cancel()` owns the wizard while its handlers run.** It supersedes whatever was in flight, awaits `definition.onCancel` and then `events.onCancel`, and resets.
 
@@ -479,6 +479,43 @@ Such an operation spends most of its time waiting for your code: a validator, `o
 So an order is not placed for a user who has left the page: a `submit()` that was waiting for its validator when the component unmounted does not go on to `onSubmit` and `onComplete`. And actions that outlive their wizard (kept in a ref, a closure of a timer, a toast) are inert: in a binding, navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
 
 The commands reject and the validations do not for a reason. An effect that validates when the data changes can run once more with the actions of a wizard that is gone (React StrictMode does exactly that), and nothing is lost when it gets "not valid" for an answer. A `cancel()` that arrives too late has lost something: `definition.onCancel`, the server-side half of the cancel, did not run, and the rejection says so. To cancel a wizard when its component goes away, call `cancel()` in the handler that closes it, before the unmount, not in the cleanup of an effect: by then the wizard is destroyed.
+
+### Validation and data that changes while the wizard is working
+
+`validate()` takes no lock, a validator may ask a server, and nothing stops a user from typing while it does. Three rules say what the wizard shows and does then.
+
+**The validation state belongs to the latest validation of the step the wizard is on.** `isValid` and `validationErrors` (and the `"error"` mark that a passing validation clears) are written by a validation only while it is still that one:
+
+- When a newer validation of the step was started meanwhile (another `validate()`, or the validation inside `goNext()`, `goTo()` or `submit()`), the older answer is written nowhere, in whatever order the two arrive. A field never shows "taken" for a name it no longer holds, and a late "valid" for another value does not clear the error of a refused move.
+- When the wizard has moved to another step, the answer is written nowhere either. The errors of the step that was left do not appear on the step the user is on, and a late "valid" does not wipe that step's own errors.
+- `machine.validate()` still resolves what its validator answered in both cases. No `onValidation` fires. An exception of the validator is still reported to `onError`.
+- When `reset()`, `cancel()`, `restore()` or `destroy()` superseded the validation, `machine.validate()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, **whatever its validator answers**, so `if ((await machine.validate()).valid)` never goes on with a wizard that was reset meanwhile. Nothing is written and nothing is reported.
+
+The verdict follows the validation, not the data: `isValid` stays `false` after a field was corrected until something validates again, and the answer of a `validate()` about a value that was changed while its validator worked is written like any other.
+
+**A validator that throws is a failed validation.** The exception goes to `onError` (plugin `onError` with `phase: "validation"`), `validate()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, and the state holds the same: `isValid` is `false` and `validationErrors` is `{ general: "Validation error occurred" }`, in place of whatever the validation before had found. So `await actions.validate(); if (validation.isValid) …` does not take a check that could not be made for a check that passed. A `goNext()`, `goTo()` or `submit()` whose validator throws is refused with a `WizardValidationError` carrying those errors and marks the step `"error"`; the exception is reported once, as the error it is, and the refusal is not reported a second time. The same holds for `validate()` on a lazy step whose load fails, with `{ general: "Failed to load step" }`. `onValidation` fires for these verdicts as for any other.
+
+**A navigation or a submit is decided on the data its validator was given.** `goNext()`, `goTo()` (without `skipValidation`) and `submit()` validate first and then run your code: `onSubmit`, a transition resolver, the plugins' `beforeTransition`, `onLeave`, `onComplete`. When the wizard data changes after the validator was called and before the step has been left (or the wizard completed), the operation is **dropped** at its next step:
+
+| The data changes while the wizard waits for | What happens when that answers |
+| --- | --- |
+| the validator | Nothing more runs. The verdict is about data that is gone: it is not written, and an invalid one neither marks the step nor is reported. (An exception of the validator is reported.) |
+| `onSubmit` | The `onSubmit` event, the resolver, the plugins, `onLeave` and `onComplete` do not run. |
+| a transition resolver, a guard of `goTo()`, the load of a lazy target | The plugins, `onLeave` and `onComplete` do not run: the target was chosen for data the wizard no longer holds. |
+| a plugin's `beforeTransition` | Plugins registered after it are not asked, and `onLeave` does not run. A plugin that vetoes has vetoed. |
+| `onLeave` | The step is not left. |
+| `onComplete` | The wizard is not completed: no `onComplete` event, no plugin `onComplete`. |
+| the `onEnter` of the target | Nothing is dropped: the step has been left, and the change is one of the new step. |
+
+In every dropped case the wizard stays on its step with the status it had, `isBusy` is `false` at once, `onError` hears nothing and the machine's promise **resolves**, as for an operation that a `reset()` superseded. The user presses the button again, and that call starts from the validator with the data as it is then. The wizard does not retry on its own: what had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`, `onComplete`) has run, and a retry would run it a second time without anybody having asked. Design those hooks for it, as for a [target that fails to load](#lazy-steps): an idempotency key, or a request the server recognises.
+
+What counts as a change is what `onDataChange` reports: an `updateField()`, `updateData()` or `setData()` that changes at least one top-level field (`Object.is`). Writing the value a field already holds is no change; changing a value and changing it back is one. Three consequences:
+
+- **Dependent fields are safe when `onDataChange` writes them.** A field your `onDataChange` (or a `watchField()` callback) writes in response to another write is written inside that write, before `updateField()` returns, so it is part of the data a validator sees when it is called afterwards. A dependent field written from a framework effect (`useEffect`, `watch`, `$effect`) is written later: a handler that writes a field and navigates in one go starts the navigation first, and when the effect's write lands before the step has been left, it drops that navigation. Derive wizard data in `onDataChange`.
+- **A hook must not write wizard data while its step is being left.** A write from a validator, `onSubmit`, a resolver, `beforeTransition`, `onLeave` or `onComplete` is a change like any other and drops the operation that called the hook. Keep what a hook learns in the context (a service, a cache), or write it in the `onEnter` of the next step.
+- **`goPrevious()`, `goBack()` and `goTo()` with `skipValidation` validate nothing**, so nothing they do depends on validated data, and a change meanwhile drops nothing: Back keeps what was typed.
+
+In a UI, disable the inputs of a step while `isNavigating` or `isSubmitting` is on. Nothing breaks without it, but a keystroke during a slow check costs the user the click they made.
 
 ### Using Context in Validation
 

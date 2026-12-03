@@ -192,6 +192,8 @@ If `beforeTransition` returns `false`, the transition is **silently cancelled** 
 
 **A veto guards navigation, not prior side effects.** `beforeTransition` is a *navigation gate*, not a pre-`onSubmit` gate. On `goNext` it fires **after** the current step's `validate()` and `onSubmit` have already run; on `goTo` it fires after the current step has been validated (unless you pass `skipValidation: true`). So while a veto reliably keeps the wizard on the current step (history, current step, and statuses stay put), it does **not** undo a `validate()` pass or an `onSubmit` that already executed. Put logic that must run *before* submit into the step's own `onSubmit`/validation, and use `beforeTransition` for cross-cutting navigation guards.
 
+**An async `beforeTransition` and data that changes meanwhile.** `event.data` is the data the move was decided on. When the wizard data changes while a `beforeTransition` is awaiting (the user keeps typing during a licence check), a move that was validated (`goNext`, `goTo` without `skipValidation`) is dropped whatever the plugin answers: plugins registered after it are not asked, `onLeave` does not run and the wizard stays on its step. A plugin does not have to read `machine.snapshot.data` again to protect the wizard; it may still do so to decide what to log. `goPrevious` / `goBack` and `goTo` with `skipValidation` validate nothing and go on. See [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
+
 ### Error Semantics — Exactly Once
 
 Each error is reported to plugins **exactly once** regardless of where it originates. When a thrown error is first caught (e.g., inside a validator), `onError` fires immediately. The calling method (e.g., `goNext`) does not re-report the same error so your plugin's `onError` will not be called twice for the same failure.
@@ -206,7 +208,7 @@ A throwing `onStateChange` subscriber (the machine-level event, or a framework b
 
 | Phase | Origin |
 |---|---|
-| `"validation"` | A step validator threw, or returned an invalid result during `goNext()` / `goTo()` / `submit()` |
+| `"validation"` | A step validator threw, or returned an invalid result during `goNext()` / `goTo()` / `submit()`. Each is reported once: a validator that throws under a navigation is reported as its own error and the refusal that follows is not reported again. An `onValidation` listener that threw is reported here too |
 | `"transition"` | The default for navigation: a resolver, guard or `beforeTransition` failure, an `onLeave` / `onEnter` throw, a plugin `afterTransition` throw, guard / progress resolution errors, and an `onSubmit` (or `definition.onComplete` / `events.onComplete`) throw inside `goNext()` |
 | `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `destroy` failure, an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), or the initial step's `onEnter` |
 | `"submit"` | `onSubmit` (or a completion handler) threw inside `submit()` — only `submit()` uses this phase; the same throw inside `goNext()` is `"transition"` |

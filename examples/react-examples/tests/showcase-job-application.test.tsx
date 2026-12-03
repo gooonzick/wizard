@@ -252,7 +252,8 @@ describe("Job application showcase", () => {
 		expect(sending.getAttribute("aria-busy")).toBe("true");
 		expect(button("Back").disabled).toBe(true);
 		expect(button("Reload the page").disabled).toBe(true);
-		// FINDING-8: nothing can be changed while the application is sent.
+		// Nothing can be changed while the application is sent: a change would
+		// make the wizard drop the submit.
 		expect(
 			screen.getByRole<HTMLInputElement>("checkbox", {
 				name: "The information above is accurate",

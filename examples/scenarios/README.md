@@ -306,7 +306,7 @@ Without a flag an action must go through. Two flags say otherwise:
 | Flag | Meaning | A binding | `WizardMachine` |
 | --- | --- | --- | --- |
 | `refused: true` | The wizard says no: validation failed, there is no step to go to, another navigation or a cancel is in flight, something threw. For `cancel`: a cancel handler threw. | resolves `false` (`cancel()` rejects) | rejects |
-| `dropped: true` | The move is silently not made: a plugin vetoed it, or a `reset()` / `cancel()` superseded it. A superseded move is dropped whatever its request does afterwards: when that fails, nobody is told and the call still resolves. | must resolve `false` | resolves |
+| `dropped: true` | The move is silently not made: a plugin vetoed it, a `reset()` / `cancel()` superseded it, or the data changed while it was being decided (after its validator was called and before it had left the step or completed the wizard). A superseded move is dropped whatever its request does afterwards: when that fails, nobody is told and the call still resolves. | must resolve `false` | resolves |
 
 `dropped` is the one ending that differs between the environments, and the interpreter knows it. Write it once:
 
@@ -314,7 +314,9 @@ Without a flag an action must go through. Two flags say otherwise:
 { do: "next", dropped: true, expect: { step: "form", banner: null } }
 ```
 
-The bindings currently resolve `true` in both cases (FINDING-2, FINDING-3). See "Library bugs" for the marker such a step carries.
+The bindings currently resolve `true` in all three cases (FINDING-2 for a veto, FINDING-3 for a move that was superseded or dropped for its data). See "Library bugs" for the marker such a step carries.
+
+A walkthrough gets a move dropped for its data by typing while the move waits at a gate: a runner never disables a control (contract rule 4), and a `fill` during a pending `next` is what an impatient user does. The hooks that had run by then have run (`onSubmit`, a plugin that said yes), and they run again when the walkthrough presses the button a second time: assert both.
 
 A `cancel` goes through when its handlers have answered and it has reset the wizard. A second `cancel` while one is pending joins it and ends with it, the same way. A `cancel` that a `reset` superseded goes through as well (its promise resolves), without having reset anything: assert what it left alone (`data`, `events`), not how it ended.
 
@@ -594,21 +596,24 @@ A bug that needs two machines, a destroyed wizard, a core-only method, or that f
 ```ts
 import { expectKnownMismatch } from "@wizardkit/example-scenarios/testing"; // "../src/testing" in this package
 
-// FINDING-25. The guide says: "A validate() superseded by reset() … resolves
-// { valid: false, … }". It resolves what the validator answered.
-it("FINDING-25: a superseded validate() resolves the validator's answer, not the documented result", async () => {
-	const checking = machine.validate();
-	await settled();
+// FINDING-19. The guard of the guarantor step says no, and its status is
+// "skipped". After clearHistory() it is "pristine" and counts in the progress.
+it("FINDING-19: after clearHistory() a step that its guard disables counts in the progress", async () => {
+	const { machine } = await onReview();
 	// 1. The set-up, with plain assertions: they fail like any other.
-	expect(fixture.gates.waiting()).toEqual([LOOKUP]);
-	machine.reset();
-	fixture.gates.release(LOOKUP);
+	expect(machine.getStepStatus("guarantor")).toBe("skipped");
+	machine.clearHistory();
+	await settled();
+	expect(await machine.canNavigateToStep("guarantor")).toBe(false);
 
 	// 2. The one value the bug gets wrong.
-	expectKnownMismatch("FINDING-25: a superseded validate() resolves the validator's answer", {
-		expected: { valid: false, errors: { general: "Validation error occurred" } },
-		observed: { valid: true }, // the exact wrong value, as the findings log records it
-		actual: await checking,
+	expectKnownMismatch("FINDING-19: clearHistory() forgets which steps a function guard disables", {
+		expected: { guarantor: "skipped", enabledSteps: 4 },
+		observed: { guarantor: "pristine", enabledSteps: 5 }, // the exact wrong value, as the findings log records it
+		actual: {
+			guarantor: machine.getStepStatus("guarantor"),
+			enabledSteps: machine.snapshot.progress.enabledSteps,
+		},
 	});
 });
 ```

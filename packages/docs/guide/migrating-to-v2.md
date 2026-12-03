@@ -1,14 +1,15 @@
 ---
 title: Migrating to 2.0
-description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, and reset, cancel and destroy mean what they say while the wizard is working.
+description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, and a validation or a navigation no longer acts on data or a step that has changed under it.
 ---
 
 # Migrating to 2.0
 
-WizardKit 2.0 changes two things:
+WizardKit 2.0 changes three things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
 - In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
+- In every package, a validation writes its answer only while the answer is still about the step and the question at hand, a validator that throws shows in the validation state, and a navigation or a submit is dropped when the data changes while it is being decided. See [Validation and data that changes](#validation-and-data-that-changes).
 
 ## What changed
 
@@ -27,7 +28,7 @@ One side effect: without an `onError` option, errors thrown inside your own call
 ## What did not change
 
 - `cancel()` still rejects if `onCancel` throws.
-- `validate()` and `validateAll()` behave as before.
+- `validate()` and `validateAll()` still resolve for an invalid step and never reject for one. What `validate()` writes into the state has changed: see [Validation and data that changes](#validation-and-data-that-changes).
 - `WizardMachine` still throws. `machine.goNext()` rejects with `WizardValidationError` or `WizardNavigationError`, so keep `try`/`catch` where you use the machine directly.
 
 ```ts
@@ -199,3 +200,87 @@ In 1.x, when the request of a superseded operation failed after the reset (a hoo
 In 2.0 a superseded operation reports nothing, whether its request succeeds or fails, and its promise resolves. This covers `onSubmit`, `onLeave`, `onEnter`, `onComplete`, a transition resolver, a guard, a plugin's `beforeTransition`, a cancel handler and the `onEnter` of the first step; a superseded validator was already silent.
 
 **What to change:** if you relied on `onError` to learn that a request of an abandoned session failed, report it from the hook itself (`try`/`catch` around the request), where you still know which session it belonged to.
+
+## Validation and data that changes
+
+These changes are in `@wizardkit/core` and reach every binding. The full contract is in [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
+
+### A navigation or a submit is dropped when its data changes
+
+In 1.x `goNext()`, `goTo()` and `submit()` validated the data they found when they started and went on with the data they found when the validator returned. What a user typed while a slow check was running was committed without ever having been validated: the step was left and marked `"completed"`, and `onSubmit` and `onComplete` received values no validator had seen.
+
+In 2.0 such an operation is decided on the data its validator was given. If the wizard data changes after the validator was called and before the step has been left (or the wizard completed), the operation is dropped at its next step:
+
+- Nothing further runs: no `onSubmit`, no plugin that has not been asked yet, no `onLeave`, no `onComplete`, and none of their events.
+- The wizard stays on its step, with the status and the validation state it had. A verdict about data that is gone is not written, and an invalid one does not mark the step.
+- Nothing is reported to `onError`, and the machine's promise resolves, as it does for an operation that a `reset()` superseded.
+- The same call made again starts from the validator, with the data as it is then. What had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`, `onComplete`) runs again.
+
+This holds wherever the operation was waiting: in the validator, in `onSubmit`, in an async transition resolver, in the load of a lazy target, in a plugin's `beforeTransition`, in `onLeave` and in `onComplete`. A change during the `onEnter` of the target comes after the move and drops nothing. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` validate nothing and are never dropped for a change.
+
+A change is what `onDataChange` reports: an `updateField()`, `updateData()` or `setData()` that changes at least one top-level field. A dependent field that your `onDataChange` writes in response to another write is written inside that write and is not a change "during" the navigation that follows.
+
+**What to change:**
+
+- Disable the inputs of a step while `isNavigating` or `isSubmitting` is on, if your validators, hooks or plugins take time. Nothing breaks without it, but a keystroke during a slow check now costs the user the click, where in 1.x it slipped through unvalidated.
+- If a hook of yours writes wizard data while its step is being left (`machine.updateField()` or an action called from a validator, `onSubmit`, a resolver, `beforeTransition`, `onLeave` or `onComplete`), move the write. It is a change like any other and drops the operation that called the hook, every time. Keep what the hook learns in the context, or write it in the `onEnter` of the next step, which runs after the step has been left:
+
+```ts
+// 1.x: worked, because nothing looked at the data again
+.step("slot", (s) =>
+  s.next("contact").onSubmit(async (data) => {
+    const hold = await api.holdSlot(data.slot);
+    wizard.updateField("holdId", hold.id); // 2.0: drops the goNext() that called onSubmit
+  }),
+)
+
+// 2.0: remember it outside the wizard data, and write it once the step is left
+.step("slot", (s) =>
+  s.next("contact").onSubmit(async (data, ctx) => {
+    (ctx as BookingContext).hold = await api.holdSlot(data.slot);
+  }),
+)
+.step("contact", (s) =>
+  s.onEnter((_data, ctx) => {
+    wizard.updateField("holdId", (ctx as BookingContext).hold.id);
+  }),
+)
+```
+
+- If you derive wizard data in a framework effect (`useEffect`, `watch`, `$effect`) and have a handler that writes a field and navigates in one go, move the derivation into `onDataChange`. The effect runs after the handler, so its write can land while the navigation is being decided, and then drops it; `onDataChange` runs inside the write.
+- Make `onSubmit`, `onLeave` and `onComplete` safe to run twice for one step, if they were not already: a dropped operation has run them, and the second click runs them again. A change during `onComplete` leaves the wizard not completed although the handler has run.
+
+### The validation state belongs to the latest validation of the current step
+
+In 1.x a `validate()` wrote its answer into whatever the state was when its validator returned. Two checks of one field answered out of order left the older answer on screen, a late "valid" cleared the error and the `"error"` mark of a move that had just been refused, and a check that was answered after the user had gone Back put its errors on the step they had gone to.
+
+In 2.0 an answer is written only while it is the answer of the latest validation of the step the wizard is on. A `validate()` that a newer validation overtook, or whose step was left, resolves what its validator answered and writes nothing; no `onValidation` fires for it.
+
+**What to change:** nothing. If you kept a request counter or compared step ids to ignore a stale answer, you can remove it.
+
+### A validator that throws shows in the validation state
+
+In 1.x a validator that threw made `validate()` resolve `{ valid: false, errors: { general: "Validation error occurred" } }` and left `isValid` and `validationErrors` as the validation before had left them: a step could be marked `"error"` with `isValid: true`, and `await actions.validate(); if (validation.isValid) …` took a check that had failed for one that had passed.
+
+In 2.0 the state holds what the call resolves: `isValid` is `false` and `validationErrors` is `{ general: "Validation error occurred" }`. The exception still goes to `onError` (once, also when a `goNext()` or a `submit()` is refused for it), and `onValidation` fires with the failed verdict. `validate()` on a lazy step whose load fails does the same, with `{ general: "Failed to load step" }`.
+
+**What to change:**
+
+- If you render every entry of `validationErrors`, a failed check now shows "Validation error occurred" next to the message you show from `onError`. Render the `general` entry as it is, replace it with your own wording, or skip it where the `onError` message is enough.
+- If you relied on `isValid` staying `true` through a failed check to keep a button enabled, enable it from your own state.
+
+### Overlapping validations are reported correctly
+
+In 1.x one flag of the machine recorded "this failure has been reported". Two validations in flight wrote it for each other: a `goNext()` that was refused while another `validate()` threw was missing from `onError`, and a `validate()` that started right after a validator had thrown made that one failure arrive twice.
+
+In 2.0 every refused move is reported exactly once, and a validator that throws is reported exactly once.
+
+**What to change:** nothing, unless you counted `onError` calls to work around it.
+
+### A superseded `machine.validate()` resolves "not valid"
+
+The guide already said that a `validate()` superseded by `reset()`, `cancel()` or `restore()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`. In 1.x it did so only when the supersession came during the load of a lazy step or when the validator threw; otherwise it resolved what the validator answered, so `if ((await machine.validate()).valid)` went on with a wizard that had been reset.
+
+In 2.0 it resolves the documented result in every case, also after `destroy()`. Nothing is written and nothing is reported, as before. The bindings' `validate()` resolves nothing and is not affected.
+
+**What to change:** nothing, unless you read the validator's own answer from a call you had superseded on purpose. Call the validator yourself for that.

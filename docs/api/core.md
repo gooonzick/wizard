@@ -568,6 +568,15 @@ class WizardMachine<T> {
 
 See [Reset, cancel and destroy while the wizard is working](../defining-wizards.md#reset-cancel-and-destroy-while-the-wizard-is-working).
 
+### Validation and outdated operations
+
+- **The validation state** (`isValid`, `validationErrors`) is written by the latest validation of the step the wizard is on, and by no other: not by a `validate()` that a newer validation overtook, and not by one whose step was left meanwhile. Such a call still resolves what its validator answered; no `onValidation` fires.
+- **A superseded `validate()`** (`reset()`, `cancel()`, `restore()`, `destroy()` while it waited) resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, whatever its validator answers, and writes and reports nothing.
+- **A validator that throws** is reported to `onError` (phase `"validation"`) once, and the verdict `{ valid: false, errors: { general: "Validation error occurred" } }` is what `validate()` resolves, what the state holds and what the `WizardValidationError` of a refused `goNext()` / `goTo()` / `submit()` carries. `validate()` on a lazy step whose load fails does the same with `{ general: "Failed to load step" }`.
+- **`goNext()`, `goTo()` (without `skipValidation`) and `submit()` are decided on the data their validator was given.** When the data changes (an `updateField` / `updateData` / `setData` that changes a top-level field) after the validator was called and before the step has been left or the wizard completed, the operation is dropped at its next step: no `onSubmit`, no further `beforeTransition`, no `onLeave`, no `onComplete` and none of their events; the wizard stays where it is; nothing is reported; the promise resolves. The same call made again starts from the validator. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` are never dropped for a data change.
+
+See [Validation and data that changes while the wizard is working](../defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
+
 ### Constructor
 
 ```ts

@@ -51,8 +51,9 @@ export function useField<T extends WizardData, K extends keyof T & string>(
 		value,
 		onChange,
 		error: useFieldError(validationErrors, name, value),
-		// FINDING-8: what is typed while Next or Finish is working is committed
-		// without being validated, so the field is locked for that long.
+		// The field is locked while Next or Finish is working. The wizard
+		// drops a move whose data changes while it is being decided, so a
+		// keystroke in that moment would cost the user the click they made.
 		disabled: isNavigating || isSubmitting,
 	};
 }
@@ -67,7 +68,7 @@ export function useFieldOf<T extends WizardData, K extends keyof T & string>(
 		value,
 		onChange,
 		error: useFieldError(wizard.validation.validationErrors, name, value),
-		// FINDING-8, as above.
+		// Locked while Next or Finish is working, as above.
 		disabled: wizard.loading.isNavigating || wizard.loading.isSubmitting,
 	};
 }

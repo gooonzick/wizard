@@ -123,6 +123,16 @@ navigation, `submit` and `cancel` reject with `WizardDestroyedError`, `validate(
 "not valid" without running a validator, and writes do nothing. See
 [Reset, cancel and destroy while the wizard is working](https://wizardkit.dev/guide/defining-wizards#reset-cancel-and-destroy-while-the-wizard-is-working).
 
+`isValid` and `validationErrors` hold the verdict of the latest validation of the step the
+wizard is on: an answer that arrives after a newer validation was started, or after the
+wizard moved, is written nowhere, and a validator that throws leaves
+`{ general: "Validation error occurred" }` there (the exception goes to `onError`).
+`goNext()`, `goTo()` and `submit()` are decided on the data their validator was given: when
+the data changes before the step has been left or the wizard completed, the operation is
+dropped (its promise resolves) and `onSubmit`, `onLeave` and `onComplete` are never handed
+data that was not validated. See
+[Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
+
 For automatic persistence (restore on init + debounced auto-save) use
 `createPersistencePlugin` instead of wiring `serialize` / `restore` by hand — see Plugins
 below.

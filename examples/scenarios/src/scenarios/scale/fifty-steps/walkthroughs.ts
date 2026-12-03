@@ -822,14 +822,15 @@ const skipLifecycleJump: FiftyStepsWalkthrough = {
 			},
 		},
 		{
-			// validate() meets the same failure. It does not reject and it does
-			// not write a result it does not have.
+			// validate() meets the same failure. It does not reject: the state
+			// says that the step could not be validated, as the call does.
 			do: "validate",
 			expect: {
 				step: "q30",
 				banner: loadError("q30"),
-				errors: [],
-				isValid: true,
+				errors: { general: "Failed to load step" },
+				isValid: false,
+				statuses: { q30: "active" },
 				fixture: { loads: { q30: 2 } },
 			},
 		},
@@ -974,16 +975,9 @@ const sharedLoadFails: FiftyStepsWalkthrough = {
 	],
 };
 
-// FINDING-7. validate() is superseded by a reset but not by a navigation:
-// its result is written to whatever step is current when the validator
-// answers. Here the validator of q30 answers a few microtasks after Back has
-// moved the wizard to q01, which then shows the error of q30.
-const staleValidationResult: KnownIssue = {
-	finding:
-		"FINDING-7: a validation that ends after the wizard has moved on writes its result onto the new step",
-	observed: { isValid: false, errors: ["q30"] },
-};
-
+// A validation belongs to the step it was started on. Here the validator of
+// q30 answers a few microtasks after Back has moved the wizard to q01: what
+// it found is written nowhere.
 const leaveWhileValidating: FiftyStepsWalkthrough = {
 	id: "leave-while-validating",
 	title: "Leaving a step whose validation is waiting for the chunk",
@@ -1044,7 +1038,24 @@ const leaveWhileValidating: FiftyStepsWalkthrough = {
 				fixture: { loads: { q30: 1 } },
 				loading: { isValidating: false, isLoadingStep: false },
 			},
-			knownIssue: staleValidationResult,
+		},
+		{
+			// The step itself has lost nothing: its rules are loaded, and Next
+			// on it finds what the abandoned validation had found.
+			do: "goTo",
+			step: "q30",
+			options: { skipValidation: true },
+			expect: { step: "q30", isValid: true, errors: [] },
+		},
+		{
+			do: "next",
+			refused: true,
+			expect: {
+				step: "q30",
+				isValid: false,
+				errors: ["q30"],
+				fixture: { loads: { q30: 1 } },
+			},
 		},
 	],
 };

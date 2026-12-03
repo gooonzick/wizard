@@ -47,7 +47,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | The check of the last step fails: nothing is filed, the retry files once | `outage-on-the-last-step` |
 | Filing fails after the last check passed; the retry checks again and files once | `application-fails-once` |
 | The service rejects a document: the same click fails again, another document passes | `lost-document` |
-| A second click and an edit while a check is on its way | `double-click-during-a-check` |
+| While a check is on its way a second click is refused, and an edit drops the move | `double-click-during-a-check` |
 | The page is reloaded while a check is on its way | `reload-during-a-check` |
 | Jumping through the step list submits nothing, and the service notices | `step-list-skips-the-checks` |
 | The session ends: the wizard refuses everything, silently, until the page is reloaded | `session-expires` |

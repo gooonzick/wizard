@@ -963,7 +963,7 @@ describe("WIZ-013 lazy steps — initial step, validate, restore", () => {
 		expect(states.some((s) => s.isLoadingStep)).toBe(true);
 	});
 
-	it("validate() with a failing load: invalid result, reported once, no state write, no onValidation", async () => {
+	it("validate() with a failing load: invalid result, reported once, and written like any failed validation", async () => {
 		const load = vi.fn<StepLoader<Data>>().mockRejectedValue(new Error("down"));
 		const onError = vi.fn();
 		const onValidation = vi.fn();
@@ -975,17 +975,20 @@ describe("WIZ-013 lazy steps — initial step, validate, restore", () => {
 			skipValidation: true,
 			skipLifecycle: true,
 		});
-		const before = machine.snapshot;
-
-		const result = await machine.validate();
-		expect(result).toEqual({
+		const failed = {
 			valid: false,
 			errors: { general: "Failed to load step" },
-		});
+		};
+
+		const result = await machine.validate();
+		expect(result).toEqual(failed);
 		expect(onError).toHaveBeenCalledTimes(1);
-		expect(onValidation).not.toHaveBeenCalled();
-		expect(machine.snapshot.isValid).toBe(before.isValid);
-		expect(machine.snapshot.validationErrors).toBe(before.validationErrors);
+		// The state says what the call resolved (decision 5 of the findings
+		// log: a validation that could not be made is a failed validation).
+		expect(onValidation).toHaveBeenCalledTimes(1);
+		expect(onValidation).toHaveBeenCalledWith(failed);
+		expect(machine.snapshot.isValid).toBe(false);
+		expect(machine.snapshot.validationErrors).toEqual(failed.errors);
 	});
 });
 

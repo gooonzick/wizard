@@ -54,6 +54,15 @@ const supersededReportedAsMoved: KnownIssue = {
 	observed: { result: "ok" },
 };
 
+// FINDING-3 once more, for a move that was dropped because the data changed
+// while a plugin was answering.
+const droppedReportedAsMoved: KnownIssue = {
+	finding:
+		"FINDING-3: a binding's navigation resolves true after the move was dropped",
+	environments: ["dom"],
+	observed: { result: "ok" },
+};
+
 const freePlan: PaywallWalkthrough = {
 	id: "free-plan",
 	title: "On the free plan the report is built without the advanced options",
@@ -569,7 +578,10 @@ const downgradeDuringLicenceCheck: PaywallWalkthrough = {
 		{ do: "release", gate: "billing" },
 		{
 			// The licence is fine, but the event still says "pro": the paywall
-			// asks the machine what the plan is now.
+			// asks the machine what the plan is now, and says no. The wizard
+			// would have dropped the move anyway, because the data changed
+			// while billing was answering; the veto is what the log shows, and
+			// the audit log, registered after the paywall, is not asked.
 			do: "await",
 			pending: "go",
 			dropped: true,
@@ -599,7 +611,7 @@ const downgradeDuringLicenceCheck: PaywallWalkthrough = {
 
 const untickDuringLicenceCheck: PaywallWalkthrough = {
 	id: "untick-during-licence-check",
-	title: "Unticking the option while billing answers does not stop the move",
+	title: "Unticking the option while billing answers drops the move",
 	options: { hold: ["billing"] },
 	steps: [
 		{ do: "fill", data: source },
@@ -622,30 +634,56 @@ const untickDuringLicenceCheck: PaywallWalkthrough = {
 		},
 		{ do: "release", gate: "billing" },
 		{
-			// The target was resolved before the plugins were asked, and nothing
-			// looks at its guard again: the wizard lands on a step that is off
-			// the path by now.
+			// The target was resolved, and its guard asked, before the plugins
+			// were. The answers changed while billing was thinking, so the move
+			// that was decided on them is not made: the wizard does not land on
+			// a step that is off the path by now. The paywall has said yes; the
+			// audit log, registered after it, is not asked about a move that is
+			// not going to happen.
 			do: "await",
 			pending: "go",
+			dropped: true,
 			expect: {
-				step: "advanced",
+				step: "layout",
 				banner: null,
-				statuses: { layout: "completed", advanced: "active" },
-				progress: 40,
-				history: ["source", "layout", "advanced"],
+				data: { customise: false },
+				statuses: { source: "completed", layout: "active" },
+				progress: 25,
+				history: ["source", "layout"],
+				isBusy: false,
+				loading: { isNavigating: false },
 				navigation: {
 					availableSteps: ["source", "layout", "delivery", "review"],
 				},
+				fixture: {
+					log: [
+						...filledSource,
+						...moved("next source>layout"),
+						"audit-log: change customise",
+						"audit-log: change plan",
+						"usage-meter: attempt next layout>advanced",
+						// The option is unticked while billing is still answering.
+						"audit-log: change customise",
+						"paywall: allow next layout>advanced",
+					],
+				},
 			},
+			knownIssue: droppedReportedAsMoved,
 		},
-		{ do: "fill", data: { schedule: "monthly" } },
 		{
-			// Leaving it puts things right: the step is skipped again.
+			// The second click is decided on the answers as they are: the
+			// advanced step is off the path.
 			do: "next",
 			expect: {
 				step: "delivery",
-				statuses: { advanced: "skipped", delivery: "active" },
+				banner: null,
+				statuses: {
+					layout: "completed",
+					advanced: "skipped",
+					delivery: "active",
+				},
 				progress: 50,
+				history: ["source", "layout", "delivery"],
 			},
 		},
 	],
