@@ -82,7 +82,7 @@ Navigation and `actions.submit()` resolve `true` when the wizard moved (or submi
 | `canSubmit` | `() => Promise<boolean>` | |
 | `submit` | `() => Promise<boolean>` | Toggles `isSubmitting`. Resolves `false` when the step was not submitted. |
 | `reset` | `(data?: T) => void` | Fire-and-forget; errors → `onError` (else `console.error`). |
-| `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. Holds `isNavigating` and refuses navigation and `submit` (they resolve `false`) until then. A second call joins the pending one; a `reset()` during it supersedes it. Rejects if `onCancel` throws. |
+| `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. Holds `isNavigating` and refuses navigation and `submit` (they resolve `false`) until then. A second call joins the pending one; a `reset()` during it supersedes it. Rejects if the definition's `onCancel` throws; an `onCancel` callback that throws is reported to `onError` and the cancel resolves. |
 | `serialize` | `() => WizardSerializedState<T>` | |
 | `restore` | `(state: WizardSerializedState<T>) => void` | Fire-and-forget; `WizardRestoreError` → `onError` (else `console.error`). |
 | `preloadStep` | `(stepId: StepId) => Promise<void>` | Prefetches a lazy step's implementation (WIZ-013). Does not set `isLoadingStep`; never rejects (safe to fire and forget — failures are reported by the navigation that needs the step). |

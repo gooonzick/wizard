@@ -48,7 +48,9 @@ export interface WizardBindingActions<T extends WizardData> {
 	reset: (data?: T) => void;
 	/**
 	 * Abandons the wizard: awaits the cancel handlers, then resets. Rejects
-	 * when a handler throws (the wizard is reset all the same). `isNavigating`
+	 * when `definition.onCancel` throws (the wizard is reset all the same); a
+	 * throwing `onCancel` callback is reported to `onError` and the cancel
+	 * resolves (callbacks are observers). `isNavigating`
 	 * is on, and navigation and `submit` resolve `false`, until it has ended.
 	 * A second call while one is pending joins it: the handlers run once.
 	 */
@@ -69,10 +71,13 @@ export interface WizardBindingActions<T extends WizardData> {
 	 * - it was dropped: a `reset()`, `cancel()` or `restore()` superseded it,
 	 *   or the data changed while it was being decided (the user presses the
 	 *   button again). Nothing is reported;
-	 * - something threw (`onComplete`, a hook, a resolver, a lazy step load):
-	 *   the error is delivered to `onError`, or logged with `console.error`
-	 *   when no `onError` is registered. When the target's `onEnter` threw,
-	 *   the wizard is back on the step it left, and the same call retries;
+	 * - something threw (the definition's `onComplete`, a hook, a resolver, a
+	 *   lazy step load): the error is delivered to `onError`, or logged with
+	 *   `console.error` when no `onError` is registered. When the target's
+	 *   `onEnter` threw, the wizard is back on the step it left, and the same
+	 *   call retries. (A callback that throws, such as `onStepEnter` or
+	 *   `onComplete`, is reported the same way and does not count: the move
+	 *   or the completion stands, and this resolves `true`.)
 	 * - the wizard was destroyed (its component unmounted) before the call:
 	 *   nothing runs and nothing is reported.
 	 *

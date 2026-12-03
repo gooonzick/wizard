@@ -545,6 +545,11 @@ class WizardMachine<T> {
   preloadStep(stepId: StepId): Promise<void>;
 
   // Persistence
+  /**
+   * A state to resume from. While the onEnter of a navigation's target is
+   * pending, the step the move started from (what a rollback would leave),
+   * with the data as it is now.
+   */
   serialize(): WizardSerializedState<T>;
   /**
    * Puts the state back as serialized, validation state included (no validator
@@ -624,7 +629,8 @@ class WizardMachine<T> {
    * as busy. A second cancel() while one is pending joins it (same promise,
    * the handlers run once). A reset() or restore() while it is pending
    * supersedes it: it does not reset again and its promise resolves. Rejects
-   * when a handler throws, after it has reset. A cancel() that one of its own
+   * when definition.onCancel throws, after it has reset; a failing
+   * events.onCancel is reported (phase "lifecycle") and the cancel resolves. A cancel() that one of its own
    * handlers makes while it is being called (before its first await) resolves
    * at once and does nothing; after an await it would wait for itself.
    */
@@ -757,7 +763,7 @@ interface WizardEvents<T> {
   onValidation?: (result: ValidationResult) => void;
   onSubmit?: (stepId: StepId, data: T) => void;
   onComplete?: (data: T) => void;
-  /** Fired by `cancel()` before the machine is reset. May be async. */
+  /** Fired by `cancel()` before the machine is reset. May be async: the cancel waits for it. */
   onCancel?: (data: T) => void | Promise<void>;
   /** Fired after `reset()` (and after `cancel()`'s implicit reset). */
   onReset?: () => void;
@@ -795,6 +801,25 @@ const machine = new WizardMachine(definition, context, initialData, {
 });
 ```
 
+#### A listener is an observer
+
+Every `events.*` listener observes the wizard; none of them can make an operation fail. A listener that throws (or an `onCancel` that rejects) is reported through `onError`, and through the plugins' `onError`, with the phase of what the wizard was doing, and the operation goes on to its documented end:
+
+| Listener | Phase | What happens when it throws |
+|---|---|---|
+| `onStepLeave` | `"transition"` | The step is left and the target entered; the navigation resolves `"done"`. |
+| `onStepEnter` | `"transition"` (`"lifecycle"` for the entry of the first step) | The entry stands: the state change that announces the move, the plugins' `afterTransition` and the refresh of the guards follow, and the error is reported after them. The navigation resolves `"done"`. The entry of the first step ends as usual (`isEntering` goes off). |
+| `onSubmit` | `"submit"` in `submit()`, `"transition"` in `goNext()` | The operation goes on. |
+| `onComplete` | `"submit"` in `submit()`, `"transition"` in `goNext()` | The completion stands: `submit()` resolves `"done"`, a binding `true`. |
+| `onReset` | `"lifecycle"` | `reset()` does not throw: the plugins hear of the reset and the first step is entered. |
+| `onCancel` | `"lifecycle"` | Reported after the reset, and `cancel()` resolves. (A failing `definition.onCancel` is a handler, not a listener: `cancel()` still rejects with it.) |
+| `onValidation` | `"validation"` | The verdict is written and announced. |
+| `onDataChange` | `"data"` | The other recipients of the change are told. |
+| `onStateChange` | `"state"` | The operation goes on. |
+| `onError` | — | Cannot be reported through itself: logged with `console.error`; the plugins still hear of the original error. |
+
+A listener that ends the session (`reset()`, `restore()`, `cancel()` or `destroy()` from inside it) is obeyed first, and a throw that follows is not reported: it belongs to a session that is over. A move or a completion that was announced resolves `"done"` whatever a listener does afterwards. Hooks are not listeners: a throwing `onEnter` of a target still takes the move back, and a throwing `onSubmit`, `onLeave` or `definition.onComplete` still fails the operation. (Until 2.0 a throwing `onStepEnter`, `onStepLeave`, `onSubmit`, `onComplete`, `onReset` or `onCancel` made the call reject, and could leave the wizard between a move and its announcement.)
+
 ### Persist and Restore State
 
 ```ts
@@ -820,6 +845,17 @@ messages; one that was refused comes back with its messages. A stale
 when you want the restored data checked at once. After the state change every
 plugin whose `onInit` has run hears `onRestore(state)`. A lazy step that is
 restored before it was loaded is loaded then (`isLoadingStep`).
+
+`serialize()` is a state to resume from. **A move whose target is still being
+entered is not in it**: while the `onEnter` of a navigation's target is
+pending, the move can still be taken back, so `serialize()` reports the state a
+rollback would leave (the step the move started from, with its statuses,
+history, visited list and validation state, and the data as it is now), while
+`snapshot` already shows the target. Once the entry has succeeded the move is
+serialized like any other. A draft saved meanwhile (by the persistence plugin,
+or by your own `onStateChange`) therefore never holds a step whose entry failed,
+and a reload enters the target again. A wizard destroyed during the entry keeps
+serializing the step the move started from.
 
 The manual round-trip above stays supported, but the **recommended path is
 `createPersistencePlugin`** (see below): it restores on init, debounces auto-save, clears on

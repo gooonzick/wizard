@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type WizardEvents,
 	WizardMachine,
 } from "../src/machine/wizard-machine";
 import type { WizardPlugin } from "../src/plugins/types";
 import type { WizardDefinition } from "../src/types/definition";
+import { tick } from "./operation-fixtures";
 
 // A plugin object that another wizard registers while it is still attached
 // somewhere: the take-over of FINDING-29, in the orders and the re-entrant
@@ -175,5 +176,144 @@ describe("a plugin registered again from inside the destroy() of its take-over (
 		second.use(plugin);
 		expect(calls).toEqual(["p.destroy"]);
 		expect(second.isDestroyed).toBe(true);
+	});
+});
+
+describe("a plugin registered again during the initialisation of a batch (FINDING-55)", () => {
+	it("an earlier plugin's onInit that removes and registers a later one: that one is initialised once", () => {
+		const calls: string[] = [];
+		const machine = open([]);
+		const b = recorder("b", calls);
+		const a: WizardPlugin<Data> = {
+			name: "a",
+			onInit: (view) => {
+				calls.push("a.onInit");
+				expect(view.snapshot.currentStepId).toBe("a");
+				void machine.removePlugin("b");
+				machine.use(b);
+			},
+		};
+
+		machine.use(a, b);
+
+		expect(calls).toEqual(["a.onInit", "b.destroy", "b.onInit"]);
+		// The registration that was initialised is the one that hears the wizard.
+		machine.updateField("name", "Ada");
+		expect(calls.at(-1)).toBe("b.onDataChange Ada");
+		expect(calls.filter((call) => call === "b.onDataChange Ada")).toHaveLength(
+			1,
+		);
+	});
+
+	it("an earlier plugin's onInit that only removes a later one: that one is not initialised", () => {
+		const calls: string[] = [];
+		const machine = open([]);
+		const b = recorder("b", calls);
+		const a: WizardPlugin<Data> = {
+			name: "a",
+			onInit: () => {
+				calls.push("a.onInit");
+				void machine.removePlugin("b");
+			},
+		};
+
+		machine.use(a, b);
+
+		expect(calls).toEqual(["a.onInit", "b.destroy"]);
+	});
+});
+
+describe("a plugin that left while its beforeTransition was pending has no say (FINDING-56)", () => {
+	function gatedPlugin(calls: string[]) {
+		let answer!: (value: boolean | Error) => void;
+		const plugin: WizardPlugin<Data> = {
+			name: "gate",
+			beforeTransition: () =>
+				new Promise<boolean>((resolve, reject) => {
+					calls.push("gate.beforeTransition");
+					answer = (value) =>
+						value instanceof Error ? reject(value) : resolve(value);
+				}),
+			destroy: () => void calls.push("gate.destroy"),
+		};
+		return { plugin, answer: (value: boolean | Error) => answer(value) };
+	}
+
+	it("taken over by another wizard: its veto is ignored, the move is made", async () => {
+		const calls: string[] = [];
+		const { plugin, answer } = gatedPlugin(calls);
+		const onError = vi.fn();
+		const first = open([plugin], { onError });
+		const move = first.goNext();
+		await tick();
+		expect(calls).toEqual(["gate.beforeTransition"]);
+
+		const second = open([plugin]);
+		expect(calls).toEqual(["gate.beforeTransition", "gate.destroy"]);
+		answer(false);
+
+		await expect(move).resolves.toBe("done");
+		expect(first.snapshot.currentStepId).toBe("b");
+		expect(second.snapshot.currentStepId).toBe("a");
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it("taken over: its rejection is not reported against the old wizard", async () => {
+		const calls: string[] = [];
+		const { plugin, answer } = gatedPlugin(calls);
+		const onError = vi.fn();
+		const first = open([plugin], { onError });
+		const move = first.goNext();
+		await tick();
+		open([plugin]);
+		answer(new Error("licence server down"));
+
+		await expect(move).resolves.toBe("done");
+		expect(first.snapshot.currentStepId).toBe("b");
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it("removed from the wizard: the same", async () => {
+		const calls: string[] = [];
+		const { plugin, answer } = gatedPlugin(calls);
+		const onError = vi.fn();
+		const first = open([plugin], { onError });
+		const move = first.goNext();
+		await tick();
+		await first.removePlugin("gate");
+		answer(false);
+
+		await expect(move).resolves.toBe("done");
+		expect(first.snapshot.currentStepId).toBe("b");
+	});
+
+	it("removed and registered again on the same wizard: the answer of the old life is void", async () => {
+		const calls: string[] = [];
+		const { plugin, answer } = gatedPlugin(calls);
+		const first = open([plugin]);
+		const move = first.goNext();
+		await tick();
+		await first.removePlugin("gate");
+		first.use(plugin);
+		answer(false);
+
+		await expect(move).resolves.toBe("done");
+		expect(first.snapshot.currentStepId).toBe("b");
+	});
+
+	it("a plugin that is still there: its veto and its rejection count as before", async () => {
+		const calls: string[] = [];
+		const vetoing = gatedPlugin(calls);
+		const first = open([vetoing.plugin]);
+		const vetoed = first.goNext();
+		await tick();
+		vetoing.answer(false);
+		await expect(vetoed).resolves.toBe("vetoed");
+
+		const failing = first.goNext();
+		await tick();
+		vetoing.answer(new Error("licence server down"));
+		await expect(failing).rejects.toThrow("licence server down");
+		expect(first.snapshot.currentStepId).toBe("a");
 	});
 });

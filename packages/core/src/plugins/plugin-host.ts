@@ -262,20 +262,31 @@ export class PluginHost<TData> {
 	 * `onInit` is the last one initialised. `plugins` (default: every plugin)
 	 * are the ones to initialise, in their order: those that `addAll()` has
 	 * just registered.
+	 *
+	 * What is initialised is a **registration**, taken when the dispatch
+	 * begins: a plugin that an earlier `onInit` removed and registered again
+	 * belongs to a registration of its own, which the call that made it has
+	 * initialised already (FINDING-55). Each registration is initialised at
+	 * most once.
 	 */
 	dispatchInit(
 		view: WizardMachineReadonly<TData>,
 		plugins: readonly WizardPlugin<TData>[] = this.plugins,
 	): void {
 		const failures: (() => void)[] = [];
-		for (const plugin of [...plugins]) {
-			if (!this.isLive(plugin)) {
+		const batch = plugins.map(
+			(plugin) => [plugin, this.registrations.get(plugin)] as const,
+		);
+		for (const [plugin, registration] of batch) {
+			if (
+				!registration ||
+				this.registrations.get(plugin) !== registration ||
+				this.begun.has(registration) ||
+				!this.isLive(plugin)
+			) {
 				continue;
 			}
-			const registration = this.registrations.get(plugin);
-			if (registration) {
-				this.begun.add(registration);
-			}
+			this.begun.add(registration);
 			const failure = this.initialise(plugin, view);
 			if (failure) {
 				failures.push(failure);
@@ -334,6 +345,13 @@ export class PluginHost<TData> {
 	 * (a reset / cancel / restore started a new session while a plugin was
 	 * awaited): no further plugin is asked. The caller checks the same thing
 	 * and ignores the result.
+	 *
+	 * **A plugin that has left while its answer was pending has no say**
+	 * (FINDING-56): it was removed, taken over by another wizard, or removed
+	 * and registered again (its registration is not the one that was asked).
+	 * Its answer is ignored, as if it had allowed the move, and a rejection is
+	 * not reported against the wizard it has left: the dispatch goes on with
+	 * the next plugin.
 	 */
 	async dispatchBeforeTransition(
 		e: TransitionEvent<TData>,
@@ -346,8 +364,19 @@ export class PluginHost<TData> {
 			if (!plugin.beforeTransition || !this.isLive(plugin)) {
 				continue;
 			}
-			const result = await plugin.beforeTransition(e);
-			if (result === false) {
+			const registration = this.registrations.get(plugin);
+			const left = () =>
+				!this.isLive(plugin) || this.registrations.get(plugin) !== registration;
+			let result: boolean | undefined;
+			try {
+				result = await plugin.beforeTransition(e);
+			} catch (err) {
+				if (left()) {
+					continue;
+				}
+				throw err;
+			}
+			if (result === false && !left()) {
 				return false;
 			}
 		}

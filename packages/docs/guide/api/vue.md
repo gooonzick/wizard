@@ -121,7 +121,7 @@ interface UseWizardActions<T> {
 }
 ```
 
-**Navigation results.** `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: also for a move a plugin vetoed, a move a `reset()` / `cancel()` / `restore()` superseded or a change of the data dropped, a target whose `onEnter` threw (the wizard stays where it was) and Back on a completed wizard. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set.
+**Navigation results.** `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: also for a move a plugin vetoed, a move a `reset()` / `cancel()` / `restore()` superseded or a change of the data dropped, a target whose `onEnter` threw (the wizard stays where it was) and Back on a completed wizard. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from the definition's `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set. A callback that throws (`onStepEnter`, `onComplete`, …) is reported there too, and the move or the completion stands.
 
 **`cancel()`.** `cancel()` owns the wizard while its handlers run: `isNavigating` is `true`, navigation and `submit` resolve `false`, a second `cancel()` joins the first (the handlers run once), and a `reset()` during it takes the wizard over (the cancel does not reset a second time).
 

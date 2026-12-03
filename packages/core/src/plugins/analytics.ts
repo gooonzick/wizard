@@ -28,7 +28,7 @@ export interface AnalyticsReport {
 	backtrackHistory: BacktrackEntry[];
 	/** The step the wizard stands on (the most recently entered, restored or reset to), or null before any step is known. */
 	currentStep: StepId | null;
-	/** True once onWizardComplete has fired, or a completed state was restored (reset clears it). */
+	/** True once onWizardComplete has fired, or a completed state was restored, or the plugin was initialised on a completed wizard (reset clears it). */
 	completed: boolean;
 	/** completed ? completedAt - startedAt : now() - startedAt. */
 	totalDuration: number;
@@ -63,7 +63,12 @@ export type AnalyticsPlugin<TData> = WizardPlugin<TData> & {
  * `onRestore` starts it again on the restored step (a session resumed after a
  * reload: the time before the reload is not in this report), and `onReset`
  * starts it again on the initial step. So the report follows the wizard
- * whichever of the analytics and the persistence plugin was registered first.
+ * whichever of the analytics and the persistence plugin was registered first:
+ * `onInit` seeds the session from the wizard as it finds it, as `onRestore`
+ * does (the steps it has visited count as viewed, and a completed wizard is a
+ * finished session: no timer, no `onStepView`, no drop-off), because a plugin
+ * whose `onInit` comes after the restore of an earlier plugin is not told of
+ * that restore (FINDING-58).
  *
  * `onInit` fully re-seeds the session, and `destroy()` closes it: one plugin object
  * can serve several wizards one after the other (React StrictMode, a remount with a
@@ -162,6 +167,21 @@ export function createAnalyticsPlugin<TData>(
 			restartSession(at, id);
 			initialStepId = id;
 			awaitingInitTransition = true; // see Finding 3: absorb an in-flight use() transition
+			// The wizard as this plugin finds it, seeded as onRestore seeds a
+			// restored one (FINDING-58): a plugin registered after another
+			// plugin restored a draft in its onInit is not told of that
+			// restore, and one added to a wizard under way joins it there. The
+			// steps it has visited count as viewed (a goTo back is a
+			// backtrack); a finished wizard is a finished session.
+			for (const visited of machine.serialize?.().visitedSteps ?? []) {
+				viewedSteps.add(visited);
+			}
+			if (machine.snapshot.isCompleted) {
+				timerOpen = false;
+				completed = true;
+				completedAt = at;
+				return;
+			}
 			// internal state is fully consistent before the user callback:
 			config.onStepView?.(id, machine.snapshot.data);
 		},
@@ -200,7 +220,7 @@ export function createAnalyticsPlugin<TData>(
 			if (
 				wasAwaitingInit &&
 				e.toStepId === currentStepId && // onInit already seeded the target
-				!viewedSteps.has(e.fromStepId) // and the from step is genuinely unseen
+				e.fromStepId !== e.toStepId // and it is a move, not a step entered again
 			) {
 				// use() registered this plugin mid-transition: state was already committed
 				// to e.toStepId when onInit seeded it, so this afterTransition is the SAME

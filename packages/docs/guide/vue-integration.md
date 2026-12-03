@@ -313,7 +313,8 @@ navigation and `submit()` resolve `false` without validating anything, so a wiza
 being abandoned cannot complete. A second `cancel()` during that time joins the first: the
 handlers run once. A `reset()` during a pending cancel takes the wizard over, and the cancel
 does not reset a second time, so what the user enters after the reset stays. `cancel()`
-rejects if a handler throws; the wizard is reset all the same.
+rejects if the definition's `onCancel` throws; the wizard is reset all the same. An `onCancel`
+callback that throws is reported to `onError`, and the cancel resolves.
 
 Observe both via the `onReset` and `onCancel` event hooks:
 
@@ -515,7 +516,7 @@ demo and `.../state-persistence-example.vue` for the manual one.
 - Validation failed. The messages are in `validation.validationErrors.value`.
 - The move was refused: another navigation or a `cancel()` is in flight, the wizard is completed (Back included), there is no step to go to, or the target is disabled.
 - A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it, or the data changed while it was being decided. Nothing is reported.
-- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set. When the `onEnter` of the target threw, the wizard is back on the step it left, and the same call tries again.
+- Something threw: the definition's `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set. (A callback such as `onStepEnter` or `onComplete` that throws is reported the same way and does not count: the move or the completion stands.) When the `onEnter` of the target threw, the wizard is back on the step it left, and the same call tries again.
 - The wizard was destroyed, which happens when its component unmounts. Nothing runs and nothing is reported.
 
 After unmount a wizard does nothing more. A `submit()` that was waiting for a validator when the component unmounted does not go on to `onSubmit` and `onComplete`, and actions you kept (in a ref, a timer, a toast) are inert: navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.

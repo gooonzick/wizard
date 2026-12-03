@@ -41,6 +41,8 @@ The findings are fixed in groups, by root cause (see "Proposed fix order"). Each
 
 - **Group 8, 2026-12-03: examples, types and small validator behaviour.** FINDING-20, FINDING-11, FINDING-33, FINDING-1, FINDING-14, FINDING-12, FINDING-13, FINDING-4 and FINDING-38, by decisions 3, 17, 16 and 22. (1) Docs: the Solid quick start has one primary button, disabled only while navigating and labelled from `wizard.isLastStep` (20; the older `docs/` guides had the same dead end on every last step and are corrected with it); the reference of `createStandardSchemaValidator` documents the default mapping, the joining, `formatMessage` and a `mapIssueToField` that works with Valibot paths (11). (2) Types: `RouterContext`, `LoggerContext` and `ApiContext` in `packages/core/src/types/context.ts` are object type aliases, so they are wizard contexts, with the members the reference now lists and a router whose methods may return a promise (33); the JSDoc of `WizardData` shows a type alias (1). (3) In `packages/core/src/machine/validators.ts` one collector (`ErrorMessages`) keeps every message under a key, joined with `"; "` in the order of the validators or of the issues, without repeating one (12, 13); a `mapIssueToField` that returns `undefined` files the issue under `general` (13, decision 17); `requiredFields` replaces every `{field}` (14). (4) In `packages/core/src/machine/wizard-machine.ts` `snapshot.isEntering` is on while the entry that begins a session (construction, `reset()`, the reset of a `cancel()`) has something to wait for, and the state change that ends the entry says `false`; a flag, not a lock; a `restore()` during the entry drops it, documented (4). `WizardStateManager` mirrors it into the loading slice and every binding exposes it. (5) `validateAll()` counts a step whose `enabled` guard throws or rejects as invalid with `errors._error` and resolves its summary (38). The harness counts `isEntering` among the library's busy flags, and every runner renders it (`data-is-entering`). No marker of another finding changed: none is left in the catalog.
 
+- **Review round 1, 2026-12-03: listeners are observers, a provisional move is no draft, plugins that leave have no say.** FINDING-51 to FINDING-60, the ten points of an independent review of `a3a2c54`, `30d1d50`, `5158e5f` and `a56d281` (reviewers A and B); each was reproduced by a library test that failed on `a56d281`. (1) In `packages/core/src/machine/wizard-machine.ts` **an `events.*` listener is an observer**, the rule decided for A3 and B3: every listener is called through `callObserver()`, a throw is reported through `onError` with the phase of the operation, and the operation goes on to its documented end; an audit of every call site found six more places of the same kind (53, 54, 59). A move or a completion that was announced is `"done"` on every path of `runOperation()` (54). `serialize()` reports the state a rollback would leave while the target of a move is being entered (`provisionalMove`), so a draft never holds a step whose entry may still fail (51). (2) In `packages/core/src/plugins/plugin-host.ts` an initialisation dispatch initialises registrations, not plugin objects (55), and a plugin that left while its `beforeTransition` was pending has no say (56). (3) In `packages/core/src/plugins/persistence.ts` `onInit` installs nothing when the adapter's `key` getter took the plugin away (`lives`, 52), `onRestore` derives `inert` from the restored state (57), and a corrupt-record error is recognised by its name across realms (60). (4) `createAnalyticsPlugin` seeds its session in `onInit` from the wizard it finds (58). One existing text was reversed: `cancel()` resolves when the `onCancel` event fails (it rejected "when a handler throws"; `definition.onCancel` still rejects). No library test, walkthrough, marker or pin changed.
+
 ## Revision of the closing pass
 
 An independent reviewer audited this log and the harness on 2026-12-02. Their conclusions were checked against the code and the reproductions before anything was changed; where a re-run added to an entry or disagreed with it, the entry says so in a paragraph that starts with "**Revised.**".
@@ -110,14 +112,24 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 44 (fixed) | core (plugin host) | Defect | a take-over of several plugins in another order | **Medium.** The old wizard tore its plugins down in the new wizard's order, not in the reverse of its own. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/plugin-takeover.test.ts` |
 | 48 (fixed) | core (persistence plugin) | Defect | a restore callback that builds the next wizard from the same plugin | **Medium.** `plugin.ready` of the next life reports the outcome of the last one. | verified; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` |
 | 49 (fixed) | core (storage adapters) | Defect | many distinct keys over one storage | **Low.** An identity object per key is kept for ever. | verified with a GC script; found by the review of group 4 | **Fixed.** Tests: `packages/core/tests/persistence-records.test.ts` (the new identity) |
+| 51 (fixed) | core (machine, persistence plugin) | Defect | all with the persistence plugin, or an application that saves `serialize()` | **High.** A move whose target fails in `onEnter` is saved as the draft; a reload puts the user on that step and its `onEnter` never runs. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/persistence-review.test.ts` |
+| 52 (fixed) | core (persistence plugin) | Defect | an adapter whose `key` getter registers or removes the plugin | **High.** The data of the wizard whose initialisation was interrupted is saved as the draft of the wizard that owns the plugin. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/persistence-review.test.ts` |
+| 57 (fixed) | core (persistence plugin) | Defect | `clearOnComplete` (the default) and a `restore()` after completion | **High.** Every edit after restoring an unfinished draft on a completed wizard is lost, silently. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/persistence-review.test.ts` |
+| 53 (fixed) | core, bindings | Defect | all | **Medium.** A listener that throws leaves the wizard on a step that was never announced (no state change, no `afterTransition`), or fails a move, a submit or a cancel that is otherwise fine. | verified; found by review round 1, with an audit of every listener | **Fixed.** Tests: `packages/core/tests/event-observers.test.ts`, `packages/state/tests/event-observers.test.ts` |
+| 54 (fixed) | core, bindings | Defect | all | **Medium.** An announced completion resolves `"superseded"` (a binding `false`) when `onComplete` resets and then throws. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/event-observers.test.ts`, `packages/state/tests/event-observers.test.ts` |
+| 55 (fixed) | core (plugin host) | Defect | a plugin re-registered from an earlier plugin's `onInit` | **Medium.** The plugin is initialised twice on one wizard. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/plugin-takeover.test.ts` |
+| 56 (fixed) | core (plugin host) | Defect | a plugin removed or taken over while its `beforeTransition` is pending | **Medium.** A plugin that has left the wizard vetoes its move, or fails it with a rejection reported against it. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/plugin-takeover.test.ts` |
+| 58 (fixed) | core (analytics plugin) | Defect | `[persistence, analytics]` over a synchronous storage; a plugin added with `use()` | **Medium.** A restored completed wizard is reported as active (and as a drop-off), and backtracks to restored steps are not counted. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/restore-plugins.test.ts` |
+| 59 (fixed) | core, bindings | Defect | all | **Medium.** A throwing `onReset` makes `reset()` throw and leaves `isEntering` on for good; the plugins miss the reset. | verified; found by review round 1 | **Fixed.** Tests: `packages/core/tests/event-observers.test.ts`, `packages/state/tests/event-observers.test.ts` |
+| 60 (fixed) | core (persistence plugin) | Defect | a custom adapter in another realm | **Low.** A corrupt record is kept and fails on every load. | verified with Node's `vm`; found by review round 1 | **Fixed.** Tests: `packages/core/tests/persistence-review.test.ts` |
 
 `*` in a walkthrough id stands for `zod` and `valibot`: every walkthrough of `schema-registration` exists once per schema library. A "pin" is a dedicated test with `expectKnownMismatch`.
 
 **Kinds.** *Defect*: the behaviour contradicts what the library documents, or cannot be defended. *Defect or docs*: the code and a text contradict each other, and the decision named says which of them gives way. *Contract gap*: nothing documents the behaviour, the entry's "expected" is its author's choice, and a decision has to come before a fix. *Docs*, *Types and docs*: the code is right and a text, an example or a type is not.
 
-**Numbers.** 50 findings: 15 High, 27 Medium, 8 Low. By kind: 32 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). After the review follow-up (FINDING-39): the same 61 steps and 10 pins; 39 never had a marker, and its fix changed none (the dropped step of `identity-verification / double-click-during-a-check` keeps the marker of FINDING-3 and asserts more: the patch of the dropped move is not applied). After group 4 (with FINDING-30 and FINDING-40 of group 6): 58 steps carry a marker (55 in the catalog, 3 in the probes), for 10 findings (29 and 30 have none left: three steps lost theirs), and there are 3 pins, for 3 findings (3, 26, 27; the two pins of 29, the two of 30, the one of 31 and the two of 36 are plain tests). After group 5: 7 steps carry a marker, all in the catalog, for 5 findings (12, 13, 26, 27, 28; 2, 3, 17, 18 and 21 have none left: 51 steps lost theirs, 48 in the catalog and the 3 of the probes), and there are 2 pins, for 2 findings (26, 27; the pin of 3 is a plain assertion). After the review follow-up for groups 3 and 4 (FINDING-41 to FINDING-50): the same 7 steps and 2 pins; the ten findings never had a marker, and their fix changed none. After group 6: 3 steps carry a marker, all in the catalog, for 2 findings (12, 13; the four markers of 26, 27 and 28 are gone), and there are no pins (the two pins of 26 and 27 are plain tests). After group 8: **no step carries a marker and no test is a pin**; the three markers of 12 and 13 are gone. Seven findings of group 8 never had either: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 was the absence of something (the probes and `server-draft / draft-arrives-late` assert `isEntering` now), and 38 was found by a fix and is tested in the library. The marker machinery of the harness (`knownIssue`, `expectKnownMismatch`) stays, with its own tests, for the next finding.
+**Numbers.** 60 findings: 18 High, 33 Medium, 9 Low. By kind: 42 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). After the review follow-up (FINDING-39): the same 61 steps and 10 pins; 39 never had a marker, and its fix changed none (the dropped step of `identity-verification / double-click-during-a-check` keeps the marker of FINDING-3 and asserts more: the patch of the dropped move is not applied). After group 4 (with FINDING-30 and FINDING-40 of group 6): 58 steps carry a marker (55 in the catalog, 3 in the probes), for 10 findings (29 and 30 have none left: three steps lost theirs), and there are 3 pins, for 3 findings (3, 26, 27; the two pins of 29, the two of 30, the one of 31 and the two of 36 are plain tests). After group 5: 7 steps carry a marker, all in the catalog, for 5 findings (12, 13, 26, 27, 28; 2, 3, 17, 18 and 21 have none left: 51 steps lost theirs, 48 in the catalog and the 3 of the probes), and there are 2 pins, for 2 findings (26, 27; the pin of 3 is a plain assertion). After the review follow-up for groups 3 and 4 (FINDING-41 to FINDING-50): the same 7 steps and 2 pins; the ten findings never had a marker, and their fix changed none. After group 6: 3 steps carry a marker, all in the catalog, for 2 findings (12, 13; the four markers of 26, 27 and 28 are gone), and there are no pins (the two pins of 26 and 27 are plain tests). After group 8: **no step carries a marker and no test is a pin**; the three markers of 12 and 13 are gone. Seven findings of group 8 never had either: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 was the absence of something (the probes and `server-draft / draft-arrives-late` assert `isEntering` now), and 38 was found by a fix and is tested in the library. After review round 1 (FINDING-51 to FINDING-60): still no marker and no pin; the ten findings never had one, and their fix changed no walkthrough. The marker machinery of the harness (`knownIssue`, `expectKnownMismatch`) stays, with its own tests, for the next finding.
 
-**Status.** All 50 are fixed, none is open (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; 39: the review follow-up for groups 1 and 2; 29, 36, 31, 37: group 4; 30, 40: the re-entrant half of group 6, done with group 4; 2, 3, 21, 17, 18: group 5; 41 to 50: the review follow-up for groups 3 and 4; 26, 28, 27: group 6; 20, 11, 33, 1, 14, 12, 13, 4, 38: group 8; see "Fixes" at the top). Every decision is taken ("Decisions needed" is empty). What is still documented as it is, without being a finding, is under "Asserted as it is" ("Documented or undocumented behaviour that is no finding") and "Observations".
+**Status.** All 60 are fixed, none is open (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; 39: the review follow-up for groups 1 and 2; 29, 36, 31, 37: group 4; 30, 40: the re-entrant half of group 6, done with group 4; 2, 3, 21, 17, 18: group 5; 41 to 50: the review follow-up for groups 3 and 4; 26, 28, 27: group 6; 20, 11, 33, 1, 14, 12, 13, 4, 38: group 8; 51 to 60: review round 1; see "Fixes" at the top). Every decision is taken ("Decisions needed" is empty). What is still documented as it is, without being a finding, is under "Asserted as it is" ("Documented or undocumented behaviour that is no finding") and "Observations".
 
 ## Decisions needed
 
@@ -4772,6 +4784,152 @@ data: {"x":2,"y":0}
 **Reproduction.** The tests named above: 8 of them failed on `a3a2c54` (`expected [ 'audit.destroy', 'audit.onInit' ] to deeply equal []`).
 
 **What changes for users** (migration guide, "React attaches the plugins when the wizard commits"): plugins are not initialised during a server render; code that reads the restored state in the very first render pass sees it in the re-render before the paint; the restore callbacks run during the commit.
+
+---
+
+## FINDING-51: a move whose target fails to enter is saved as the draft, and a reload skips the entry
+
+**Status: fixed** (2026-12-03, review round 1, A1). `serialize()` in `packages/core/src/machine/wizard-machine.ts` reports, while the `onEnter` of a navigation's target is pending, the state a rollback would leave: the step the move started from, with its statuses, history, visited list and validation state of before the commit, and the data as it is now (`provisionalMove`, set by `navigateToStep()` around the target's `onEnter`, ended by the entry's success or by its rollback, dropped by `reset()` and `restore()`, which replace the state; kept by a `destroy()` or a pending `cancel()` during the entry, whose frozen state is on a target that was never entered). `snapshot` still shows the target. The persistence plugin needs no change: everything it writes is built by `serialize()` at write time, so a write during the entry (a field the `onEnter` fills in with `debounceMs: 0`, a debounce that runs out, a teardown, a successor wizard that starts from the held-back snapshot) stores the source step, and `afterTransition` saves the target once it has been entered. Chosen over "the plugin does not save during the entry, and the rollback leads to a save" because it needs no new hook or flag, covers the teardown and the successor wizard as well (and an application that saves `serialize()` from `onStateChange`), and gives `serialize()` one meaning: a state to resume from. The other callers of `serialize()` were checked: `restore()` (for `onRestore`) runs after it has dropped the record, the persistence plugin's `heldBack()` and teardown want exactly this, and `actions.serialize()` of the bindings passes it through. `serialize()` no longer reads `snapshot`, so it computes no progress (it called the transition and the guard for `progress.isLastStep`). Tests: `packages/core/tests/persistence-review.test.ts`, "a move whose target is still entering is not a draft (FINDING-51)": `serialize()` during the entry; a reload after the failed move with sync and async storage and with `debounceMs: 0` and the default (fake timers run the debounce out while the entry waits); the successful entry saved on the target; a teardown during the entry; a reset and a restore during it.
+
+**Found in:** review round 1 (reviewer A, point A1) of `a3a2c54`. Kind: defect. Severity: High (a reload puts the user on a step whose `onEnter` never succeeded, and the work it should have done is skipped for good).
+
+**What I did.** A persistence plugin with `debounceMs: 0`; `b.onEnter` called `updateField("n", 1)`, waited, then threw. `goNext()` from `a`, then a reload over the same storage.
+
+**What happened.** `goNext()` rejected and the live wizard was back on `a`, but the storage held `currentStepId: "b"`, history `["a", "b"]`, `a` completed: the write of the entry was saved while the move was committed, and the rollback is a state change only, which the plugin does not hear. The reload restored `b` without its `onEnter`. With the default debounce the same happened whenever the entry outlasted the debounce, and a teardown during the entry wrote `b` as well.
+
+**What I expected.** The stored draft never holds a step whose entry may still fail.
+
+**Reproduction.** The tests named above; the seven that look at the stored or the serialized step during or after the entry failed on `a56d281` (`expected 'b' to be 'a'`).
+
+---
+
+## FINDING-52: a take-over from inside the adapter's `key` getter saves the data of the wrong wizard
+
+**Status: fixed** (2026-12-03, review round 1, A2). `createPersistencePlugin().onInit` in `packages/core/src/plugins/persistence.ts` names the record (`identifyRecord()`, which reads the adapter's `key`, code of the application) **before** it touches `current` or `ready`, under a number (`lives`) that every `onInit` and every `destroy()` moves on. When the number has moved while the getter ran, the plugin was taken away from the wizard being initialised (registered on another wizard, or removed), and nothing of this life is installed. The teardown of the previous session, which writes through the adapter, is checked the same way afterwards (`session.ended`); every later call into application code in `onInit` was already followed by a look at `current` (`applyLoaded`, `failLoad`). Tests: `packages/core/tests/persistence-review.test.ts`, "a take-over from inside the adapter's key getter (FINDING-52)": a getter that registers the plugin on another wizard, and a getter that removes it (the neighbour case, which did not misbehave observably before).
+
+**Found in:** review round 1 (reviewer A, point A2) of `30d1d50`. Kind: defect. Severity: High (one wizard's data saved as the draft of another; the edits of the wizard that owns the plugin are lost).
+
+**What I did.** An adapter whose `key` getter called `fresh.use(plugin)` once, while `old.use(plugin)` was initialising the plugin. Then `fresh.updateField("n", 3)` and `plugin.flush()`.
+
+**What happened.** The adapter saved `1`, `old`'s value: the nested `onInit` installed `fresh`'s session, and the outer one, resuming after the getter, made `old`'s session current over it.
+
+**What I expected.** `3`; the interrupted initialisation installs nothing.
+
+**Reproduction.** The first test named above, which failed on `a56d281` (`expected [ 1 ] to deeply equal [ 3 ]`).
+
+---
+
+## FINDING-53: a listener that throws strands a move between its commit and its announcement
+
+**Status: fixed** (2026-12-03, review round 1, A3, by the rule decided for A3 and B3: **an `events.*` listener is an observer**). Every call of a listener in `packages/core/src/machine/wizard-machine.ts` goes through `callObserver()`, which catches what it throws; the caller looks at the session first (a listener that ended it is obeyed, and its throw is not reported), reports the failure through `onError` with the phase of what it was doing, and goes on to the documented end of its operation. The audit of every call site: `onStepEnter` of a move (reported after the plugins' `afterTransition`, phase `"transition"`, so that a plugin that follows the step, the analytics plugin, is on the target when it hears of it; the move resolves `"done"`); `onStepEnter` of the first step's entry and of its replay (`"lifecycle"`; the entry ends, the guards are asked, `isEntering` goes off; a `validate()` that replays the entry no longer rejects); `onStepLeave` (`"transition"`; the step is left); `onSubmit` (`"submit"` in `submit()`, `"transition"` in `goNext()`); `onComplete` (FINDING-54); `onReset` (FINDING-59); `onCancel` (reported after the reset, `"lifecycle"`, and `cancel()` resolves; a failing `definition.onCancel` is a handler and still rejects); `onError` (cannot be reported through itself: `console.error`, and the plugins still hear of the error). `onValidation`, `onDataChange` and `onStateChange` were isolated already. Nothing in the tests made a listener's failure abort an operation on purpose, and no library test or walkthrough had to change; the docs did say that `cancel()` rejects "when a handler throws" (meaning `events.onCancel` too), in the API reference, the binding guides, the Solid README and the migration guide's "What did not change": all now say that the definition's `onCancel` rejects and a failing `onCancel` callback is reported. Documented in the API reference (both copies, "A listener is an observer"), the guides (`defining-wizards.md`, `plugins.md`, the binding guides), the JSDoc of `WizardEvents` and of `cancel()` and the binding actions, and the migration guide ("A listener is an observer"). Tests: `packages/core/tests/event-observers.test.ts` (every listener, a session ended from inside one, a throwing `onError`), `packages/state/tests/event-observers.test.ts` (a binding resolves `true`, `reset()` does not throw, `cancel()` resolves).
+
+**Found in:** review round 1 (reviewer A, point A3) of `a3a2c54`. Kind: defect. Severity: Medium (a wizard on a step that was never announced; the UI and the plugins disagree with the machine).
+
+**What I did.** `events.onStepEnter("b")` threw on `a → b`.
+
+**What happened.** `goNext()` rejected; the machine stayed on `b` with history `["a", "b"]`, with no state change and no `afterTransition`. The audit found the same family elsewhere: a throwing `onStepLeave` or `onSubmit` made the move or the submit reject, a throwing `onStepEnter` of the first step skipped the refresh of the guards (`expected 'pristine' to be 'skipped'`), the replayed entry of a lazy first step made `validate()` reject, a throwing `onCancel` event made `cancel()` reject, and a throwing `onError` made the operation whose error it was told of reject.
+
+**What I expected.** One rule for every listener (decided: an observer).
+
+**Reproduction.** The tests named above: 17 of the 19 core tests (the other two pin what stays: a listener that resets is obeyed, a failing `definition.onCancel` rejects) and the 6 state tests failed on `a56d281`.
+
+---
+
+## FINDING-54: an announced completion can resolve "superseded"
+
+**Status: fixed** (2026-12-03, review round 1, A4). `events.onComplete` is an observer (FINDING-53): its throw is reported with the phase of the operation (`"submit"` / `"transition"`), unless it ended the session first, and the completion resolves `"done"`. `runOperation()` now looks at `op.announced` first on its error path as well: a move or a completion that was announced is `"done"` whatever fails afterwards (reported while its session lasts, never rethrown). Tests: `packages/core/tests/event-observers.test.ts`, "an announced completion stays done (FINDING-54)" (a throw; a reset then a throw; a destroy then a throw; the completion of `goNext()`); `packages/state/tests/event-observers.test.ts` (a binding resolves `true`).
+
+**Found in:** review round 1 (reviewer A, point A4) of `a3a2c54`. Kind: defect. Severity: Medium (a completed wizard reported as not completed: `if (await submit())` takes a placed order for one that was not).
+
+**What I did.** A one-step wizard whose `events.onComplete` called `reset()` and then threw; `submit()`.
+
+**What happened.** `submit()` resolved `"superseded"` although the completion had been announced; a binding resolved `false`. The success path checked `op.announced`, the error path checked supersession first. Without the `reset()` the call rejected.
+
+**Reproduction.** The tests named above, which failed on `a56d281` (`expected 'superseded' to be 'done'`; `promise rejected "Error: onComplete failed"`).
+
+---
+
+## FINDING-55: a plugin registered again during the initialisation of a batch is initialised twice
+
+**Status: fixed** (2026-12-03, review round 1, A5). `PluginHost.dispatchInit()` in `packages/core/src/plugins/plugin-host.ts` takes the registration of every plugin of the batch when it begins, and initialises a plugin only while that registration is still its current one and its life has not begun (`begun`). A plugin that an earlier `onInit` removed and registered again belongs to a new registration, which the `use()` that made it has initialised. Tests: `packages/core/tests/plugin-takeover.test.ts`, "a plugin registered again during the initialisation of a batch (FINDING-55)" (removed and registered again; only removed).
+
+**Found in:** review round 1 (reviewer A, point A5) of `30d1d50`. Kind: defect. Severity: Medium (a plugin with two lives on one wizard: two persistence sessions, two analytics sessions).
+
+**What I did.** `machine.use(a, b)`, where `a.onInit` called `machine.removePlugin("b")` and `machine.use(b)`.
+
+**What happened.** `b.onInit` was called twice: the outer dispatch iterated plugin objects, and its liveness check accepted the new registration.
+
+**Reproduction.** The first test named above, which failed on `a56d281` (`['a.onInit', 'b.destroy', 'b.onInit', 'b.onInit']`).
+
+---
+
+## FINDING-56: a plugin that has left a wizard can still veto its move
+
+**Status: fixed** (2026-12-03, review round 1, A6). `PluginHost.dispatchBeforeTransition()` takes the plugin's registration before it calls the hook and looks again when the answer arrives: a plugin that has left meanwhile (removed, taken over by another wizard, or removed and registered again) has no say. Its answer is ignored, as an allow, its rejection is not reported against the wizard it left, and the next plugin is asked. Documented in the Plugins guide (both copies, "Veto Semantics") and the migration guide. Tests: `packages/core/tests/plugin-takeover.test.ts`, "a plugin that left while its beforeTransition was pending has no say (FINDING-56)" (a take-over with a veto and with a rejection, a removal, a removal and a new registration, and a plugin that stayed, whose veto and rejection count as before).
+
+**Found in:** review round 1 (reviewer A, point A6) of `30d1d50`. Kind: defect. Severity: Medium (a wizard held on its step by a plugin that serves another wizard).
+
+**What I did.** A `beforeTransition` paused on wizard A; the same plugin object registered on wizard B (A tore it down); the old hook resolved `false`.
+
+**What happened.** A's `goNext()` resolved `"vetoed"` and stayed on `a`, although the plugin had been destroyed there; a rejection was reported to A's `onError`.
+
+**Reproduction.** The tests named above; four failed on `a56d281` (`expected 'vetoed' to be 'done'`; `promise rejected "Error: licence server down"`).
+
+---
+
+## FINDING-57: restoring an unfinished wizard after its completion silently turns autosave off
+
+**Status: fixed** (2026-12-03, review round 1, B1). The persistence plugin's `onRestore(state)` (`packages/core/src/plugins/persistence.ts`) sets `inert` from what was restored: `clearOnComplete && state.isCompleted`. An unfinished draft restored after a completion is saved again; a completed state restored with `clearOnComplete` is not (it was saved before: the same gap the other way round). `reset()` after a completion already restarted saving and is tested now. Tests: `packages/core/tests/persistence-review.test.ts`, "an unfinished draft restored after completion is saved again (FINDING-57)".
+
+**Found in:** review round 1 (reviewer B, point B1) of `5158e5f`. Kind: defect. Severity: High (every edit after the restore is lost on reload, silently).
+
+**What I did.** Default `clearOnComplete`, `debounceMs: 0`: serialized an unfinished wizard, `submit()`, `restore()` of the snapshot, an edit, `await plugin.flush()`.
+
+**What happened.** The machine had the edit; the adapter had received only the clear of the completion: `onComplete` set `inert`, `onRestore` only set `movedOn`.
+
+**Reproduction.** The tests named above; two failed on `a56d281` (`expected undefined to be 'edited'`; the restored completed state saved `'after completion'`).
+
+---
+
+## FINDING-58: the analytics report takes a restored completed wizard for an active one when the persistence plugin is registered first
+
+**Status: fixed** (2026-12-03, review round 1, B2). `createAnalyticsPlugin().onInit` (`packages/core/src/plugins/analytics.ts`) seeds the session from the wizard it finds, as `onRestore` does: the visited steps of `machine.serialize()` count as viewed, and a completed wizard is a finished session (`completed: true`, no timer, no `onStepView`, no drop-off). A plugin whose `onInit` comes after the persistence plugin restored over a synchronous storage is not told of that restore (`dispatchRestore` skips plugins whose life has not begun), so it has to find it there. The guard that absorbs the transition a plugin was added in compared the from-step with the viewed steps (only the current step at that point); it now compares it with the target, which is the same condition and survives the seeding. `createLoggingPlugin` keeps no state, and its `onInit` logs the step it finds, which is the restored one: nothing to seed. Tests: `packages/core/tests/restore-plugins.test.ts`, "the analytics report of a state restored from a synchronous storage" (both orders: a completed state, and the visited steps of an unfinished one) and "a plugin added to a wizard that is already under way".
+
+**Found in:** review round 1 (reviewer B, point B2) of `5158e5f`. Kind: defect. Severity: Medium (a finished session reported as active, then as a drop-off; backtracks not counted).
+
+**What I did.** A completed snapshot in a synchronous storage, `clearOnComplete: false`, plugins `[persistence, analytics]`.
+
+**What happened.** `machine.snapshot.isCompleted === true`, `analytics.getReport().completed === false`; the reversed order gave `true`. The same gap for the visited steps: a `goTo` back to a step of the restored history was no backtrack in the first order.
+
+**Reproduction.** The tests named above; four failed on `a56d281` (the persistence-first order of both, and the two `use()` cases).
+
+---
+
+## FINDING-59: a throwing `onReset` listener leaves `isEntering` on
+
+**Status: fixed** (2026-12-03, review round 1, B3, by the rule of FINDING-53). `reset()` calls `onReset` as an observer: its throw is reported (phase `"lifecycle"`), the plugins hear of the reset and the first step is entered, which turns `isEntering` off; `reset()` does not throw. The reset of a `cancel()` the same, and the cancel resolves. Tests: `packages/core/tests/event-observers.test.ts`, "a throwing onReset does not leave the entry hanging (FINDING-59)"; `packages/state/tests/event-observers.test.ts` (the loading slice).
+
+**Found in:** review round 1 (reviewer B, point B3) of `a56d281`. Kind: defect. Severity: Medium (a spinner built on `isEntering` that never ends; the plugins miss the reset).
+
+**What I did.** A first step with an `onEnter`; after construction, `reset()` with an `onReset` that throws; caught it and waited.
+
+**What happened.** `snapshot.isEntering` stayed `true`: the reset set the flag and announced it before the listener, and the exception kept it from starting the entry that ends it. The plugins' `onReset` was not called either.
+
+**Reproduction.** The tests named above, which failed on `a56d281` (`expected [Function] to not throw an error but 'Error: onReset failed' was thrown`).
+
+---
+
+## FINDING-60: a `WizardRestoreError` of another realm leaves the corrupt record
+
+**Status: fixed** (2026-12-03, review round 1, B4). `isCorrupt()` in `packages/core/src/plugins/persistence.ts` recognises, besides `instanceof WizardRestoreError`, any object whose `name` is `"WizardRestoreError"`, without asking `instanceof Error` (which fails across realms). Other errors, also of another realm, keep the record, and so does a thrown string. Documented in the Plugins guide (both copies). Tests: `packages/core/tests/persistence-review.test.ts`, "a WizardRestoreError of another realm (FINDING-60)" (Node's `vm`, loaded by a dynamic import because the core has no Node types).
+
+**Found in:** review round 1 (reviewer B, point B4) of `5158e5f`. Kind: defect. Severity: Low (a custom adapter in an iframe or a `vm` context; the record fails again on every load until a save overwrites it).
+
+**What I did.** A custom adapter whose `load()` threw an `Error` subclass named `WizardRestoreError`, made in a `vm` realm.
+
+**What happened.** `ready` resolved `status: "failed"`, and the record was not cleared: both branches of `isCorrupt` depended on `instanceof` of this realm.
+
+**Reproduction.** The test named above, which failed on `a56d281` (`expected [] to deeply equal [ 'clear' ]`).
 
 ---
 

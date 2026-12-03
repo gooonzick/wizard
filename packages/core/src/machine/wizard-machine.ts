@@ -109,11 +109,34 @@ export interface WizardSerializedState<T> {
 }
 
 /**
- * Events emitted by the wizard machine
+ * Events emitted by the wizard machine.
+ *
+ * **Every listener is an observer.** A listener that throws (or an
+ * `onCancel` that rejects) is reported through `onError`, and through the
+ * plugins' `onError`, with the phase of what the wizard was doing
+ * (`onStepEnter` / `onStepLeave`: `"transition"`, `"lifecycle"` for the entry
+ * of the first step; `onSubmit` / `onComplete`: `"submit"` inside `submit()`,
+ * `"transition"` inside `goNext()`; `onReset` / `onCancel`: `"lifecycle"`;
+ * `onValidation`: `"validation"`; `onDataChange`: `"data"`;
+ * `onStateChange`: `"state"`), and changes nothing else: the operation goes on
+ * to its documented end (the state change that announces it, the plugins'
+ * `afterTransition`, the entry of the first step, the flags it turns off)
+ * and resolves the outcome it reached. A throwing `onEnter` of a target still
+ * takes the move back: that is a hook, not a listener. A listener that ends
+ * the session (`reset()`, `restore()`, `cancel()`, `destroy()`) is obeyed
+ * first, and its throw is then not reported. A throwing `onError` cannot be
+ * reported through itself: it is logged with `console.error`, and the
+ * plugins still hear of the error.
  */
 export interface WizardEvents<T> {
 	onStateChange?: (state: WizardState<T>) => void;
+	/**
+	 * Fired when a step has been entered: its `onEnter` has succeeded. A throw
+	 * does not take the entry back; it is reported after the plugins'
+	 * `afterTransition`.
+	 */
 	onStepEnter?: (stepId: StepId, data: T) => void;
+	/** Fired right before a step is left. A throw does not keep the wizard there. */
 	onStepLeave?: (stepId: StepId, data: T) => void;
 	/**
 	 * Fired with every validation verdict that is written into the state
@@ -139,9 +162,17 @@ export interface WizardEvents<T> {
 	 * The last recipient of a completion: the place to reset or tear down.
 	 */
 	onComplete?: (data: T) => void;
-	/** Fired by `cancel()` before the machine is reset. May be async. */
+	/**
+	 * Fired by `cancel()` before the machine is reset. May be async: the
+	 * cancel waits for it. A throw or a rejection is reported (phase
+	 * `"lifecycle"`) after the reset, and the cancel resolves.
+	 */
 	onCancel?: (data: T) => void | Promise<void>;
-	/** Fired after `reset()` (and after `cancel()`'s implicit reset). */
+	/**
+	 * Fired after `reset()` (and after `cancel()`'s implicit reset). A throw
+	 * is reported (phase `"lifecycle"`); the reset goes on (the plugins hear
+	 * of it, and the first step is entered) and `reset()` does not throw.
+	 */
 	onReset?: () => void;
 	onError?: (error: Error) => void;
 	/**
@@ -264,6 +295,16 @@ interface MoveRecord<T> {
 	readonly targetWasVisited: boolean;
 	readonly pendingInitialEntryGen: number | undefined;
 	readonly errorMarks: Map<StepId, StepStatus>;
+}
+
+/**
+ * A move that has been committed and whose target's `onEnter` is pending:
+ * it can still be taken back, and `serialize()` reports `before` meanwhile.
+ */
+interface ProvisionalMove<T> {
+	readonly op: Operation;
+	readonly stepId: StepId;
+	readonly before: MoveRecord<T>;
 }
 
 /** Shared synchronous `ready` result: the no-load fast path allocates nothing. */
@@ -611,6 +652,12 @@ export class WizardMachine<T extends WizardData> {
 		| { readonly gen: number; promise: Promise<void> }
 		| undefined;
 	/**
+	 * The move whose target is being entered, while it can still be taken
+	 * back (see `serialize()`). Dropped by the end of the entry, and by a
+	 * `reset()` or a `restore()`, which replace the state.
+	 */
+	private provisionalMove: ProvisionalMove<T> | undefined;
+	/**
 	 * @param plugins Optional plugins to register at construction time.
 	 *   Each plugin's `onInit` is dispatched fire-and-forget and may run
 	 *   concurrently with the initial step's `onEnter` — plugins must not
@@ -809,11 +856,21 @@ export class WizardMachine<T extends WizardData> {
 					this.endEntering(gen);
 					return;
 				}
-				this.events.onStepEnter?.(initialStepId, this.state.data);
+				// An observer: a throw is reported and the entry goes on to its
+				// end (the guards, the state change that turns isEntering off).
+				const enterFailure = this.callObserver(() =>
+					this.events.onStepEnter?.(initialStepId, this.state.data),
+				);
 				// The listener may have ended this session: nothing more of its
 				// entry is asked or announced.
 				if (this.generation !== gen) {
 					return;
+				}
+				if (enterFailure) {
+					this.handleError(enterFailure.error, "lifecycle");
+					if (this.generation !== gen) {
+						return;
+					}
 				}
 				this.debug(`Entered initial step: ${initialStepId}`);
 			}
@@ -1088,22 +1145,41 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Serializes the current wizard runtime state into a plain object.
+	 * Serializes the current wizard runtime state into a plain object: a
+	 * state to resume from.
+	 *
+	 * **A move whose target is still being entered is not in it**
+	 * (FINDING-51). While the `onEnter` of a navigation's target is pending,
+	 * the move can still be taken back (a failing `onEnter` rolls it back),
+	 * so `serialize()` reports the state that a rollback would leave: the
+	 * step the move started from, with its statuses, history, visited list
+	 * and validation state of before the move, and the data as it is now.
+	 * `snapshot` shows the target meanwhile. Once the entry has succeeded the
+	 * move is serialized like any other; a wizard destroyed (or a `cancel()`
+	 * begun) during the entry keeps serializing the step the move started
+	 * from, because the target was never entered. A draft saved by the
+	 * persistence plugin therefore never holds a step whose entry failed,
+	 * and a reload enters the target again.
 	 */
 	serialize(): WizardSerializedState<T> {
-		const snapshot = this.snapshot;
+		const provisional = this.provisionalMove;
+		const state = provisional ? provisional.before.state : this.state;
+		const visited =
+			provisional?.before.targetWasVisited === false
+				? this.visited.filter((stepId) => stepId !== provisional.stepId)
+				: this.visited;
 		return {
 			version: SERIALIZED_STATE_VERSION,
-			currentStepId: snapshot.currentStepId,
-			data: this.cloneData(snapshot.data),
-			isValid: snapshot.isValid,
-			isCompleted: snapshot.isCompleted,
-			validationErrors: snapshot.validationErrors
-				? { ...snapshot.validationErrors }
+			currentStepId: state.currentStepId,
+			data: this.cloneData(this.state.data),
+			isValid: state.isValid,
+			isCompleted: state.isCompleted,
+			validationErrors: state.validationErrors
+				? { ...state.validationErrors }
 				: undefined,
-			stepStatuses: { ...snapshot.stepStatuses },
-			visitedSteps: this.visited,
-			history: this.history,
+			stepStatuses: { ...state.stepStatuses },
+			visitedSteps: visited,
+			history: provisional ? [...provisional.before.history] : this.history,
 		};
 	}
 
@@ -1167,6 +1243,7 @@ export class WizardMachine<T extends WizardData> {
 		// The statuses of the restored state are its own: an "error" among them
 		// is no mark of a validateAll() of this session.
 		this.errorMarks.clear();
+		this.provisionalMove = undefined;
 		this.stepHistory = [...serializedState.history];
 		this.visitedSteps = new Set([
 			...serializedState.visitedSteps,
@@ -3058,13 +3135,24 @@ export class WizardMachine<T extends WizardData> {
 				if (dropped) {
 					return dropped;
 				}
-				this.events.onStepLeave?.(fromStepId, this.state.data);
+				// An observer: a throw is reported, and the step is left all
+				// the same.
+				const leaveFailure = this.callObserver(() =>
+					this.events.onStepLeave?.(fromStepId, this.state.data),
+				);
 				// The last call into user code before the commit, and a listener:
 				// it can reset, restore, cancel or destroy the wizard, or write
 				// its data, and returns straight into the lines below.
 				const droppedByListener = this.droppedAs(op);
 				if (droppedByListener) {
 					return droppedByListener;
+				}
+				if (leaveFailure) {
+					this.handleError(leaveFailure.error, "transition");
+					const droppedByReport = this.droppedAs(op);
+					if (droppedByReport) {
+						return droppedByReport;
+					}
 				}
 			}
 		}
@@ -3132,8 +3220,13 @@ export class WizardMachine<T extends WizardData> {
 		this.visitedSteps.add(stepId);
 
 		// Call onEnter for new step
+		let enterFailure: { error: unknown } | undefined;
 		if (!skipLifecycle) {
 			if (targetStep.onEnter) {
+				// Until the target has been entered the move can be taken back:
+				// `serialize()` reports the state of before it meanwhile.
+				const provisional = { op, stepId, before: beforeMove };
+				this.provisionalMove = provisional;
 				try {
 					await this.runLifecycleHook(targetStep, "onEnter", () =>
 						this.isSuperseded(op),
@@ -3149,17 +3242,31 @@ export class WizardMachine<T extends WizardData> {
 					// superseded operation takes nothing back (the new session owns
 					// the state) and its error reaches nobody.
 					if (!this.isSuperseded(op)) {
+						this.endProvisionalMove(provisional);
 						this.rollBackMove(stepId, beforeMove);
 						this.notifyStateChange();
 					}
 					throw err;
+				}
+				// Entered. (A superseded move stays provisional: a reset or a
+				// restore replaced the state and dropped the record already; a
+				// destroyed wizard, or one being cancelled, is still on a
+				// target that was never entered.)
+				if (!this.isSuperseded(op)) {
+					this.endProvisionalMove(provisional);
 				}
 			}
 			// FIX 2: a reset()/cancel() during onEnter supersedes this transition.
 			if (this.isSuperseded(op)) {
 				return "superseded";
 			}
-			this.events.onStepEnter?.(stepId, this.state.data);
+			// An observer: a throw does not take the entry back. It is
+			// reported once the move has been announced and the plugins'
+			// afterTransition has run (like a failing guard below), so that a
+			// plugin that follows the current step is on the target by then.
+			enterFailure = this.callObserver(() =>
+				this.events.onStepEnter?.(stepId, this.state.data),
+			);
 			// ... and so does one from the listener of that event.
 			if (this.isSuperseded(op)) {
 				return "superseded";
@@ -3198,12 +3305,22 @@ export class WizardMachine<T extends WizardData> {
 		// step (analytics resyncs on "transition" errors) are already in sync.
 		// Not when the session ended during afterTransition: the report would be
 		// made against the state of the session after it.
+		if (enterFailure && !this.isSuperseded(op)) {
+			this.handleError(enterFailure.error, "transition");
+		}
 		if (guardRefresh?.failure && !this.isSuperseded(op)) {
 			this.handleError(guardRefresh.failure.error, "transition");
 		}
-		// The move was committed and announced before afterTransition ran. (A
-		// session that ended since then makes it "superseded": `runOperation`.)
+		// The move was committed and announced before afterTransition ran: it
+		// is "done", whatever ends the session afterwards (`runOperation`).
 		return "done";
+	}
+
+	/** Ends the provisional state of a move (`serialize()`), if it is still that one. */
+	private endProvisionalMove(provisional: ProvisionalMove<T>): void {
+		if (this.provisionalMove === provisional) {
+			this.provisionalMove = undefined;
+		}
 	}
 
 	/**
@@ -3479,6 +3596,7 @@ export class WizardMachine<T extends WizardData> {
 			this.enteringGen = gen;
 		}
 		this.errorMarks.clear();
+		this.provisionalMove = undefined;
 		this.stepHistory = [initialStepId];
 		this.visitedSteps = new Set([initialStepId]);
 		this.state = {
@@ -3495,9 +3613,18 @@ export class WizardMachine<T extends WizardData> {
 		if (over()) {
 			return;
 		}
-		this.events.onReset?.();
+		// An observer: a throw is reported, and the reset goes on (the
+		// plugins hear of it, the first step is entered and `isEntering` goes
+		// off again).
+		const resetFailure = this.callObserver(() => this.events.onReset?.());
 		if (over()) {
 			return;
+		}
+		if (resetFailure) {
+			this.handleError(resetFailure.error, "lifecycle");
+			if (over()) {
+				return;
+			}
 		}
 		// WIZ-007: dispatch plugin onReset (isolated). Fires for reset() and, via
 		// cancel()'s implicit reset(), for cancel() too. Do NOT dispatch in cancel().
@@ -3515,7 +3642,10 @@ export class WizardMachine<T extends WizardData> {
 	 * Cancels the wizard. Awaits any registered cancel handlers
 	 * (`definition.onCancel`, then `events.onCancel`) and then calls `reset()`.
 	 * The wizard is reset even when a handler throws; the error is then
-	 * reported (phase "lifecycle") and the promise rejects with it.
+	 * reported (phase "lifecycle"). A failing `definition.onCancel` makes the
+	 * promise reject with its error (and `events.onCancel` is not called); a
+	 * failing `events.onCancel` is an observer's failure, and the promise
+	 * resolves (see `WizardEvents`).
 	 *
 	 * If neither handler is registered, behaves identically to `reset()`.
 	 *
@@ -3593,17 +3723,24 @@ export class WizardMachine<T extends WizardData> {
 				op.inHandler = false;
 			}
 		};
+		// `events.onCancel` is an observer: a throw or a rejection is
+		// reported like the failure of the handler, and the cancel resolves.
+		let observerFailure: { error: unknown } | undefined;
 		try {
 			const definitionCancel = this.definition.onCancel;
 			if (definitionCancel) {
 				await call(() => definitionCancel(this.state.data, this.context));
 			}
-			const eventCancel = this.events.onCancel;
-			if (eventCancel && !this.isSuperseded(op)) {
-				await call(() => eventCancel(this.state.data));
-			}
 		} catch (error) {
 			failure = { error };
+		}
+		const eventCancel = this.events.onCancel;
+		if (!failure && eventCancel && !this.isSuperseded(op)) {
+			try {
+				await call(() => eventCancel(this.state.data));
+			} catch (error) {
+				observerFailure = { error };
+			}
 		}
 
 		// A reset() / restore() took the wizard over, or destroy() ended it,
@@ -3629,6 +3766,9 @@ export class WizardMachine<T extends WizardData> {
 			}
 			this.handleError(failure.error, "lifecycle");
 			throw failure.error;
+		}
+		if (observerFailure && !this.isDestroyed) {
+			this.handleError(observerFailure.error, "lifecycle");
 		}
 	}
 
@@ -3747,7 +3887,18 @@ export class WizardMachine<T extends WizardData> {
 		if (this.isSuperseded(op)) {
 			return "done";
 		}
-		this.events.onComplete?.(payload);
+		// An observer: a throw does not take the completion back. It is
+		// reported (with the phase of the operation), unless the listener
+		// ended the session first.
+		const completeFailure = this.callObserver(() =>
+			this.events.onComplete?.(payload),
+		);
+		if (completeFailure && !this.isSuperseded(op)) {
+			this.handleError(
+				completeFailure.error,
+				op.kind === "submit" ? "submit" : "transition",
+			);
+		}
 		// Not after a teardown or a reset inside `onComplete`: the report would
 		// be made against a session that is over.
 		if (guardFailure && !this.isSuperseded(op)) {
@@ -3865,7 +4016,20 @@ export class WizardMachine<T extends WizardData> {
 				return droppedByPatch;
 			}
 		}
-		this.events.onSubmit?.(stepId, this.state.data);
+		// An observer: a throw is reported, and the operation goes on.
+		const submitFailure = this.callObserver(() =>
+			this.events.onSubmit?.(stepId, this.state.data),
+		);
+		const droppedByListener = this.droppedAs(op);
+		if (droppedByListener) {
+			return droppedByListener;
+		}
+		if (submitFailure) {
+			this.handleError(
+				submitFailure.error,
+				op.kind === "submit" ? "submit" : "transition",
+			);
+		}
 		return this.droppedAs(op);
 	}
 
@@ -4264,7 +4428,14 @@ export class WizardMachine<T extends WizardData> {
 			if (isStale() || this.state.currentStepId !== initialStepId) {
 				return;
 			}
-			this.events.onStepEnter?.(initialStepId, this.state.data);
+			// An observer: a throw is reported, and the caller's operation
+			// goes on.
+			const enterFailure = this.callObserver(() =>
+				this.events.onStepEnter?.(initialStepId, this.state.data),
+			);
+			if (enterFailure && !isStale()) {
+				this.handleError(enterFailure.error, "lifecycle");
+			}
 			this.debug(`Entered initial step: ${initialStepId}`);
 		} finally {
 			if (this.initialEntryReplay === replay) {
@@ -4315,6 +4486,24 @@ export class WizardMachine<T extends WizardData> {
 			);
 		}
 		return patch;
+	}
+
+	/**
+	 * Calls an `events.*` listener. **A listener is an observer**: what it
+	 * throws is returned to the caller, which reports it through `onError`
+	 * (with the phase of what it was doing, and only while its session lasts)
+	 * and goes on to the documented end of its operation. A listener never
+	 * changes the outcome of the operation that called it, except by what it
+	 * does through the machine's API (a `reset()`, a write), which the caller
+	 * looks at right after the call.
+	 */
+	private callObserver(call: () => void): { error: unknown } | undefined {
+		try {
+			call();
+		} catch (error) {
+			return { error };
+		}
+		return undefined;
 	}
 
 	/**
@@ -4864,7 +5053,13 @@ export class WizardMachine<T extends WizardData> {
 			phase,
 			data: (data ?? this.state.data) as never,
 		};
-		this.events.onError?.(err);
+		// The last observer: a throw cannot be reported through itself. It is
+		// logged, and the plugins still hear of the error.
+		try {
+			this.events.onError?.(err);
+		} catch (innerError) {
+			console.error("[WizardMachine] events.onError threw", innerError);
+		}
 		if (this.generation !== gen) {
 			return;
 		}
@@ -4926,6 +5121,15 @@ export class WizardMachine<T extends WizardData> {
 			}
 			return this.isSuperseded(op) ? "superseded" : outcome;
 		} catch (error) {
+			// A move or a completion that has been announced is done, whatever
+			// failed afterwards (the observers are isolated; this is the
+			// backstop): reported while its session lasts, never rethrown.
+			if (op.announced) {
+				if (!this.isSuperseded(op)) {
+					this.handleError(error, kind === "submit" ? "submit" : "transition");
+				}
+				return "done";
+			}
 			if (this.isSuperseded(op)) {
 				return "superseded";
 			}

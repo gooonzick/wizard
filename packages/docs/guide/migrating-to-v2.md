@@ -25,7 +25,7 @@ WizardKit 2.0 changes eight things:
   - Validation failed. The messages are in `validationErrors`.
   - The move was refused: another navigation or a `cancel()` is in flight, the wizard is completed (Back included), there is no step to go to, or the target is disabled.
   - A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it, or the data changed while it was being decided. Nothing is reported.
-  - Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to the `onError` option. When no `onError` is set, it is logged with `console.error`. When the `onEnter` of the target threw, the wizard is back on the step it left.
+  - Something threw: the definition's `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to the `onError` option. When no `onError` is set, it is logged with `console.error`. When the `onEnter` of the target threw, the wizard is back on the step it left.
 
 You can call these methods from an event handler without `await` or `catch`.
 
@@ -33,7 +33,7 @@ One side effect: without an `onError` option, errors thrown inside your own call
 
 ## What did not change
 
-- `cancel()` still rejects if `onCancel` throws.
+- `cancel()` still rejects if the definition's `onCancel` throws. (An `onCancel` *callback* that throws no longer makes it reject: see [A listener is an observer](#a-listener-is-an-observer).)
 - `validate()` and `validateAll()` still resolve for an invalid step and never reject for one. What `validate()` writes into the state has changed: see [Validation and data that changes](#validation-and-data-that-changes).
 - `WizardMachine` still throws. `machine.goNext()` rejects with `WizardValidationError` or `WizardNavigationError`, so keep `try`/`catch` where you use the machine directly.
 
@@ -236,6 +236,26 @@ In 2.0 the flags of the session that ends are retired once, when it ends:
 - A `restore()` with a payload the wizard refuses supersedes nothing, and the work in flight keeps its flags (they were forced off).
 
 **What to change:** nothing, unless a test counted the notifications of the loading slice around a reset.
+
+## A listener is an observer
+
+This change is in `@wizardkit/core` and reaches every binding through its callbacks (`onStepEnter`, `onStepLeave`, `onComplete`, `onReset`, `onCancel`, …), which are the machine's `events`.
+
+In 1.x, and in the first 2.0 pre-releases, an `events.*` listener that threw could make the operation that called it fail half-way. A `goNext()` whose `onStepEnter` threw rejected with the wizard already on the target, its history updated, and neither the state change that announces the move nor the plugins' `afterTransition` ever coming. A `reset()` whose `onReset` threw threw itself, after the state change that said `isEntering: true`, and never entered the first step: `isEntering` stayed `true`. An `onStepLeave`, `onSubmit` or `onComplete` that threw made the move or the submit reject, and an `onComplete` that reset the wizard and then threw made a completion that had been announced resolve `"superseded"` (a binding `false`). A failing `onCancel` event made `cancel()` reject.
+
+In 2.0 **every listener is an observer**. What it throws (or, for `onCancel`, rejects with) is reported through `onError` and the plugins' `onError`, and changes nothing else: the operation goes on to its documented end and resolves the outcome it reached.
+
+- `onStepEnter`: the move stands and is announced; the plugins' `afterTransition` runs; the error is reported after it (phase `"transition"`; `"lifecycle"` for the entry of the first step, which ends as usual and turns `isEntering` off). The navigation resolves `"done"`, a binding `true`.
+- `onStepLeave`: the step is left and the target entered (phase `"transition"`).
+- `onSubmit` and `onComplete`: the submit goes on, a completion stands (phase `"submit"` in `submit()`, `"transition"` in `goNext()`).
+- `onReset`: `reset()` does not throw; the plugins hear of the reset and the first step is entered (phase `"lifecycle"`).
+- `onCancel`: the wizard is reset, the error is reported after the reset (phase `"lifecycle"`), and `cancel()` **resolves**. A failing `definition.onCancel` is a handler, not a listener: `cancel()` still rejects with it.
+- `onError`: a throw cannot be reported through itself. It is logged with `console.error`, and the plugins still hear of the original error.
+- `onValidation`, `onDataChange` and `onStateChange` were isolated already.
+
+A listener that ends the session (`reset()`, `restore()`, `cancel()`, `destroy()`) is obeyed first, and what it throws afterwards is not reported. A move or a completion that has been announced resolves `"done"` whatever happens after it. Hooks are unchanged: a throwing `onEnter` of a target takes the move back, and a throwing `onLeave`, `onSubmit` or `definition.onComplete` fails the operation. See [A listener is an observer](./api/core.md#a-listener-is-an-observer).
+
+**What to change:** code that caught the rejection of a navigation, a `submit()` or a `cancel()` to learn that one of your own callbacks had failed gets that error in `onError` instead. Do not throw from a callback to stop a move: refuse it in a validator, veto it in a plugin's `beforeTransition`, or throw from a hook (`onLeave`, `onSubmit`).
 
 ## Validation and data that changes
 
@@ -614,6 +634,20 @@ In 2.0 every change starts a computation and the latest one wins; an answer for 
 
 **What to change:** nothing, unless a test counted navigation notifications: while a resolver is slow, the slice can now change twice (the answers that are in, then the resolver's). A resolver or a guard is asked once per change of the data, also while an older question is still waiting.
 
+### A plugin that has left has no say in a move
+
+A plugin's `beforeTransition` can be pending while the plugin leaves the wizard: it is removed, a wizard that is built from the same plugin object takes it over, or it is removed and registered again. In 2.0 such a plugin's answer is ignored, as if it had allowed the move, and its rejection is not reported against the wizard it left; the plugins after it are asked as usual. In the first 2.0 pre-releases its `false` still vetoed the move of the wizard it had left.
+
+A plugin that an earlier plugin's `onInit` removes and registers again, during the initialisation of one batch (`machine.use(a, b)` or the constructor's plugins), is initialised once, by the registration that is current; it used to be initialised twice.
+
+**What to change:** nothing.
+
+### The analytics plugin starts from the wizard it finds
+
+`createAnalyticsPlugin` seeds its session in `onInit` from the wizard as it finds it, as it does on a restore: the steps the wizard has visited count as visited (a `goTo` back to one is a backtrack), and a completed wizard is a finished session (`completed: true`, no timer, no `onStepView`, no drop-off). In the first 2.0 pre-releases a plugin registered after the persistence plugin, which restores a draft from a synchronous storage inside its own `onInit`, was not told of that restore and reported a restored completed wizard as active.
+
+**What to change:** nothing. A plugin added with `machine.use()` to a wizard that is already under way no longer reports `onStepView` for a completed wizard.
+
 ## Restore and persistence
 
 These changes are in `@wizardkit/core` and reach every binding through `actions.restore()` and the persistence plugin.
@@ -641,6 +675,24 @@ In 1.x a record that the built-in adapters could not parse (a write cut off by a
 In 2.0 the persistence plugin clears the stored record after a failed load **only when the failure says the record is corrupt**: a `WizardRestoreError`, which the built-in adapters throw for a value that is not JSON, and which the plugin raises itself for a malformed envelope or a state `restore()` refuses. Any other failure of `load()` (a server that cannot be reached, a refused request, an exception of your own adapter) keeps the record: the draft is there for the next page load. As before, nothing is cleared when a write of the record was scheduled while the load was out.
 
 **What to change:** a custom adapter whose stored value can be corrupt should throw (or reject with) a `WizardRestoreError` for it, so that the plugin clears it; anything else it throws keeps the record. If your application removed an unreadable record itself in `onRestoreError`, it can stop doing so for the built-in adapters.
+
+### `serialize()` leaves out a move whose target is still entering
+
+While the `onEnter` of a navigation's target is pending, the move can still be taken back (see [A target that fails to enter is taken back](#a-target-that-fails-to-enter-is-taken-back)). In 2.0 `serialize()` reports meanwhile the state a rollback would leave: the step the move started from, with its statuses, history, visited list and validation state, and the data as it is now. `snapshot` already shows the target. Once the entry has succeeded, the move is serialized like any other; a wizard destroyed during the entry keeps serializing the step the move started from. In the first 2.0 pre-releases a draft saved during the entry (the persistence plugin with `debounceMs: 0`, or a debounce that ran out, while an `onEnter` that wrote a field was still waiting for its server) stored the target, and when the entry failed a reload put the user on a step whose `onEnter` had never succeeded.
+
+**What to change:** nothing for the persistence plugin. If your own code saves `serialize()` from `onStateChange` while a target is entered, it now saves the step the move started from, and saves the target with the state change that follows a successful entry.
+
+### A restore after a completion saves again
+
+With `clearOnComplete` (the default) the persistence plugin clears the record when the wizard completes and stops saving. In 2.0 a `restore()` puts the plugin in the state of the restored wizard: an unfinished draft restored after the completion is saved again, a completed state is not. In the first 2.0 pre-releases only `reset()` started saving again, and every edit after such a restore was lost silently.
+
+**What to change:** nothing.
+
+### A corrupt-record error is recognised across realms
+
+The plugin takes a load failure for a corrupt record when the error is a `WizardRestoreError` or any object whose `name` is `"WizardRestoreError"`: one thrown by another copy of the library, or in another realm (an iframe, a `vm` context), where `instanceof Error` does not hold. Other errors still keep the record.
+
+**What to change:** nothing.
 
 ## Validators, readiness and types
 

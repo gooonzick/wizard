@@ -244,8 +244,10 @@ can pass `wizard.goNext` straight to `onclick`. They resolve `true` when the wiz
   completed (Back included), there is no step to go to, or the target is disabled.
 - A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it,
   or the data changed while it was being decided. Nothing is reported.
-- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error
-  goes to your `onError` callback, or to `console.error` when no `onError` is set. When the
+- Something threw: the definition's `onComplete`, a lifecycle hook, a resolver or a lazy step
+  load. The error goes to your `onError` callback, or to `console.error` when no `onError` is
+  set. (A callback such as `onStepEnter` or `onComplete` that throws is reported the same way
+  and does not count: the move or the completion stands.) When the
   `onEnter` of the target threw, the wizard is back on the step it left, and the same call
   tries again.
 - The wizard was destroyed (see [Lifecycle](#lifecycle-autodestroy-and-destroy)). Nothing runs
@@ -319,7 +321,8 @@ not reported. `cancel()` owns the wizard while its handlers run: `isNavigating` 
 and navigation and `submit()` resolve `false` without validating anything. A second
 `cancel()` during that time joins the first (the handlers run once), and a `reset()` during
 it takes the wizard over, so the cancel does not reset a second time. `cancel()` rejects if
-a handler throws; the wizard is reset all the same.
+the definition's `onCancel` throws; the wizard is reset all the same. An `onCancel` callback
+that throws is reported to `onError`, and the cancel resolves.
 
 `isLoadingStep` is the one loading flag the manager does not track: it mirrors the machine's `isLoadingStep` (`true` while a lazy step's implementation loads) and is never set by `actions.preloadStep`, which never rejects. See [Lazy Steps](./defining-wizards.md#lazy-steps).
 

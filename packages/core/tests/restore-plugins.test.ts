@@ -474,3 +474,112 @@ describe("the persistence plugin and a restore by the application", () => {
 		expect(machine.snapshot.currentStepId).toBe("welcome");
 	});
 });
+
+describe.each<Order>([
+	"persistence first",
+	"analytics first",
+])("the analytics report of a state restored from a synchronous storage, %s (FINDING-58)", (order) => {
+	/** A record the storage holds before the page is opened. */
+	function storedDraft(state: ReturnType<WizardMachine<Data>["serialize"]>) {
+		const storage = memoryStorage();
+		storage.setItem(
+			"progress",
+			JSON.stringify({ envelope: 1, version: 1, savedAt: 0, state }),
+		);
+		return storage;
+	}
+
+	it("a completed state: the report is completed, with no timer and no drop-off", async () => {
+		const source = new WizardMachine<Data>(funnel(), {}, { name: "Ada" });
+		await source.goNext();
+		await source.goNext();
+		await source.submit();
+		const storage = storedDraft(source.serialize());
+		const clock = { now: 1000 };
+		const tracked: string[] = [];
+		const persistence = createPersistencePlugin<Data>({
+			adapter: localStorageAdapter<Data>("progress", { storage }),
+			clearOnComplete: false,
+		});
+		const analytics = createAnalyticsPlugin<Data>({
+			now: () => clock.now,
+			onStepView: (stepId) => tracked.push(`view:${stepId}`),
+			onDropOff: (stepId) => tracked.push(`drop-off:${stepId}`),
+		});
+		const machine = new WizardMachine<Data>(
+			funnel(),
+			{},
+			{ name: "" },
+			{},
+			order === "persistence first"
+				? [persistence, analytics]
+				: [analytics, persistence],
+		);
+		clock.now = 5000;
+
+		expect(machine.snapshot.isCompleted).toBe(true);
+		expect(analytics.getReport()).toMatchObject({
+			completed: true,
+			stepTimings: {},
+			totalDuration: 0,
+		});
+		expect(tracked.filter((t) => t !== "view:welcome")).toEqual([]);
+		await machine.destroy();
+		expect(tracked).not.toContain("drop-off:goals");
+	});
+
+	it("an unfinished state: the steps it visited count as viewed, so a goTo back is a backtrack", async () => {
+		const source = new WizardMachine<Data>(funnel(), {}, { name: "Ada" });
+		await source.goNext();
+		await source.goNext();
+		const storage = memoryStorage();
+		storage.setItem(
+			"progress",
+			JSON.stringify({
+				envelope: 1,
+				version: 1,
+				savedAt: 0,
+				state: source.serialize(),
+			}),
+		);
+		const page = openPage(order, storage, { now: 0 });
+		expect(page.machine.snapshot.currentStepId).toBe("goals");
+
+		await page.machine.goTo("welcome");
+
+		expect(page.report().backtrackCount).toBe(1);
+		expect(page.tracked).toContain("backtrack:goals>welcome");
+		await page.machine.destroy();
+	});
+});
+
+describe("a plugin added to a wizard that is already under way", () => {
+	it("analytics registered after a completion reports a completed session", async () => {
+		const machine = new WizardMachine<Data>(funnel(), {}, { name: "" });
+		await machine.goNext();
+		await machine.goNext();
+		await machine.submit();
+		const onStepView = vi.fn();
+		const analytics = createAnalyticsPlugin<Data>({
+			now: () => 0,
+			onStepView,
+		});
+
+		machine.use(analytics);
+
+		expect(analytics.getReport().completed).toBe(true);
+		expect(onStepView).not.toHaveBeenCalled();
+	});
+
+	it("analytics registered on a later step: a goTo back to a visited step is a backtrack", async () => {
+		const machine = new WizardMachine<Data>(funnel(), {}, { name: "" });
+		await machine.goNext();
+		await machine.goNext();
+		const analytics = createAnalyticsPlugin<Data>({ now: () => 0 });
+		machine.use(analytics);
+
+		await machine.goTo("role");
+
+		expect(analytics.getReport().backtrackCount).toBe(1);
+	});
+});

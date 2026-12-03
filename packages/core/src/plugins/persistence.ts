@@ -316,6 +316,14 @@ export function createPersistencePlugin<TData>(
 
 	/** The session of the latest `onInit`; it stays here after its `destroy()`. */
 	let current: Session | null = null;
+	/**
+	 * Counts the beginnings and ends of the plugin's lives (`onInit`,
+	 * `destroy()`). An `onInit` takes a number before it runs any code of the
+	 * application (the adapter's `key` getter) and installs nothing when the
+	 * count moved meanwhile: that code took the plugin away from the wizard
+	 * being initialised, or began its next life elsewhere (FINDING-52).
+	 */
+	let lives = 0;
 	let warnedRestore = false;
 	let warnedSave = false;
 
@@ -393,12 +401,16 @@ export function createPersistencePlugin<TData>(
 	 * unusable (FINDING-26). Only then is it cleared: an adapter that cannot
 	 * reach its server, or is not allowed to, keeps the draft it could not
 	 * load. By name as well, for an adapter built against another copy of
-	 * the library.
+	 * the library or in another realm (an iframe, a `vm` context), where
+	 * `instanceof Error` does not hold (FINDING-60): any object whose `name`
+	 * is `"WizardRestoreError"`.
 	 */
 	function isCorrupt(err: unknown): boolean {
 		return (
 			err instanceof WizardRestoreError ||
-			(err instanceof Error && err.name === "WizardRestoreError")
+			(typeof err === "object" &&
+				err !== null &&
+				(err as { name?: unknown }).name === "WizardRestoreError")
 		);
 	}
 
@@ -657,12 +669,13 @@ export function createPersistencePlugin<TData>(
 	function createSession(
 		view: MachineView<TData> | null,
 		ready: Deferred | null,
+		recordId: unknown = identifyRecord(),
 	): Session {
 		const session: Session = {
 			view,
 			ready,
 			loadRevision: 0,
-			recordId: identifyRecord(),
+			recordId,
 			ended: false,
 			movedOn: false,
 			inert: false,
@@ -900,6 +913,15 @@ export function createPersistencePlugin<TData>(
 		},
 
 		onInit(view: WizardMachineReadonly<TData>): void {
+			// The adapter names its record first: the `key` getter is code of
+			// the application, and may remove the plugin from this wizard or
+			// register it on another one. Then this life is over before it
+			// began, and nothing of it is installed (FINDING-52).
+			const life = ++lives;
+			const recordId = identifyRecord();
+			if (life !== lives) {
+				return;
+			}
 			// A new life, on a new machine. The host ends the previous one with
 			// destroy() first; for a caller that does not, it ends here, with its
 			// pending write (and without settling `ready`: see below).
@@ -913,10 +935,15 @@ export function createPersistencePlugin<TData>(
 			if (previous?.ready === deferred) {
 				previous.ready = null;
 			}
-			const session = createSession(view, deferred);
+			const session = createSession(view, deferred, recordId);
 			current = session;
 			if (previous && !previous.ended) {
 				void endSession(previous);
+				// The teardown wrote through the adapter: application code,
+				// which may have ended this life already.
+				if (session.ended) {
+					return;
+				}
 			}
 			registerUnload(session); // no-op unless flushOnUnload
 			if (!restoreOnInit) {
@@ -982,11 +1009,17 @@ export function createPersistencePlugin<TData>(
 			}
 		},
 
-		onRestore(): void {
+		onRestore(state): void {
 			// The wizard was put somewhere: by this plugin's own load (which is
 			// then over), or by the application while the load is still out. A
 			// late load must not overwrite that restore ("stale").
-			sessionOfHook().movedOn = true;
+			const session = sessionOfHook();
+			session.movedOn = true;
+			// Whether the wizard is finished is what was restored: an unfinished
+			// draft put back after a completion is saved again, a completed
+			// state put back is not (with `clearOnComplete`), as on completion
+			// (FINDING-57).
+			session.inert = clearOnComplete && state.isCompleted;
 		},
 
 		onReset(): void {
@@ -999,6 +1032,9 @@ export function createPersistencePlugin<TData>(
 		},
 
 		destroy(): void | Promise<void> {
+			// Ends whatever life there is, also one whose `onInit` is still
+			// running application code (see `lives`).
+			lives++;
 			const session = sessionOfHook();
 			if (session.ended) return;
 			return endSession(session);

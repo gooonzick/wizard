@@ -336,6 +336,8 @@ A write that a plugin makes from its own `onDataChange` comes back to it as a la
 
 If `beforeTransition` returns `false`, the transition is **silently cancelled** — no error is thrown, no `afterTransition` fires. A veto is a clean no-op: the wizard's current step, navigation history, and **all step statuses** are left completely unchanged (the veto is checked before any `onLeave`, history, or status mutation, so nothing is partially applied). This holds for every navigation method — `goNext`, `goTo`, `goPrevious`, and `goBack`. Note that the navigation method still resolves rather than rejects on a veto, so callers awaiting the call will not see a rejection, and it says what happened: `await goTo(...)` (and `goNext`/`goPrevious`/`goBack`) resolves `"vetoed"` (a [`NavigationOutcome`](./api/core.md#what-a-navigation-resolves)) where a move that was made resolves `"done"`. A binding's navigation resolves `false` for a veto.
 
+**A plugin that has left has no say.** A plugin that is removed (`removePlugin()`), taken over by another wizard, or removed and registered again while its `beforeTransition` is pending is no longer asked about this move: its answer is ignored (as if it had allowed the move), a rejection is not reported against the wizard it left, and the plugins after it are asked as usual.
+
 **A veto guards navigation, not prior side effects.** `beforeTransition` is a *navigation gate*, not a pre-`onSubmit` gate. On `goNext` it fires **after** the current step's `validate()` and `onSubmit` have already run; on `goTo` it fires after the current step has been validated (unless you pass `skipValidation: true`). So while a veto reliably keeps the wizard on the current step (history, current step, and statuses stay put), it does **not** undo a `validate()` pass or an `onSubmit` that already executed. Put logic that must run *before* submit into the step's own `onSubmit`/validation, and use `beforeTransition` for cross-cutting navigation guards.
 
 **An async `beforeTransition` and data that changes meanwhile.** `event.data` is the data the move was decided on. When the wizard data changes while a `beforeTransition` is awaiting (the user keeps typing during a licence check), a move that was validated (`goNext`, `goTo` without `skipValidation`) is dropped whatever the plugin answers: plugins registered after it are not asked, `onLeave` does not run and the wizard stays on its step. A plugin does not have to read `machine.snapshot.data` again to protect the wizard; it may still do so to decide what to log. `goPrevious` / `goBack` and `goTo` with `skipValidation` validate nothing and go on. See [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
@@ -346,7 +348,7 @@ Each error is reported to plugins **exactly once** regardless of where it origin
 
 Plugin hook errors themselves are **isolated**: if your plugin's `onComplete` throws, the error is routed through `onError` at phase `"lifecycle"` and does not propagate to the calling code.
 
-A throwing `onStateChange` subscriber (the machine-level event, or a framework binding's listener) is isolated the same way: the error is routed through `onError` at phase `"state"` and the in-flight operation (e.g. `goNext()`, `updateField`) still completes.
+A throwing `onStateChange` subscriber (the machine-level event, or a framework binding's listener) is isolated the same way: the error is routed through `onError` at phase `"state"` and the in-flight operation (e.g. `goNext()`, `updateField`) still completes. So is every other `events.*` listener (`onStepEnter`, `onStepLeave`, `onSubmit`, `onComplete`, `onReset`, `onCancel`, …): a listener is an observer, its failure is reported and the operation goes on to its end. A failing `onStepEnter` is reported after the plugins' `afterTransition`, so a plugin that follows the current step is on the new step when it hears of it. See [A listener is an observer](./api/core.md#a-listener-is-an-observer).
 
 ### Error Phases
 
@@ -355,9 +357,9 @@ A throwing `onStateChange` subscriber (the machine-level event, or a framework b
 | Phase | Origin |
 |---|---|
 | `"validation"` | A step validator threw, or returned an invalid result during `goNext()` / `goTo()` / `submit()`. Each is reported once: a validator that throws under a navigation is reported as its own error and the refusal that follows is not reported again. An `onValidation` listener that threw is reported here too |
-| `"transition"` | The default for navigation: a resolver, guard or `beforeTransition` failure, an `onLeave` / `onEnter` throw, a plugin `afterTransition` throw, guard / progress resolution errors, and an `onSubmit` (or `definition.onComplete` / `events.onComplete`) throw inside `goNext()` |
-| `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `onRestore` / `destroy` failure (a `destroy` that fails during `machine.destroy()` reaches the plugins that have not been torn down yet), an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), or the initial step's `onEnter` |
-| `"submit"` | `onSubmit` (or a completion handler) threw inside `submit()` — only `submit()` uses this phase; the same throw inside `goNext()` is `"transition"` |
+| `"transition"` | The default for navigation: a resolver, guard or `beforeTransition` failure, an `onLeave` / `onEnter` throw, a plugin `afterTransition` throw, guard / progress resolution errors, an `onStepLeave` / `onStepEnter` listener that threw (the move stands), and an `onSubmit` (or `definition.onComplete` / `events.onSubmit` / `events.onComplete`) throw inside `goNext()` |
+| `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `onRestore` / `destroy` failure (a `destroy` that fails during `machine.destroy()` reaches the plugins that have not been torn down yet), an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), an `onReset` listener that threw (the reset goes on), or the initial step's `onEnter` (or its `onStepEnter` listener) |
+| `"submit"` | `onSubmit` (or a completion handler, or an `onSubmit` / `onComplete` listener) threw inside `submit()` — only `submit()` uses this phase; the same throw inside `goNext()` is `"transition"` |
 | `"data"` | An `onDataChange` handler or a `watchField` callback threw (plugin `onDataChange` too) |
 | `"state"` | An `onStateChange` subscriber threw |
 | `"load"` | A lazy step failed to load (WIZ-013) |
@@ -539,6 +541,13 @@ interface BacktrackEntry {
   backtracks, and `completed` are cleared and the initial step's timer restarts). Reset
   does **not** re-emit `onStepView`. The initial step is the wizard's, also after a
   restored session: the plugin reads where the wizard stands when it hears of the reset.
+- **A wizard found under way.** `onInit` seeds the session from the wizard as it finds it,
+  as a restore does: the steps it has visited count as visited (a `goTo` back to one is a
+  backtrack), and a completed wizard is a finished session (`completed: true`, no timer, no
+  `onStepView`, no drop-off). That is what makes the report the same whichever of the
+  persistence and the analytics plugin is registered first: a plugin whose `onInit` comes
+  after the persistence plugin restored a draft over a synchronous storage is not told of
+  that restore, and finds it in `onInit`.
 - **Restore.** A state put back with `restore()` (the persistence plugin after a reload,
   or `actions.restore()`) starts the session afresh on the restored step: timings and
   backtracks are cleared, the restored step's timer starts, its `onStepView` fires, and
@@ -692,7 +701,9 @@ Writing your own is just the three methods above. `load()` returns `null` when n
 stored; throwing/rejecting from any method is reported through `onRestoreError` /
 `onSaveError` and never reaches the machine's error channel. A `load()` that fails because
 the stored record itself is corrupt should throw (or reject with) a `WizardRestoreError`, as
-the built-in adapters do for a value that is not JSON: the plugin then clears the record.
+the built-in adapters do for a value that is not JSON: the plugin then clears the record. It
+recognises one by its `name` as well (`"WizardRestoreError"`), so an error made by another
+copy of the library, or in another realm (an iframe, a `vm` context), counts too.
 Any other error (offline, a refused request, a server error) says nothing about the record,
 and the plugin keeps it.
 
@@ -711,10 +722,18 @@ and the plugin keeps it.
   as soon as it settles, so a save can never clobber a record before it has been read.
 - **Which hooks write.** `afterTransition` saves immediately (and absorbs a pending debounced
   write); `onDataChange` saves debounced; `onComplete` clears (or saves when
-  `clearOnComplete: false`) and then goes inert until the next reset; `onReset` — which also
+  `clearOnComplete: false`) and then goes inert until the next reset or a restore of an
+  unfinished state (a `restore()` puts the plugin in the state the restored wizard is in: an
+  unfinished draft is saved again, a completed one is not); `onReset` — which also
   covers `cancel()` — drops the pending payload first, so a write scheduled just before a
   cancel can never land with pre-cancel data. `onInit` never saves. The plugin never vetoes a
   transition and never adds latency to navigation: no hook awaits the storage write.
+- **A move that is still entering its target is not saved.** While the `onEnter` of a
+  navigation's target is pending, `machine.serialize()` reports the step the move started
+  from (with the data as it is), so a write made meanwhile (a field the `onEnter` fills in,
+  a debounce that runs out, a teardown) stores that step. When the entry succeeds,
+  `afterTransition` saves the target; when it fails, the move is taken back and the stored
+  draft is already the state the wizard is in. A reload never skips an entry that failed.
 - **Debounce.** Trailing edge only: N rapid `updateField` calls inside the window produce one
   write. The payload is built at flush time, not at schedule time, so the stored value is
   always the newest state. Writes are coalesced into a single-slot queue with a serialized
