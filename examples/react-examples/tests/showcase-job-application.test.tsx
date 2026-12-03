@@ -203,8 +203,8 @@ describe.each(modes)("Job application showcase ($mode)", ({ mount }) => {
 		// The salary never reaches the device.
 		expect(input(/^Salary expectation/).value).toBe("");
 		expect(indicator()).toMatch(/^Draft saved on this device, /);
-		// FINDING-27: the restored step was validated behind the user's back.
-		// Its "required" messages are kept off the screen.
+		// The step comes back as it was saved: nobody had pressed Continue on
+		// it, so it shows no "required" message.
 		expect(errorOf(input("Years of experience"))).toBeNull();
 		expect(screen.queryByText("Enter your years of experience")).toBeNull();
 
@@ -221,6 +221,39 @@ describe.each(modes)("Job application showcase ($mode)", ({ mount }) => {
 		await press("Back");
 		await step("About you");
 		expect(input("Full name").value).toBe("Ada Lovelace");
+	});
+
+	it("brings the messages of a step the user was refused on back with the draft", async () => {
+		const storage = browserStorage();
+		const first = mount(<JobApplicationShowcase storage={storage} />);
+		await fillPersonal();
+		fill("Current job title", "Analyst");
+		await press("Continue");
+		await waitFor(() => {
+			expect(errorOf(input("Years of experience"))).toBe(
+				"Enter your years of experience",
+			);
+		});
+		// A change after the refusal: the draft is written with it, and with
+		// the validation state the wizard holds then.
+		fill("Salary expectation", "90000");
+
+		first.unmount();
+		await waitFor(() => {
+			expect(storedDraft(storage)?.state.validationErrors).toEqual({
+				yearsOfExperience: "Enter your years of experience",
+			});
+		});
+		mount(<JobApplicationShowcase storage={storage} />);
+		await screen.findByRole("heading", { name: "Resume your application?" });
+		await press("Resume application");
+
+		// As it was left: the refusal and its message, nothing validated anew.
+		await step("Experience");
+		expect(errorOf(input("Years of experience"))).toBe(
+			"Enter your years of experience",
+		);
+		expect(errorOf(input("Current job title"))).toBeNull();
 	});
 
 	it("starts over when the user discards the restored draft", async () => {
@@ -397,8 +430,11 @@ describe("Job application showcase", () => {
 			screen.queryByRole("heading", { name: "Resume your application?" }),
 		).toBeNull();
 		expect(indicator()).toBe("A saved draft could not be read and was removed");
-		// FINDING-26: the plugin reports such a record and leaves it there.
-		expect(storage.getItem(DRAFT_KEY)).toBeNull();
+		// The plugin reports such a record and clears it: the next page load
+		// does not fail on it again.
+		await waitFor(() => {
+			expect(storage.getItem(DRAFT_KEY)).toBeNull();
+		});
 	});
 
 	it("does not offer a draft of an older version", async () => {

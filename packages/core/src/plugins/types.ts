@@ -145,7 +145,31 @@ export interface WizardPlugin<TData = unknown> {
 		ctx: ErrorContext<TData>,
 	): void | Promise<void>;
 	onComplete?(data: DeepReadonly<TData>): void | Promise<void>;
+	/**
+	 * Called when the wizard was reset (`reset()`, and the reset a `cancel()`
+	 * ends with). The wizard stands on its initial step when this is called:
+	 * read `machine.snapshot` (the view `onInit` was given) for where it is.
+	 */
 	onReset?(): void | Promise<void>;
+	/**
+	 * Called when a serialized state was put back with `restore()`, whoever
+	 * called it (the persistence plugin, a binding's `actions.restore()`, the
+	 * application): the wizard now stands on `state.currentStepId` with that
+	 * data, history and validation state, and a new session has begun, as
+	 * after a reset. `state` is the state as the machine holds it now
+	 * (`machine.serialize()` right after the restore).
+	 *
+	 * A notification like `onReset`: every plugin is called synchronously, in
+	 * registration order, after `onStateChange`; a failure is reported
+	 * (phase "lifecycle") unless the session of the restore is over by then.
+	 * A plugin whose `onInit` has not been called yet is not told: that
+	 * happens when an earlier plugin restores from its own `onInit` (the
+	 * persistence plugin over a synchronous adapter), and `onInit` then finds
+	 * the restored state on the machine.
+	 */
+	onRestore?(
+		state: DeepReadonly<WizardSerializedState<TData>>,
+	): void | Promise<void>;
 	/**
 	 * Fired after a data mutation that changed at least one top-level field.
 	 * Fire-and-forget: may be async (void | Promise<void>); the data update is

@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import {
 	initialOnboardingData,
 	type OnboardingData,
@@ -29,34 +29,6 @@ const developer: OnboardingData = {
 	role: "developer",
 	goal: "ship-faster",
 	repositoryHost: "github",
-};
-
-// FINDING-28. `restore()` tells no plugin, and the analytics plugin takes
-// the step it finds in `onInit` for the wizard's initial step. After a
-// persistence plugin restored a later step, a reset therefore puts the
-// report back on that step, not on the first one, and the time spent on the
-// first step is booked to it.
-const reportMissesTheReset: KnownIssue = {
-	finding:
-		"FINDING-28: after a restored session the analytics report restarts on the restored step, not on the initial step",
-	observed: {
-		"fixture.currentStep": "goals",
-		"fixture.stepTimings": { goals: 0 },
-	},
-};
-const timeBookedToTheWrongStep: KnownIssue = {
-	finding:
-		"FINDING-28: after a restored session the analytics report restarts on the restored step, not on the initial step",
-	observed: {
-		"fixture.stepTimings": { goals: 3000, role: 0 },
-		"fixture.tracked": [
-			"view:goals",
-			"step-complete:goals:500",
-			"backtrack:goals>role",
-			"view:role",
-			"view:role",
-		],
-	},
 };
 
 const developerPath: OnboardingWalkthrough = {
@@ -902,7 +874,8 @@ const resumedSession: OnboardingWalkthrough = {
 			expect: {
 				step: "welcome",
 				data: initialOnboardingData,
-				// "The initial step's timer restarts."
+				// "The initial step's timer restarts": on the wizard's initial
+				// step, not on the step the session was restored on.
 				fixture: {
 					currentStep: "welcome",
 					startedAt: 4500,
@@ -911,7 +884,6 @@ const resumedSession: OnboardingWalkthrough = {
 					savedStep: null,
 				},
 			},
-			knownIssue: reportMissesTheReset,
 		},
 		elapse(3000),
 		{ do: "fill", data: { displayName: "Grace" } },
@@ -932,7 +904,89 @@ const resumedSession: OnboardingWalkthrough = {
 					],
 				},
 			},
-			knownIssue: timeBookedToTheWrongStep,
+		},
+	],
+};
+
+// The same session with the persistence plugin registered after the
+// analytics plugin. The analytics plugin starts on the initial step and is
+// then told of the restore (`onRestore`), so its report is the same as above.
+// What its callbacks and the logger received on the reload is not asserted:
+// they hear the initial step first and the restore after it, and under React
+// StrictMode, where the plugins are initialised twice on one wizard, the
+// second time on the restored step.
+const resumedSessionPersistenceLast: OnboardingWalkthrough = {
+	id: "resumed-session-persistence-last",
+	title:
+		"The resumed funnel with the persistence plugin registered last: the report still follows the wizard",
+	options: { resume: true, persistenceLast: true },
+	steps: [
+		{ do: "fill", data: { displayName: "Ada" } },
+		elapse(1000),
+		{
+			do: "next",
+			expect: { step: "role", fixture: { savedStep: "role" } },
+		},
+		{ do: "fill", data: { role: "developer" } },
+		elapse(1000),
+		{
+			do: "next",
+			expect: { step: "goals", fixture: { savedStep: "goals" } },
+		},
+		elapse(2000),
+		{
+			do: "remount",
+			expect: {
+				step: "goals",
+				data: { displayName: "Ada", role: "developer" },
+				fixture: {
+					dropOffs: ["goals:2000"],
+					currentStep: "goals",
+					startedAt: 4000,
+					stepTimings: { goals: 0 },
+					backtrackCount: 0,
+				},
+				history: ["welcome", "role", "goals"],
+			},
+		},
+		elapse(500),
+		{
+			do: "previous",
+			expect: {
+				step: "role",
+				fixture: {
+					currentStep: "role",
+					backtrackCount: 1,
+					backtracks: ["goals>role@4500"],
+					stepTimings: { goals: 500, role: 0 },
+				},
+			},
+		},
+		{
+			do: "reset",
+			expect: {
+				step: "welcome",
+				data: initialOnboardingData,
+				fixture: {
+					currentStep: "welcome",
+					startedAt: 4500,
+					stepTimings: { welcome: 0 },
+					backtrackCount: 0,
+					savedStep: null,
+				},
+			},
+		},
+		elapse(3000),
+		{ do: "fill", data: { displayName: "Grace" } },
+		{
+			do: "next",
+			expect: {
+				step: "role",
+				fixture: {
+					currentStep: "role",
+					stepTimings: { welcome: 3000, role: 0 },
+				},
+			},
 		},
 	],
 };
@@ -1030,6 +1084,7 @@ export const onboardingWalkthroughs: OnboardingWalkthrough[] = [
 	resetAndCancel,
 	reloadIsADropOff,
 	resumedSession,
+	resumedSessionPersistenceLast,
 	infoLevel,
 	warnLevel,
 ];

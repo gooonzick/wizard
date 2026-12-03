@@ -13,7 +13,10 @@ import type { OnboardingData, OnboardingOptions } from "./types";
  * The plugins of the funnel, in registration order:
  *
  * 1. the persistence plugin, when the funnel can be resumed. It comes first,
- *    so that a stored step is restored before the others look at the wizard;
+ *    so that a stored step is restored before the others look at the wizard
+ *    (with `persistenceLast` it comes last: the others are then told of the
+ *    restore with `onRestore`, and the analytics report follows it all the
+ *    same);
  * 2. a recorder of our own, the smallest plugin there is: one hook. A plugin
  *    object can be initialised more than once (React StrictMode builds two
  *    managers from it), so whatever a plugin collects has to start afresh in
@@ -75,12 +78,15 @@ export function createFunnelPlugins(
 		analytics,
 	];
 	if (options.resume) {
-		plugins.unshift(
-			createPersistencePlugin<OnboardingData>({
-				adapter: localStorageAdapter<OnboardingData>(PROGRESS_KEY, { storage }),
-				debounceMs: 0,
-			}),
-		);
+		const persistence = createPersistencePlugin<OnboardingData>({
+			adapter: localStorageAdapter<OnboardingData>(PROGRESS_KEY, { storage }),
+			debounceMs: 0,
+		});
+		if (options.persistenceLast) {
+			plugins.push(persistence);
+		} else {
+			plugins.unshift(persistence);
+		}
 	}
 	return plugins;
 }

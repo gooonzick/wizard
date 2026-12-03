@@ -108,12 +108,14 @@ describe("actions", () => {
 		expect(wizard.currentStepId).toBe("personal");
 
 		wizard.actions.restore(serialized);
-		// restore() emits synchronously and again from its fire-and-forget validate().
-		await flush();
-		await flush();
 
+		// One synchronous state change, and nothing after it: restore() runs no
+		// validator (FINDING-27).
 		expect(wizard.currentStepId).toBe("plan");
 		expect(wizard.data.name).toBe("ada");
+		expect(wizard.actions.serialize()).toEqual(serialized);
+		await flush();
+		expect(wizard.actions.serialize()).toEqual(serialized);
 	});
 
 	it("A8: restoring a malformed snapshot goes to onError, not an unhandled rejection", async () => {

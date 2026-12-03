@@ -514,8 +514,11 @@ class WizardMachine<T> {
   // Persistence
   serialize(): WizardSerializedState<T>;
   /**
-   * Like reset(), supersedes in-flight transitions, a pending cancel() and a
-   * pending initial-step onEnter, and frees the wizard at once.
+   * Puts the state back as serialized, validation state included (no validator
+   * runs; one onStateChange; serialize() afterwards returns it). Then tells every
+   * initialised plugin (onRestore). Like reset(), supersedes in-flight
+   * transitions, a pending cancel() and a pending initial-step onEnter, and frees
+   * the wizard at once.
    */
   restore(state: WizardSerializedState<T>): void;
 
@@ -770,7 +773,16 @@ if (savedState) {
 
 `restore()` validates that serialized step IDs still exist in the wizard
 definition. It emits one `onStateChange` event and does not replay step
-lifecycle hooks.
+lifecycle hooks. It puts the state back **as it was serialized, its validation
+state included**: `isValid` and `validationErrors` are the stored ones, no
+validator runs, and `serialize()` right afterwards returns what was restored. A
+step that was saved before the user tried to leave it comes back without
+messages; one that was refused comes back with its messages. A stale
+`isValid: true` lets nothing through: `goNext()`, `goTo()`, `submit()` and
+`canSubmit()` validate the step themselves. Call `validate()` after the restore
+when you want the restored data checked at once. After the state change every
+plugin whose `onInit` has run hears `onRestore(state)`. A lazy step that is
+restored before it was loaded is loaded then (`isLoadingStep`).
 
 The manual round-trip above stays supported, but the **recommended path is
 `createPersistencePlugin`** (see below): it restores on init, debounces auto-save, clears on
@@ -1214,6 +1226,14 @@ interface WizardPlugin<TData = unknown> {
   onComplete?(data: DeepReadonly<TData>): void | Promise<void>;
   onReset?(): void | Promise<void>;
   /**
+   * A serialized state was put back with restore(), whoever called it: a new session on
+   * state.currentStepId. A notification, after onStateChange; not sent to a plugin whose
+   * onInit has not been called yet (its onInit finds the restored state).
+   */
+  onRestore?(
+    state: DeepReadonly<WizardSerializedState<TData>>,
+  ): void | Promise<void>;
+  /**
    * Fired after a data mutation that changed ≥1 top-level field. Fire-and-forget; DeepReadonly
    * payloads; errors routed to onError phase "data". (WIZ-010) Once per change, in the order the
    * changes were made, with the data before and after that change.
@@ -1368,8 +1388,10 @@ A step's timer closes on `afterTransition` (or in `onComplete` for the terminal 
 `getReport()` folds the current step's still-open visit into `stepTimings` and
 `totalDuration`. A backtrack is any `previous` transition, or a `goTo` to a
 previously-visited step. `onDropOff` fires from `destroy()` only when the wizard never
-completed. Resetting the wizard restarts the analytics session in place and does not
-re-emit `onStepView`.
+completed. Resetting the wizard restarts the analytics session in place, on the wizard's initial step,
+and does not re-emit `onStepView`. A `restore()` (`onRestore`) restarts it on the restored step
+and emits `onStepView` for it, whichever of the analytics and the persistence plugin was
+registered first.
 
 ### `createPersistencePlugin`
 
@@ -1472,6 +1494,9 @@ interface PersistedWizardSnapshot<TData> {
 
 `load()` returns `null` when nothing is stored. A throw/rejection from any method is caught
 by the plugin and reported through `onRestoreError` / `onSaveError`; writes are never retried.
+A `load()` failure clears the stored record only when it is a `WizardRestoreError` (the record
+is corrupt, as a value that is not JSON is for the built-in adapters); any other failure keeps
+the record.
 The loaded value is treated as untrusted — the plugin validates the envelope and delegates
 deep validation to `machine.restore()`.
 
@@ -1523,7 +1548,8 @@ interface StorageLike {
 }
 ```
 
-`load()` throws `WizardRestoreError` when the stored string is not valid JSON; `save()`
+`load()` throws `WizardRestoreError` when the stored string is not valid JSON, and the plugin
+clears such a record; `save()`
 propagates a `setItem` failure (e.g. quota) so the plugin can report it via `onSaveError`.
 Namespace the key per wizard — ``localStorageAdapter(`wizard:${definition.id}`)`` — because
 two wizards sharing a key destroy each other's progress. Persisted data must be JSON-safe.

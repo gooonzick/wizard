@@ -19,9 +19,12 @@ export interface PersistedWizardSnapshot<TData> {
  * promise, so localStorage, IndexedDB and server adapters share one interface.
  *
  * Error contract:
- * - `load()` returns `null` when nothing is stored. It may throw/reject for a
- *   genuine failure (unreadable/corrupt payload) — the plugin catches it, reports
- *   `onRestoreError` and starts the wizard clean.
+ * - `load()` returns `null` when nothing is stored. It may throw/reject when it
+ *   cannot load. The plugin catches it, reports `onRestoreError` and starts the
+ *   wizard clean, and it **clears the record only when the error says the record
+ *   itself is corrupt**: a `WizardRestoreError` (what the built-in adapters throw
+ *   for a record that is not JSON). Any other error (offline, unauthorized, a
+ *   server error) says nothing about the record, and the record is kept.
  * - `save()` / `clear()` may throw/reject (quota, network) — the plugin catches and
  *   reports `onSaveError`. Writes are never retried.
  * - The returned value is treated as UNTRUSTED: the plugin re-validates the
@@ -116,7 +119,12 @@ export interface PersistencePluginConfig<TData> {
 	onRestored?(state: WizardSerializedState<TData>): void;
 	/** A snapshot was intentionally NOT applied. */
 	onRestoreSkipped?(reason: PersistenceSkipReason): void;
-	/** Load/parse/validate/restore failed. `raw` is the untrusted adapter value (may be undefined). */
+	/**
+	 * Load/parse/validate/restore failed. `raw` is the untrusted adapter value
+	 * (undefined when `load()` itself failed). The record is cleared when it is
+	 * known to be corrupt (a `WizardRestoreError`: not JSON, a malformed
+	 * envelope, a state `machine.restore()` refuses) and kept otherwise.
+	 */
 	onRestoreError?(error: Error, raw: unknown): void;
 	/** A save() or clear() failed. */
 	onSaveError?(error: Error): void;
@@ -378,6 +386,20 @@ export function createPersistencePlugin<TData>(
 			warnedSave = true;
 			console.warn(`[wizard:persistence] save failed: ${e.message}`);
 		}
+	}
+
+	/**
+	 * Whether a failure of the load says that the stored record itself is
+	 * unusable (FINDING-26). Only then is it cleared: an adapter that cannot
+	 * reach its server, or is not allowed to, keeps the draft it could not
+	 * load. By name as well, for an adapter built against another copy of
+	 * the library.
+	 */
+	function isCorrupt(err: unknown): boolean {
+		return (
+			err instanceof WizardRestoreError ||
+			(err instanceof Error && err.name === "WizardRestoreError")
+		);
 	}
 
 	function skip(session: Session, reason: PersistenceSkipReason): void {
@@ -720,6 +742,11 @@ export function createPersistencePlugin<TData>(
 		if (session !== current) return;
 		session.restorePending = false;
 		settleOnce(session, { status: "failed", error: toError(err) });
+		if (isCorrupt(err)) {
+			// Bytes that will never load: gone, so that they do not fail every
+			// page load (unless a write was scheduled since the load began).
+			discardLoaded(session);
+		}
 		if (session.pendingOp !== null) void drain(session);
 	}
 
@@ -827,7 +854,9 @@ export function createPersistencePlugin<TData>(
 			settleOnce(session, { status: "restored", state: env.state });
 		} catch (err) {
 			reportRestoreError(err, raw);
-			discardLoaded(session); // drop the poison record
+			if (isCorrupt(err)) {
+				discardLoaded(session); // drop the poison record
+			}
 			settleOnce(session, { status: "failed", error: toError(err) });
 		} finally {
 			if (session.pendingOp !== null) void drain(session); // release suppressed writes
@@ -951,6 +980,13 @@ export function createPersistencePlugin<TData>(
 			} else {
 				schedule(session, "save", true);
 			}
+		},
+
+		onRestore(): void {
+			// The wizard was put somewhere: by this plugin's own load (which is
+			// then over), or by the application while the load is still out. A
+			// late load must not overwrite that restore ("stale").
+			sessionOfHook().movedOn = true;
 		},
 
 		onReset(): void {

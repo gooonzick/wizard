@@ -643,5 +643,46 @@ describe("useWizard hook integration", () => {
 				expect(result.current.state.data.name).toBe("John");
 			});
 		});
+
+		it("restores the validation state as serialized and validates nothing (FINDING-27)", async () => {
+			const definition = createTestDefinition();
+			const { result } = renderHook(() =>
+				useWizard({
+					definition,
+					initialData: { name: "", email: "" },
+				}),
+			);
+			await act(async () => {
+				result.current.actions.updateField("name", "John");
+				await result.current.navigation.goNext();
+			});
+			// Just arrived on step2: its email is empty and nobody pressed Next.
+			const serialized = result.current.actions.serialize();
+			expect(serialized).toMatchObject({
+				currentStepId: "step2",
+				isValid: true,
+			});
+			await act(async () => {
+				result.current.actions.reset();
+			});
+
+			await act(async () => {
+				result.current.actions.restore(serialized);
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+
+			expect(result.current.state.currentStepId).toBe("step2");
+			expect(result.current.validation.isValid).toBe(true);
+			expect(result.current.validation.validationErrors).toBeUndefined();
+			expect(result.current.actions.serialize()).toEqual(serialized);
+
+			// Next validates the step itself.
+			await act(async () => {
+				await expect(result.current.navigation.goNext()).resolves.toBe(false);
+			});
+			expect(result.current.validation.validationErrors).toEqual({
+				email: "Email is required",
+			});
+		});
 	});
 });

@@ -12,7 +12,7 @@ outline: [2, 3]
 
 A catalog of 24 wizards. Each one is written once, without a framework: a wizard definition, the form fields of every step and a set of walkthroughs. A walkthrough is a scripted user session with the state that is expected after every action, so the walkthroughs of a scenario read as a description of what its wizard does.
 
-The walkthroughs are run as tests. All 298 run headless on a `WizardMachine`, and 294 of them also run through a generic form renderer in each example app: React (with and without StrictMode), Vue, Svelte (runes and stores) and Solid. Those runs are in jsdom, not in a browser. The pages of this section are generated from the registry the tests read, so the steps, transitions and walkthroughs they list are the ones in the code.
+The walkthroughs are run as tests. All 299 run headless on a `WizardMachine`, and 295 of them also run through a generic form renderer in each example app: React (with and without StrictMode), Vue, Svelte (runes and stores) and Solid. Those runs are in jsdom, not in a browser. The pages of this section are generated from the registry the tests read, so the steps, transitions and walkthroughs they list are the ones in the code.
 
 ## Run the examples
 
@@ -147,7 +147,7 @@ A rental listing whose draft lives behind an API: a custom asynchronous persiste
 
 An onboarding with a role-specific step, measured from outside: the analytics plugin times every step, counts the ways back and reports who left, and the logging plugin writes down every hook.
 
-8 steps, 11 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `StepBuilder.nextWhen`, `StepBuilder.enabled`, `StepBuilder.required`, `createValidator`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardContext`, `WizardPlugin`, `WizardPlugin.onInit`, `WizardPlugin.beforeTransition`, `WizardPlugin.afterTransition`, `createLoggingPlugin`, `createAnalyticsPlugin`, `AnalyticsPluginConfig.onStepView`, `AnalyticsPluginConfig.onStepComplete`, `AnalyticsPluginConfig.onBacktrack`, `AnalyticsPluginConfig.onDropOff`, `AnalyticsPluginConfig.onWizardComplete`, `AnalyticsPluginConfig.now`, `AnalyticsPlugin.getReport`, `createPersistencePlugin`, `localStorageAdapter`, `StorageLike`, `PersistencePluginConfig.debounceMs`.
+8 steps, 12 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `StepBuilder.nextWhen`, `StepBuilder.enabled`, `StepBuilder.required`, `createValidator`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardContext`, `WizardPlugin`, `WizardPlugin.onInit`, `WizardPlugin.beforeTransition`, `WizardPlugin.afterTransition`, `createLoggingPlugin`, `createAnalyticsPlugin`, `AnalyticsPluginConfig.onStepView`, `AnalyticsPluginConfig.onStepComplete`, `AnalyticsPluginConfig.onBacktrack`, `AnalyticsPluginConfig.onDropOff`, `AnalyticsPluginConfig.onWizardComplete`, `AnalyticsPluginConfig.now`, `AnalyticsPlugin.getReport`, `createPersistencePlugin`, `localStorageAdapter`, `StorageLike`, `PersistencePluginConfig.debounceMs`.
 
 ### [Paywalled step](/examples/paywall-step)
 

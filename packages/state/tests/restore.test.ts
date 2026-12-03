@@ -57,7 +57,7 @@ describe("WizardStateManager.runRestore", () => {
 		const serialized = await serializedOnStep2();
 
 		await mgr.runRestore(serialized);
-		await settle(); // allow the fire-and-forget re-validate to settle
+		await settle();
 
 		expect(mgr.getSnapshot().currentStepId).toBe("step2");
 		expect(mgr.getStateSnapshot().currentStepId).toBe("step2");
@@ -165,8 +165,72 @@ describe("WizardStateManager.runRestore", () => {
 		listener.mockClear(); // ignore the restore-time notifications
 
 		await mgr.destroy();
-		await settle(); // let the async re-validate resolve post-destroy
+		await settle(); // nothing of the restore arrives after destroy
 
 		expect(listener).not.toHaveBeenCalled();
+	});
+});
+
+// FINDING-27 (decision 9): the validation slice after a restore is the one
+// that was serialized, published once; no validator runs behind it.
+describe("WizardStateManager.runRestore and the validation slice (FINDING-27)", () => {
+	const validate = vi.fn((data: D) =>
+		data.name
+			? { valid: true }
+			: { valid: false, errors: { name: "required" } },
+	);
+	const validated: WizardDefinition<D> = createLinearWizard<D>({
+		id: "restore-validation",
+		steps: [{ id: "step1", validate }, { id: "step2" }],
+	});
+
+	it("publishes the serialized validation state once, and runs no validator", async () => {
+		const { manager: mgr, machine } = createWiredManager<D>(validated, {
+			name: "a",
+		});
+		await settle();
+		validate.mockClear();
+		const listener = vi.fn();
+		mgr.subscribe(listener, "validation");
+		// Saved on a step whose data the validator refuses, before anybody
+		// tried to leave it: valid, no errors.
+		const serialized: WizardSerializedState<D> = {
+			...machine.serialize(),
+			data: { name: "" },
+		};
+
+		await mgr.runRestore(serialized);
+		await settle();
+
+		expect(listener).toHaveBeenCalledTimes(1);
+		expect(mgr.getValidationSnapshot()).toMatchObject({
+			isValid: true,
+			validationErrors: undefined,
+		});
+		expect(validate).not.toHaveBeenCalled();
+		expect(machine.serialize()).toEqual(serialized);
+	});
+
+	it("publishes serialized errors as they are", async () => {
+		const { manager: mgr, machine } = createWiredManager<D>(validated, {
+			name: "a",
+		});
+		await settle();
+		validate.mockClear();
+
+		await mgr.runRestore({
+			...machine.serialize(),
+			data: { name: "" },
+			isValid: false,
+			validationErrors: { name: "required" },
+			stepStatuses: { step1: "error", step2: "pristine" },
+		});
+		await settle();
+
+		expect(mgr.getValidationSnapshot()).toMatchObject({
+			isValid: false,
+			validationErrors: { name: "required" },
+		});
+		expect(validate).not.toHaveBeenCalled();
 	});
 });

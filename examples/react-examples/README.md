@@ -52,10 +52,11 @@ How an example is laid out:
 as props for a control), `useNavigationFocus` (the focus goes to the step heading after a
 move and to the first invalid field after a refusal), the stepper and the navigation bar.
 
-Some of the code is there because of a known library defect. Each such place has a one-line
-comment that starts with the id of its entry in
+Code that is only there because of a known library defect gets a one-line comment that
+starts with the id of its entry in
 [`docs/superpowers/plans/2026-12-02-example-scenarios-findings.md`](../../docs/superpowers/plans/2026-12-02-example-scenarios-findings.md),
-for example `// FINDING-27: …`, so it can be found and removed when the library is fixed:
+for example `// FINDING-<n>: …`, so it can be found and removed when the library is fixed.
+The workarounds the showcase had are gone with their fixes; this finds any new one:
 
 ```sh
 grep -rn "FINDING-" examples/react-examples/src/showcase

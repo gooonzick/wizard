@@ -13,7 +13,7 @@ An onboarding with a role-specific step, measured from outside: the analytics pl
 
 | Group | Steps | Walkthroughs | Source |
 | --- | --- | --- | --- |
-| [State and plugins](/examples/#state-and-plugins) | 8 | 11 | [`examples/scenarios/src/scenarios/state/onboarding-funnel`](https://github.com/gooonzick/wizardkit/tree/main/examples/scenarios/src/scenarios/state/onboarding-funnel) |
+| [State and plugins](/examples/#state-and-plugins) | 8 | 12 | [`examples/scenarios/src/scenarios/state/onboarding-funnel`](https://github.com/gooonzick/wizardkit/tree/main/examples/scenarios/src/scenarios/state/onboarding-funnel) |
 
 ## Features
 
@@ -58,6 +58,7 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | Reset and Cancel start the report over; neither is a drop-off | `reset-and-cancel-restart-the-session` |
 | Leaving the page reports where the visitor was and for how long | `reload-is-a-drop-off` |
 | A funnel that is resumed after a reload, and what the report makes of it | `resumed-session` |
+| The resumed funnel with the persistence plugin registered last: the report still follows the wizard | `resumed-session-persistence-last` |
 | Level "info": the same lines through logger.log | `log-level-info` |
 | Level "warn": only errors are logged, and the analytics do not care | `log-level-warn` |
 

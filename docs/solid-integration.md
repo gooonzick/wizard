@@ -201,16 +201,12 @@ You destructured the wizard (`const { canGoNext } = wizard`) or read a getter ou
 
 Either it was created without an owner (module scope, a shared store) or inside a `createRoot` callback that takes **no** parameter — Solid treats that as an unowned root whose cleanups never run. Call `await wizard.destroy()` yourself in both cases; see [Lifecycle](#lifecycle).
 
-### After `restore()` my test still sees the old step
+### After `restore()` my test sees the step, but not its loaded implementation
 
-`restore()` writes the restored state synchronously and then fires a fire-and-forget `validate()`, which lands one microtask later. Await two flushes before asserting:
+`restore()` writes the restored state synchronously, with one state change, and runs no validator: the getters show the restored step, data and validation state right after the call. Only a lazy step that is restored before it was loaded needs a wait: its implementation is loaded afterwards (`isLoadingStep` is `true` until then).
 
 ```ts
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 wizard.actions.restore(snapshot);
-await flush();
-await flush();
 expect(wizard.currentStepId).toBe("summary");
 ```
 

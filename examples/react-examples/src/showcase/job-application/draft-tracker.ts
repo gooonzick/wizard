@@ -149,13 +149,8 @@ export function createDraftTracker(backing: () => StorageLike): DraftTracker {
 					if (outcome === "restored") {
 						update({ restored: true });
 					} else if (outcome.startsWith("failed:")) {
-						// FINDING-26: a record that is not JSON is reported and left
-						// where it is, to fail again on every page load. Remove it.
-						try {
-							backing().removeItem(DRAFT_KEY);
-						} catch {
-							// A storage that cannot be written to keeps its record.
-						}
+						// A record that could not be read (not JSON, not a draft of
+						// this wizard): the plugin reports it and clears it.
 						update({ status: { kind: "unreadable" } });
 					}
 				},

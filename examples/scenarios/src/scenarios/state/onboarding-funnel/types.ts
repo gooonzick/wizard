@@ -37,4 +37,10 @@ export interface OnboardingOptions extends ScenarioCreateOptions {
 	 * the fixture's storage and restores it after a reload.
 	 */
 	resume?: boolean;
+	/**
+	 * With `resume`: register the persistence plugin after the others
+	 * instead of before them, so that the analytics plugin is initialised on
+	 * the initial step and learns of the restore afterwards.
+	 */
+	persistenceLast?: boolean;
 }

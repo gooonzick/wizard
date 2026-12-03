@@ -58,7 +58,8 @@ export function SignupForm() {
 
 ## What the plugin does
 
-- **Restores on creation.** With `localStorage` the saved state is applied before the first render, so the user lands on the step they left, with their data and history. Back still works after a restore.
+- **Restores on creation.** With `localStorage` the saved state is applied before the first render, so the user lands on the step they left, with their data and history. Back still works after a restore. The step's validation state comes back as it was: a step the user had only arrived on shows no "required" messages, and one they had been refused on shows its messages again. Nothing is validated until the user tries to leave the step.
+- **Survives a broken record.** A saved value that is not JSON (a write cut off by a crash) is reported to `onRestoreError` and removed, and the wizard starts clean, so it does not fail on every page load. A custom adapter whose `load()` fails for another reason (the server cannot be reached) keeps the saved draft.
 - **Saves automatically.** Changes to the wizard's data are saved after a debounce (300 ms by default), and every step change is saved right away.
 - **Cleans up.** The saved record is removed when the wizard completes and when you call `actions.reset()`.
 - **Expires.** `maxAgeMs` discards a saved record older than the given age. Without it a record never expires.

@@ -16,7 +16,6 @@ import type {
 	DraftSeed,
 	JobApplicationOptions,
 } from "../src/scenarios/state/job-application/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated tests of the scenario "job-application": the parts of the
 // persistence plugin that the generic runner has no control for. A runner
@@ -145,9 +144,10 @@ describe("job-application: PersistencePlugin.ready", () => {
 		expect(machine.snapshot.currentStepId).toBe("personal");
 	});
 
-	// FINDING-26: the plugin guide says a corrupt record "is cleared so it
-	// cannot re-fail on every mount". One that is not JSON stays.
-	it("FINDING-26: a record that is not JSON is still stored after the load that failed on it", async () => {
+	// FINDING-26 (fixed): the built-in adapter signals a record that is not
+	// JSON as corrupt, and the plugin clears it after the load that failed on
+	// it, so that it "cannot re-fail on every mount".
+	it("clears a record that is not JSON after the load that failed on it (FINDING-26)", async () => {
 		const fixture = createJobApplicationFixture({ seed: "not-json" });
 		expect(fixture.storages.local.keys()).toEqual([DRAFT_KEY]);
 		const { plugin } = openPage({ seed: "not-json" }, fixture);
@@ -155,32 +155,24 @@ describe("job-application: PersistencePlugin.ready", () => {
 		const outcome = await plugin.ready;
 		await tick();
 
-		// The load failed on the record, as it should.
+		// The load failed on the record, and the record is gone.
 		expect(outcome.status).toBe("failed");
-		expectKnownMismatch(
-			"FINDING-26: a stored record that is not JSON is never cleared",
-			{
-				expected: [],
-				observed: [DRAFT_KEY],
-				actual: fixture.storages.local.keys(),
-			},
-		);
+		expect(fixture.storages.local.keys()).toEqual([]);
 	});
 
-	it("fails again on every page load while the record stays (FINDING-26)", async () => {
+	it("fails once: the next page loads find nothing (FINDING-26)", async () => {
 		const fixture = createJobApplicationFixture({ seed: "not-json" });
 		for (let load = 0; load < 3; load += 1) {
 			const { plugin, machine } = openPage({ seed: "not-json" }, fixture);
-			expect((await plugin.ready).status).toBe("failed");
+			await plugin.ready;
+			await tick();
 			await machine.destroy();
 		}
-		expect(fixture.pageLoads.map((page) => page.outcome)).toEqual(
-			Array.from(
-				{ length: 3 },
-				() =>
-					`failed:Stored wizard snapshot at "${DRAFT_KEY}" is not valid JSON`,
-			),
-		);
+		expect(fixture.pageLoads.map((page) => page.outcome)).toEqual([
+			`failed:Stored wizard snapshot at "${DRAFT_KEY}" is not valid JSON`,
+			"skipped:empty",
+			"skipped:empty",
+		]);
 	});
 
 	it("keeps the outcome of the restore attempt after the machine is destroyed", async () => {

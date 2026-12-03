@@ -56,6 +56,9 @@ export function createLoggingPlugin<TData>(config?: {
 		onReset(): void {
 			verbose("[wizard:logging] reset");
 		},
+		onRestore(state): void {
+			verbose(`[wizard:logging] restore @ step "${state.currentStepId}"`);
+		},
 		onError(error: WizardError | Error, ctx: ErrorContext<TData>): void {
 			// Errors are always surfaced at warn level.
 			logger.warn(

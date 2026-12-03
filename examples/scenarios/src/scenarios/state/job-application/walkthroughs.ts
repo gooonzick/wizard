@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import { BLOCKED_ERROR, DRAFT_KEY, QUOTA_ERROR } from "./draft-storage";
 import {
 	initialJobApplicationData,
@@ -34,28 +34,6 @@ const application: JobApplicationData = {
 	resumeUrl,
 	coverLetter: "",
 	confirmAccuracy: true,
-};
-
-// FINDING-26. The plugin guide promises that a corrupt record "is cleared so
-// it cannot re-fail on every mount". A record that is not JSON is reported
-// and left where it is.
-const corruptRecordKept: KnownIssue = {
-	finding:
-		"FINDING-26: the persistence plugin does not clear a record its adapter could not parse",
-	observed: { "fixture.localKeys": [DRAFT_KEY] },
-};
-
-// FINDING-27. `restore()` validates the restored step and publishes what it
-// finds. A reload therefore shows the errors of a step the user has only
-// just arrived on, although the stored snapshot says `isValid: true` and
-// holds no errors.
-const restoreShowsErrors: KnownIssue = {
-	finding:
-		"FINDING-27: restore() validates the restored step and shows its errors",
-	observed: {
-		isValid: false,
-		errors: ["currentTitle", "yearsOfExperience"],
-	},
 };
 
 const happyPath: JobApplicationWalkthrough = {
@@ -225,14 +203,14 @@ const reloadMidFlow: JobApplicationWalkthrough = {
 					"salaryExpectation",
 				],
 				banner: null,
-				// As before the reload: nobody pressed Next on this step.
+				// As before the reload: nobody pressed Next on this step, and a
+				// restore puts the validation state back as it was saved.
 				isValid: true,
 				errors: [],
 				fixture: { restore: "restored", savedStep: "experience" },
 				history: ["personal", "experience"],
 				visited: ["personal", "experience"],
 			},
-			knownIssue: restoreShowsErrors,
 		},
 		{
 			// With a debounce of 0 a keystroke is saved in the next microtask.
@@ -573,12 +551,26 @@ const corruptDraft: JobApplicationWalkthrough = {
 	id: "corrupt-draft",
 	title: "A record that is not JSON is reported and cleared",
 	options: { seed: "not-json" },
+	// The adapter signals a record that is not JSON as corrupt, and the
+	// plugin clears it, as it clears a draft that is not a snapshot.
 	steps: (() => {
 		const [first, ...rest] = refusedDraft(
 			`failed:Stored wizard snapshot at "${DRAFT_KEY}" is not valid JSON`,
 			[],
 		);
-		return [{ ...first, knownIssue: corruptRecordKept }, ...rest];
+		return [
+			first,
+			{
+				// The next page load finds nothing, instead of failing again.
+				do: "remount",
+				expect: {
+					step: "personal",
+					banner: null,
+					fixture: { restore: "skipped:empty", localKeys: [] },
+				},
+			},
+			...rest,
+		];
 	})(),
 };
 

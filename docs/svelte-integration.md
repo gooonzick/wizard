@@ -494,11 +494,11 @@ expect(get(wizard).canGoNext).toBe(true);
 `machine.updateField` short-circuits when `Object.is(prev[field], value)`. No state change,
 no `onDataChange`, no emission. A `field()` store's `set` therefore does not always emit.
 
-### `restore()` emits twice
+### `restore()` emits once
 
-The machine writes the restored state synchronously and then fires a fire-and-forget
-`validate()`, producing a second, asynchronous emission. Never assume one emission per
-restore.
+The machine writes the restored state synchronously, its validation state included, and
+runs no validator afterwards: one emission per restore. Only a lazy step that is restored
+before it was loaded emits again, when `isLoadingStep` turns on and off for its load.
 
 ### `$` auto-subscription only works at the top level of `<script>`
 

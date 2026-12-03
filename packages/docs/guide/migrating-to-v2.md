@@ -1,11 +1,11 @@
 ---
 title: Migrating to 2.0
-description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well. A navigation says what became of it, a target that fails to enter is taken back, and a completed wizard refuses Back.
+description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well. A navigation says what became of it, a target that fails to enter is taken back, and a completed wizard refuses Back. A restore puts the state back as it was saved and tells the plugins, and only a corrupt stored draft is cleared.
 ---
 
 # Migrating to 2.0
 
-WizardKit 2.0 changes six things:
+WizardKit 2.0 changes seven things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
 - In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something, also when one of your own callbacks calls them while the wizard is calling it. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
@@ -13,6 +13,7 @@ WizardKit 2.0 changes six things:
 - In every package, a guard or a resolver that fails while the wizard only describes its state is reported once and never as an unhandled rejection, guard combinators stay synchronous, a completed wizard reports 100% with its closed steps skipped, and `validateAll({ updateStatuses: true })` takes its marks off again. See [Guards, progress and step statuses](#guards-progress-and-step-statuses).
 - In every package, a plugin object serves one wizard at a time and is torn down before the next wizard gets it, a wizard that replaces another one starts from the draft its predecessor had not saved yet, listeners, field watchers and plugins hear data changes in the order they were made, and a plugin hook that fails late is not reported against a session it does not belong to. See [Plugins and data notifications](#plugins-and-data-notifications).
 - In every package, the machine's navigation methods resolve what became of the move, so a binding resolves `false` for a move that was vetoed, superseded or dropped; a move whose target fails to enter is taken back; Back is refused on a completed wizard; and a binding's navigation flags no longer wait for a step the wizard has left. See [Navigation outcome and availability](#navigation-outcome-and-availability).
+- In every package, `restore()` puts the validation state back as it was serialized instead of validating the restored step, plugins hear of a restore through a new `onRestore` hook (the analytics report follows a resumed session), and the persistence plugin clears a stored draft after a failed load only when the record is corrupt. See [Restore and persistence](#restore-and-persistence).
 
 ## What changed
 
@@ -612,3 +613,30 @@ In 2.0 every change starts a computation and the latest one wins; an answer for 
 
 **What to change:** nothing, unless a test counted navigation notifications: while a resolver is slow, the slice can now change twice (the answers that are in, then the resolver's). A resolver or a guard is asked once per change of the data, also while an older question is still waiting.
 
+## Restore and persistence
+
+These changes are in `@wizardkit/core` and reach every binding through `actions.restore()` and the persistence plugin.
+
+### `restore()` puts the validation state back as it was serialized
+
+In 1.x `restore()` wrote the serialized state and then validated the restored step on its own, a moment later: a second `onStateChange`, and the "required" messages of a step the user had only just arrived on. `isValid` and `validationErrors` of the snapshot were overwritten, so `serialize()` after a `restore()` did not return what was restored.
+
+In 2.0 `restore()` runs no validator. `isValid`, `validationErrors` and the step statuses come back as they were serialized, the restore emits exactly one `onStateChange`, and `serialize()` → `restore()` → `serialize()` is a round trip. A stale `isValid: true` on data that is not valid lets nothing through: `goNext()`, `goTo()`, `submit()` and `canSubmit()` validate the step themselves before they act. A lazy step that is restored before it was loaded is still loaded right away (`isLoadingStep` turns on), without being validated.
+
+**What to change:** if you relied on the errors of the restored step being shown after a reload, call `validate()` (`actions.validate()` in a binding) after the restore. If you hid the messages of a restored step until the user pressed Next, you can drop that: they are the ones that were on screen when the draft was saved. A test that waited for the second state change of a restore no longer needs to.
+
+### Plugins are told about a restore
+
+`WizardPlugin` has a new optional hook, `onRestore(state)`. It is called after the `onStateChange` of every `restore()`, whoever called it (the persistence plugin, `actions.restore()`, your code), with the state as the wizard holds it now. It is a notification like `onReset`: every plugin synchronously in registration order, a failure reported with phase `"lifecycle"`, nothing delivered once a listener has ended the session. A plugin whose `onInit` has not been called yet is not told: that happens when an earlier plugin restores from its own `onInit` (the persistence plugin over a synchronous adapter), and the plugin's `onInit` then finds the restored state.
+
+`createAnalyticsPlugin` uses it: a restore starts its session afresh on the restored step (with `onStepView` for it), whichever of the persistence and the analytics plugin is registered first, and `reset()` restarts it on the wizard's initial step, also after a restored session. In 1.x the report stayed on the initial step when the analytics plugin was registered first, and went back to the restored step after a reset when it was registered second, booking the time to the wrong step either way. `createLoggingPlugin` logs `restore @ step "<id>"`. A persistence plugin whose asynchronous load is still out when the application restores a state of its own drops that late load (`"stale"`).
+
+**What to change:** nothing, unless you counted on the analytics report of a resumed session: `startedAt` and `stepTimings` now start at the restore. You no longer need to register the persistence plugin before the analytics plugin for the report to be right.
+
+### A failed load clears the stored draft only when the record is corrupt
+
+In 1.x a record that the built-in adapters could not parse (a write cut off by a crash) was reported and left in the storage, to fail again on every page load until the first save of a new wizard overwrote it.
+
+In 2.0 the persistence plugin clears the stored record after a failed load **only when the failure says the record is corrupt**: a `WizardRestoreError`, which the built-in adapters throw for a value that is not JSON, and which the plugin raises itself for a malformed envelope or a state `restore()` refuses. Any other failure of `load()` (a server that cannot be reached, a refused request, an exception of your own adapter) keeps the record: the draft is there for the next page load. As before, nothing is cleared when a write of the record was scheduled while the load was out.
+
+**What to change:** a custom adapter whose stored value can be corrupt should throw (or reject with) a `WizardRestoreError` for it, so that the plugin clears it; anything else it throws keeps the record. If your application removed an unreadable record itself in `onRestoreError`, it can stop doing so for the built-in adapters.

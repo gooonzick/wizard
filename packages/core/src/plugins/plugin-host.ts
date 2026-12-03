@@ -1,5 +1,6 @@
 import type { WizardError } from "../errors";
 import { WizardConfigurationError } from "../errors";
+import type { WizardSerializedState } from "../machine/wizard-machine";
 import type { StepId } from "../types/base";
 import type {
 	DeepReadonly,
@@ -20,7 +21,7 @@ export interface PluginHookOrigin<TData> {
 
 /** Reports an isolated hook throw back to the machine (which routes to onError).
  * The optional `phase` lets callers override the default "transition" phase used
- * by `handleError`. Lifecycle hooks (onComplete, onReset, destroy, onInit)
+ * by `handleError`. Lifecycle hooks (onComplete, onReset, onRestore, destroy, onInit)
  * pass "lifecycle"; transition hooks leave it undefined (defaults to "transition").
  * `origin` is the step and the data the hook was called on, for the hooks
  * nobody awaits; without it the report describes the wizard as it is.
@@ -106,6 +107,13 @@ export class PluginHost<TData> {
 	 * longer belongs to it.
 	 */
 	private registrations = new Map<WizardPlugin<TData>, object>();
+	/**
+	 * The registrations whose life has begun: `dispatchInit()` has reached
+	 * them (their `onInit` was called, or they have none). Between `addAll()`
+	 * and that call a plugin is registered but not yet initialised, and an
+	 * earlier plugin's `onInit` may change the wizard meanwhile.
+	 */
+	private begun = new WeakSet<object>();
 	private destroyed = false;
 
 	constructor(
@@ -264,6 +272,10 @@ export class PluginHost<TData> {
 			if (!this.isLive(plugin)) {
 				continue;
 			}
+			const registration = this.registrations.get(plugin);
+			if (registration) {
+				this.begun.add(registration);
+			}
 			const failure = this.initialise(plugin, view);
 			if (failure) {
 				failures.push(failure);
@@ -406,6 +418,32 @@ export class PluginHost<TData> {
 	dispatchReset(isSuperseded?: () => boolean): Promise<void> {
 		return this.notifyAll(
 			(plugin) => plugin.onReset?.(),
+			"lifecycle",
+			this.describe?.(),
+			isSuperseded,
+		);
+	}
+
+	/**
+	 * Isolated onRestore dispatch, every plugin called synchronously in
+	 * registration order (see the class comment), like `dispatchReset`. A
+	 * plugin whose life has not begun yet (`dispatchInit()` has not reached
+	 * it: an earlier plugin restores from its own `onInit`) is not told: its
+	 * `onInit` finds the restored state on the machine. Once `isSuperseded`
+	 * says that the session the restore began is over, no further plugin is
+	 * told, and a failure that arrives after that is not reported.
+	 */
+	dispatchRestore(
+		state: DeepReadonly<WizardSerializedState<TData>>,
+		isSuperseded?: () => boolean,
+	): Promise<void> {
+		return this.notifyAll(
+			(plugin) => {
+				const registration = this.registrations.get(plugin);
+				if (registration && this.begun.has(registration)) {
+					return plugin.onRestore?.(state);
+				}
+			},
 			"lifecycle",
 			this.describe?.(),
 			isSuperseded,

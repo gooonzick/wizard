@@ -241,10 +241,11 @@ store emission. Do not assume `field.set(v)` always emits.
 
 A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the completion handler has been called (the user types during a slow check), the wizard drops the move: nothing further runs, nothing is reported, and it stays on its step. Lock a step's inputs while `isNavigating` or `isSubmitting` is on. A validator that throws shows as `isValid: false` with `validationErrors` set to `{ general: "Validation error occurred" }`, next to the error `onError` receives. See [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
 
-### `restore()` emits twice
+### `restore()` emits once
 
-The machine writes the restored state synchronously and then fires a fire-and-forget
-`validate()`, producing a second, asynchronous emission.
+The machine writes the restored state synchronously, its validation state included, and
+runs no validator afterwards: one emission per restore. Only a lazy step that is restored
+before it was loaded emits again, when `isLoadingStep` turns on and off for its load.
 
 ### Lifetime is not tied to subscribers
 

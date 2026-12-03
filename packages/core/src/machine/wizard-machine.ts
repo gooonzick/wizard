@@ -1024,6 +1024,18 @@ export class WizardMachine<T extends WizardData> {
 	/**
 	 * Restores a previously serialized wizard runtime state.
 	 *
+	 * The state comes back as it was serialized, its validation state
+	 * (`isValid`, `validationErrors`) included: no validator runs, and the
+	 * restore emits exactly one `onStateChange`. `serialize()` right after
+	 * returns what was restored (a round trip; the current step is added to
+	 * `visitedSteps` when a payload lacks it). Call `validate()` afterwards to
+	 * have the restored step checked against its data; a navigation and
+	 * `submit()` validate the step themselves, whatever `isValid` says. No
+	 * step hook (`onEnter`, `onLeave`) is replayed. Every plugin whose `onInit`
+	 * has been called is told with `onRestore` after the state change. A lazy
+	 * step that is restored before it was loaded is loaded then (it flips
+	 * `isLoadingStep`, which is a state change of its own).
+	 *
 	 * Like `reset()`, a successful restore SUPERSEDES any in-flight async work:
 	 * it bumps the abort generation, so a pending transition (e.g. `goNext()`
 	 * awaiting `onLeave`), a pending `validate()`, and the constructor's /
@@ -1049,7 +1061,9 @@ export class WizardMachine<T extends WizardData> {
 		// Supersede in-flight transitions / initial-step entry (mirrors reset())
 		// and drop their lock.
 		this.supersedeOperations();
+		// The session this restore begins. Each announcement below is user code.
 		const gen = this.generation;
+		const over = () => this.generation !== gen;
 
 		// WIZ-013: loads of the superseded generation no longer drive the flag.
 		this.loadingStep = false;
@@ -1080,19 +1094,47 @@ export class WizardMachine<T extends WizardData> {
 			stepStatuses: this.normalizeRestoredStepStatuses(serializedState),
 		};
 
+		// The validation state comes back as it was serialized: no validator
+		// runs here, and this is the one state change of the restore
+		// (FINDING-27, which reverses "FIX 11"). A stale `isValid: true` on
+		// data that is not valid lets nothing through: every navigation,
+		// `submit()` and `canSubmit()` validates the step itself before it acts,
+		// whatever `isValid` says. An application that wants the verdict for
+		// the restored data on screen calls `validate()` after the restore.
 		this.notifyStateChange();
 		// A listener that reset, restored again or destroyed from that state
-		// change took the wizard over: this restore validates nothing.
-		if (this.generation !== gen) {
+		// change took the wizard over: nothing more of this restore is
+		// announced.
+		if (over()) {
 			return;
 		}
-
-		// FIX 11: re-validate the restored current step so a stale isValid:true on
-		// actually-invalid data is corrected (fire-and-forget; emits onStateChange).
-		// FIX M-b: validate() calls checkAborted() outside its try, so an aborted
-		// signal makes it return a rejected promise; without a `.catch` this
-		// fire-and-forget call would surface as an unhandled rejection.
-		void this.validate().catch(() => {});
+		// Tell the plugins (FINDING-28): a restore begins a session, as a reset
+		// does, and a plugin that follows the wizard (the analytics plugin)
+		// has to know where it stands now.
+		void this.pluginHost.dispatchRestore(
+			this.serialize() as unknown as DeepReadonly<WizardSerializedState<T>>,
+			over,
+		);
+		if (over()) {
+			return;
+		}
+		// A lazy step restored before its implementation was loaded is loaded
+		// now, in the foreground (`isLoadingStep`, a failure reported once with
+		// phase "load"), as the initial step is after a reset. The validation
+		// this restore no longer runs used to start that load; nothing else
+		// would until the user leaves the step. The step is not entered.
+		const restoredStepId = this.state.currentStepId;
+		if (this.needsLoad(restoredStepId)) {
+			void this.prepareSteps(
+				[restoredStepId],
+				[],
+				() =>
+					over() ||
+					this.isDestroyed ||
+					this.state.currentStepId !== restoredStepId,
+				false,
+			);
+		}
 	}
 
 	/**

@@ -456,7 +456,7 @@ describe("WIZ-013 lazy steps — navigation", () => {
 		);
 		await flush();
 		machine.restore(documentsSnapshot);
-		await flush(); // restore's validate() load fails and is reported
+		await flush(); // restore() loads the step; the load fails and is reported
 		onError.mockClear();
 		pluginError.mockClear();
 
@@ -958,7 +958,9 @@ describe("WIZ-013 lazy steps — initial step, validate, restore", () => {
 			errors: { passport: "bad" },
 		});
 		await flush();
-		expect(validate).toHaveBeenCalledTimes(2); // restore's validate + explicit
+		// Only the explicit one: restore() loads the step and validates nothing
+		// (FINDING-27).
+		expect(validate).toHaveBeenCalledTimes(1);
 		expect(machine.snapshot.isLoadingStep).toBe(false);
 		expect(states.some((s) => s.isLoadingStep)).toBe(true);
 	});

@@ -21,7 +21,7 @@ const FINDING = /^FINDING-\d+(: \S.*)?$/;
  * The test sets the situation up and checks that set-up with plain
  * assertions, which fail like any other. Then it hands the one value the bug
  * gets wrong to this function, with the value it should be and the exact
- * wrong value that was recorded:
+ * wrong value that was recorded (the pin of FINDING-26, before its fix):
  *
  *     expectKnownMismatch("FINDING-26: a stored record that is not JSON is never cleared", {
  *       expected: [],

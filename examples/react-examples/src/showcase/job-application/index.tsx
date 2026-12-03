@@ -29,11 +29,7 @@ import { DraftBar } from "./draft-bar";
 import { createDraftTracker, type DraftTracker } from "./draft-tracker";
 import { ResumePrompt } from "./resume-prompt";
 import { APPLICATION_STEP_COMPONENTS, ApplicationDetails } from "./steps";
-import {
-	APPLICATION_STEPS,
-	applicationDefinition,
-	ErrorsShown,
-} from "./wizard";
+import { APPLICATION_STEPS, applicationDefinition } from "./wizard";
 
 export interface JobApplicationShowcaseProps {
 	/** Where the draft is kept. Default: the browser's `localStorage`. */
@@ -130,8 +126,6 @@ function Application({
 
 	// A restored draft is not continued before the user has said so.
 	const [answeredResume, setAnsweredResume] = useState(false);
-	// FINDING-27: see `ErrorsShown`.
-	const [triedToLeave, setTriedToLeave] = useState(false);
 
 	const container = useRef<HTMLDivElement>(null);
 	const focusAfter = useNavigationFocus(container);
@@ -142,7 +136,6 @@ function Application({
 			return;
 		}
 		onAction();
-		setTriedToLeave(true);
 		// Both resolve a boolean and never reject.
 		focusAfter(isLastStep ? await submit() : await goNext());
 	};
@@ -156,7 +149,6 @@ function Application({
 	const startOver = () => {
 		onAction();
 		setAnsweredResume(true);
-		setTriedToLeave(false);
 		reset();
 		focusAfter(true);
 	};
@@ -235,9 +227,10 @@ function Application({
 			>
 				<StepHeading title={currentStep.meta?.title ?? currentStepId} />
 				<FailureBanner message={failure} />
-				<ErrorsShown value={triedToLeave}>
-					<Step />
-				</ErrorsShown>
+				{/* A restored draft brings its validation state back as it was
+				    saved: the messages of a step the user had tried to leave, and
+				    none on a step they had only arrived on. */}
+				<Step />
 				<NavigationBar
 					onBack={handleBack}
 					submitLabel="Send application"

@@ -35,6 +35,11 @@ interface WizardPlugin<TData = unknown> {
   onDataChange?(
     prevData: DeepReadonly<TData>,
     nextData: DeepReadonly<TData>,
+  /** A serialized state was put back with `restore()`: a new session on `state.currentStepId`. */
+  onRestore?(
+    state: DeepReadonly<WizardSerializedState<TData>>,
+  ): void | Promise<void>;
+
     changedFields: readonly (keyof TData)[],
   ): void | Promise<void>;
 
@@ -206,7 +211,8 @@ The built-in plugins follow this rule. The persistence plugin writes the draft o
 | `afterTransition` | After the transition succeeds | No | Isolated |
 | `onError` | When any hook or validation throws | No | Single reporter — fires **exactly once** per failure |
 | `onComplete` | When the wizard completes | No | Isolated |
-| `onReset` | When the wizard resets or cancels. All plugins are invoked synchronously in registration order | No | Isolated (phase `"lifecycle"`) |
+| `onReset` | When the wizard resets or cancels. The wizard is on its initial step when it fires (read `machine.snapshot`). All plugins are invoked synchronously in registration order | No | Isolated (phase `"lifecycle"`) |
+| `onRestore` | When `restore()` has put a serialized state back, whoever called it (the persistence plugin, `actions.restore()`, the application), after its `onStateChange`, with the state as the wizard holds it now. A restore begins a new session, as a reset does. All plugins whose `onInit` has been called are invoked synchronously in registration order: a plugin that an earlier plugin's `onInit` restored for (the persistence plugin over a synchronous adapter) finds the restored state in its own `onInit` instead | No | Isolated (phase `"lifecycle"`) |
 | `onDataChange` | After a data mutation that changed at least one top-level field: once per change, in the order of the changes, after `events.onDataChange` and the field watchers. All plugins are invoked synchronously in registration order | No | Isolated (phase `"data"`) |
 | `destroy` | When the plugin's life on the wizard ends: `machine.destroy()`, `removePlugin()`, or another wizard taking the plugin over. Invoked synchronously, in reverse registration order | No | Isolated; always reported, at once, also to the plugins that are still attached |
 
@@ -226,7 +232,7 @@ A.afterTransition → B.afterTransition
 
 ### Which Hooks Are Awaited
 
-`beforeTransition` and `afterTransition` are part of a navigation: the wizard awaits each plugin before it asks the next. Every other hook (`onInit`, `onDataChange`, `onReset`, `onComplete`, `onError`, `destroy`) is a **notification**: all plugins are called synchronously, one after the other, and a promise a hook returns is not waited for. So every plugin hears things in the same order, whatever the plugins before it do with their time: the second plugin hears a reset before the write that followed it, exactly like the first.
+`beforeTransition` and `afterTransition` are part of a navigation: the wizard awaits each plugin before it asks the next. Every other hook (`onInit`, `onDataChange`, `onReset`, `onRestore`, `onComplete`, `onError`, `destroy`) is a **notification**: all plugins are called synchronously, one after the other, and a promise a hook returns is not waited for. So every plugin hears things in the same order, whatever the plugins before it do with their time: the second plugin hears a reset before the write that followed it, exactly like the first.
 
 A failure of a notification hook (it throws, or the promise it returned rejects) is isolated and reported through `onError`:
 
@@ -281,7 +287,7 @@ A throwing `onStateChange` subscriber (the machine-level event, or a framework b
 |---|---|
 | `"validation"` | A step validator threw, or returned an invalid result during `goNext()` / `goTo()` / `submit()`. Each is reported once: a validator that throws under a navigation is reported as its own error and the refusal that follows is not reported again. An `onValidation` listener that threw is reported here too |
 | `"transition"` | The default for navigation: a resolver, guard or `beforeTransition` failure, an `onLeave` / `onEnter` throw, a plugin `afterTransition` throw, guard / progress resolution errors, and an `onSubmit` (or `definition.onComplete` / `events.onComplete`) throw inside `goNext()` |
-| `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `destroy` failure (a `destroy` that fails during `machine.destroy()` reaches the plugins that have not been torn down yet), an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), or the initial step's `onEnter` |
+| `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `onRestore` / `destroy` failure (a `destroy` that fails during `machine.destroy()` reaches the plugins that have not been torn down yet), an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), or the initial step's `onEnter` |
 | `"submit"` | `onSubmit` (or a completion handler) threw inside `submit()` — only `submit()` uses this phase; the same throw inside `goNext()` is `"transition"` |
 | `"data"` | An `onDataChange` handler or a `watchField` callback threw (plugin `onDataChange` too) |
 | `"state"` | An `onStateChange` subscriber threw |
@@ -427,12 +433,12 @@ All callbacks are optional; pass only what you need.
 
 ```ts
 interface AnalyticsReport {
-  startedAt: number;                       // now() at session start (onInit / first hook / last reset)
+  startedAt: number;                       // now() at session start (onInit / first hook / last reset or restore)
   stepTimings: Record<StepId, number>;     // accumulated ms per step, INCLUDING the current live visit
   backtrackCount: number;                  // number of backward navigations this session
   backtrackHistory: BacktrackEntry[];      // ordered list of { from, to, at }
-  currentStep: StepId | null;              // most recently entered step, or null before any step
-  completed: boolean;                      // true once onWizardComplete fired (reset clears it)
+  currentStep: StepId | null;              // the step the wizard is on (entered, restored or reset to), or null before any step
+  completed: boolean;                      // true once onWizardComplete fired, or a completed state was restored (reset clears it)
   totalDuration: number;                   // completed ? completedAt - startedAt : now() - startedAt
 }
 
@@ -465,7 +471,17 @@ interface BacktrackEntry {
   mounts and unmounts as a probe: a drop-off after 0 ms on the first step.
 - **Reset.** Resetting the wizard restarts the analytics session in place (timings,
   backtracks, and `completed` are cleared and the initial step's timer restarts). Reset
-  does **not** re-emit `onStepView`.
+  does **not** re-emit `onStepView`. The initial step is the wizard's, also after a
+  restored session: the plugin reads where the wizard stands when it hears of the reset.
+- **Restore.** A state put back with `restore()` (the persistence plugin after a reload,
+  or `actions.restore()`) starts the session afresh on the restored step: timings and
+  backtracks are cleared, the restored step's timer starts, its `onStepView` fires, and
+  the steps the restored state had visited count as visited (a `goTo` back to one is a
+  backtrack). A restored completed state is a finished session: no timer, no drop-off.
+  This does not depend on the order of the plugins: registered before the persistence
+  plugin, the analytics plugin starts on the initial step (`onStepView` for it) and moves
+  to the restored step when it hears of the restore; registered after it, it starts on
+  the restored step in `onInit`.
 
 **React example:**
 
@@ -603,7 +619,11 @@ mode, a hardened browser) `load()` returns `null` and `save()` / `clear()` are s
 
 Writing your own is just the three methods above. `load()` returns `null` when nothing is
 stored; throwing/rejecting from any method is reported through `onRestoreError` /
-`onSaveError` and never reaches the machine's error channel.
+`onSaveError` and never reaches the machine's error channel. A `load()` that fails because
+the stored record itself is corrupt should throw (or reject with) a `WizardRestoreError`, as
+the built-in adapters do for a value that is not JSON: the plugin then clears the record.
+Any other error (offline, a refused request, a server error) says nothing about the record,
+and the plugin keeps it.
 
 ### Semantics
 
@@ -613,8 +633,8 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
   state. With an **asynchronous** adapter there is no ordering guarantee: `await plugin.ready`
   before enabling interaction.
 - **A late async load is discarded, never force-applied**, when the plugin was destroyed or
-  superseded, when the wizard already moved on (any transition, data change, complete or
-  reset), when `machine.isBusy` is true, or when the snapshot is a completed one. Overwriting
+  superseded, when the wizard already moved on (any transition, data change, complete,
+  reset, or a `restore()` of the application's own), when `machine.isBusy` is true, or when the snapshot is a completed one. Overwriting
   live user input is worse than losing the snapshot; call `machine.restore(...)` yourself if
   you want different behaviour. While the load is in flight, writes are suppressed and drained
   as soon as it settles, so a save can never clobber a record before it has been read.
@@ -671,9 +691,15 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
   write of it since that load began: a wizard over the same record that saved meanwhile
   keeps its draft. The inner `WizardSerializedState.version` is the
   library format version and is enforced by `machine.restore()`.
-- **Failures are swallowed.** A corrupt, stale or unknown-step record is reported via
-  `onRestoreError`, the record is cleared so it cannot re-fail on every mount, and the wizard
-  starts clean. `onInit` never throws and never returns a promise, so persistence failures
+- **Failures are swallowed.** A failed load is reported via `onRestoreError` and the
+  wizard starts clean. A record that is **known to be corrupt** is cleared so it cannot
+  re-fail on every mount: one that is not JSON (the built-in adapters throw a
+  `WizardRestoreError` for it), a malformed envelope, a state `machine.restore()` refuses
+  (an unknown step). A load that fails for any other reason (a custom adapter that cannot
+  reach its server, or is not allowed to) **keeps the record**: the draft is still there
+  for the next page load, and the new wizard's first save overwrites it. Like every
+  clearing of a load, it happens only while nobody has scheduled a write of the record
+  since the load began. `onInit` never throws and never returns a promise, so persistence failures
   never reach the machine's `onError` or other plugins' `onError`. Supply `onRestoreError` /
   `onSaveError`; without them the plugin logs at most one `console.warn` per category.
 - **Key collisions are yours to avoid.** The plugin cannot auto-namespace (the read-only

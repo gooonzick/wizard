@@ -373,8 +373,9 @@ describe("FINDING-21: a session that ends during the failing onEnter keeps what 
 			} else {
 				await b.machine.destroy();
 			}
-			// What the ending does on its own (restore() validates the restored
-			// step) has settled.
+			// What the ending does on its own has settled: a reset or a cancel
+			// enters the first step again. (A restore validates nothing any more,
+			// FINDING-27: it has nothing to settle.)
 			await tick();
 			const state = b.machine.snapshot;
 			const history = b.machine.history;

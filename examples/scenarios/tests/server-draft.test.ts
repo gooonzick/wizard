@@ -12,7 +12,6 @@ import {
 	type ServerDraftFixture,
 } from "../src/scenarios/state/server-draft/fixture";
 import { initialListingData } from "../src/scenarios/state/server-draft/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated tests of the scenario "server-draft": `serialize()` and
 // `restore()` called by hand, which is what an app does when it keeps the
@@ -214,11 +213,10 @@ describe("server-draft: restore()", () => {
 		expect(machine.snapshot.currentStepId).toBe("details");
 	});
 
-	// FINDING-27: restore() validates the restored step right away and
-	// publishes the result. The API reference says it "emits one
-	// onStateChange event"; the snapshot said the step was valid and had no
-	// errors.
-	it("FINDING-27: restore() validates the restored step and publishes the verdict", async () => {
+	// FINDING-27 (fixed, decision 9): restore() puts the validation state back
+	// as it was serialized, emits one onStateChange (the API reference) and
+	// validates nothing: serialize → restore → serialize is a round trip.
+	it("restores the validation state as it was serialized, with one state change (FINDING-27)", async () => {
 		const source = createWizard();
 		source.machine.updateField("title", "Sunny flat by the park");
 		source.machine.updateField("propertyType", "flat");
@@ -234,38 +232,19 @@ describe("server-draft: restore()", () => {
 		target.machine.restore(saved);
 		await tick();
 
-		// The restore itself took: the step and the data are the stored ones.
 		expect(target.machine.snapshot.currentStepId).toBe("details");
 		expect(target.machine.snapshot.data).toEqual(saved.data);
-		const restored = overTheWire(target.machine.serialize());
-		expectKnownMismatch(
-			"FINDING-27: restore() validates the restored step and shows its errors",
-			{
-				// The API reference: "emits one onStateChange event". The stored
-				// snapshot said the step was valid and had no errors.
-				expected: {
-					stateChanges: 1,
-					isValid: true,
-					validationErrors: undefined,
-					roundTrip: true,
-				},
-				observed: {
-					stateChanges: 2,
-					isValid: false,
-					validationErrors: {
-						bedrooms: "Enter the number of bedrooms",
-						monthlyRent: "Enter the monthly rent",
-					},
-					roundTrip: false,
-				},
-				actual: {
-					stateChanges: target.changes.length,
-					isValid: target.machine.snapshot.isValid,
-					validationErrors: target.machine.snapshot.validationErrors,
-					roundTrip: JSON.stringify(restored) === JSON.stringify(saved),
-				},
-			},
-		);
+		expect(target.changes).toHaveLength(1);
+		expect(target.machine.snapshot.isValid).toBe(true);
+		expect(target.machine.snapshot.validationErrors).toBeUndefined();
+		expect(overTheWire(target.machine.serialize())).toEqual(saved);
+
+		// The step is checked when the user tries to leave it, and only then.
+		await expect(target.machine.goNext()).rejects.toThrow("Validation failed");
+		expect(target.machine.snapshot.validationErrors).toEqual({
+			bedrooms: "Enter the number of bedrooms",
+			monthlyRent: "Enter the monthly rent",
+		});
 	});
 });
 
