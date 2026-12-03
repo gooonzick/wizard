@@ -39,6 +39,10 @@ function setup(
 		lazy?: boolean;
 		/** Step `c` has a function guard that says no. */
 		guard?: boolean;
+		/** The skeleton of a lazy `a` has an `onEnter` of its own. */
+		skeletonEnter?: () => Promise<void>;
+		/** Called after the test's own recording of each state change. */
+		onStateChange?: (state: { currentStepId: string }) => void;
 	} = {},
 ) {
 	const enterA = gate();
@@ -54,6 +58,7 @@ function setup(
 				id: "a",
 				next: { type: "static", to: "b" },
 				load: () => loadA.promise,
+				onEnter: options.skeletonEnter,
 			}
 		: { id: "a", next: { type: "static", to: "b" }, onEnter: onEnterA };
 	const definition: WizardDefinition<Data> = {
@@ -77,19 +82,28 @@ function setup(
 		},
 	};
 	const entered: string[] = [];
+	/** `onStepEnter` with the step the wizard was on when it fired. */
+	const announced: string[] = [];
 	const errors: string[] = [];
 	const changes: Array<{ step: string; entering: boolean }> = [];
+	let current: () => string = () => "a";
 	const machine = new WizardMachine<Data>(
 		definition,
 		{},
 		{ name: "" },
 		{
-			onStepEnter: (stepId) => entered.push(stepId),
+			onStepEnter: (stepId) => {
+				entered.push(stepId);
+				announced.push(`${stepId}@${current()}`);
+			},
 			onError: (error) => errors.push(error.message),
-			onStateChange: (state) =>
-				changes.push({ step: state.currentStepId, entering: state.isEntering }),
+			onStateChange: (state) => {
+				changes.push({ step: state.currentStepId, entering: state.isEntering });
+				options.onStateChange?.(state);
+			},
 		},
 	);
+	current = () => machine.snapshot.currentStepId;
 	return {
 		machine,
 		enterA,
@@ -98,8 +112,10 @@ function setup(
 		onEnterA,
 		calls,
 		entered,
+		announced,
 		errors,
 		changes,
+		current: () => machine.snapshot.currentStepId,
 	};
 }
 
@@ -439,5 +455,342 @@ describe("a first-step entry whose guard refresh is pending when the user leaves
 		expect(machine.snapshot.isEntering).toBe(false);
 		expect(machine.snapshot.stepStatuses.c).toBe("skipped");
 		expect(errors).toEqual(["b cannot be entered"]);
+	});
+});
+
+// Review round 4 (G1 to G3): every wait of the entry goes through one gate,
+// which looks at the session, the entry's identity and the move that took it
+// away right before the entry runs user code or announces anything; a gate
+// that waits for a move is let go when the session ends.
+
+/** A snapshot of the `setup()` wizard on `b` (a restore target). */
+function snapshotOnB(machine: WizardMachine<Data>) {
+	const saved = machine.serialize();
+	return {
+		...saved,
+		currentStepId: "b",
+		history: ["a", "b"],
+		visitedSteps: ["a", "b"],
+		stepStatuses: { ...saved.stepStatuses, a: "completed", b: "active" },
+	} as typeof saved;
+}
+
+/** Node's `gc()`, without `--expose-gc` on the command line. */
+async function exposedGc(): Promise<() => void> {
+	const v8Specifier = "node:v8";
+	const vmSpecifier = "node:vm";
+	const v8: { setFlagsFromString(flags: string): void } = await import(
+		/* @vite-ignore */ v8Specifier
+	);
+	const vm: { runInNewContext(code: string): unknown } = await import(
+		/* @vite-ignore */ vmSpecifier
+	);
+	v8.setFlagsFromString("--expose-gc");
+	return vm.runInNewContext("gc") as () => void;
+}
+
+describe("the entry goes on only while it is the entry of the state the wizard is in (FINDING-76 to FINDING-78)", () => {
+	it("eager: a restore queued by a listener of the rollback: onStepEnter(a) never fires on b (FINDING-76)", async () => {
+		let armed = false;
+		let onRollback = (): void => undefined;
+		const { machine, enterA, enterB, announced } = setup({
+			onStateChange: (state) => {
+				if (armed && state.currentStepId === "a") {
+					armed = false;
+					queueMicrotask(onRollback);
+				}
+			},
+		});
+		const saved = snapshotOnB(machine);
+		onRollback = () => machine.restore(saved);
+
+		const move = machine.goNext();
+		await tick();
+		enterA.open();
+		await tick();
+
+		armed = true;
+		enterB.fail(new Error("b cannot be entered"));
+		// The restore ends the session the move belonged to.
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.isEntering).toBe(false);
+		// Announced on the step it was given back to, before the restore, or
+		// not at all; never on the step the restore put the wizard on.
+		expect(announced.filter((entry) => entry !== "a@a")).toEqual([]);
+	});
+
+	it("lazy: a restore queued by a listener of the rollback: the loaded onEnter of a never starts on b (FINDING-76)", async () => {
+		let armed = false;
+		let onRollback = (): void => undefined;
+		const { machine, loadA, enterA, enterB, announced, current } = setup({
+			lazy: true,
+			onStateChange: (state) => {
+				if (armed && state.currentStepId === "a") {
+					armed = false;
+					queueMicrotask(onRollback);
+				}
+			},
+		});
+		const saved = snapshotOnB(machine);
+		onRollback = () => machine.restore(saved);
+		const started: string[] = [];
+
+		const move = machine.goTo("b", { skipValidation: true });
+		await tick();
+		loadA.open({
+			onEnter: () => {
+				started.push(`a@${current()}`);
+				return enterA.promise;
+			},
+		});
+		await tick();
+		expect(started).toEqual([]);
+
+		armed = true;
+		enterB.fail(new Error("b cannot be entered"));
+		// The restore ends the session the move belonged to.
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+		enterA.open();
+		await tick();
+
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(started.filter((entry) => entry !== "a@a")).toEqual([]);
+		expect(announced.filter((entry) => entry !== "a@a")).toEqual([]);
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+
+	it("lazy: the loaded part of a composed onEnter waits for the move; a move that is kept never runs it (FINDING-77)", async () => {
+		const skeleton = gate();
+		const { machine, loadA, enterB, entered, current } = setup({
+			lazy: true,
+			skeletonEnter: () => skeleton.promise,
+		});
+		const started: string[] = [];
+		loadA.open({
+			onEnter: async () => {
+				started.push(`loaded@${current()}`);
+			},
+		});
+		await tick();
+		const move = machine.goNext();
+		await tick();
+		expect(machine.snapshot.currentStepId).toBe("b");
+
+		skeleton.open();
+		await tick();
+		expect(started).toEqual([]);
+
+		enterB.open();
+		await expect(move).resolves.toBe("done");
+		await tick();
+		expect(started).toEqual([]);
+		expect(entered).toEqual(["b"]);
+	});
+
+	it("lazy: the loaded part of a composed onEnter runs on a when the move is taken back (FINDING-77)", async () => {
+		const skeleton = gate();
+		const { machine, loadA, enterB, announced, current } = setup({
+			lazy: true,
+			skeletonEnter: () => skeleton.promise,
+		});
+		const started: string[] = [];
+		loadA.open({
+			onEnter: async () => {
+				started.push(`loaded@${current()}`);
+			},
+		});
+		await tick();
+		const move = machine.goNext();
+		await tick();
+
+		skeleton.open();
+		await tick();
+		expect(started).toEqual([]);
+
+		enterB.fail(new Error("b cannot be entered"));
+		await expect(move).rejects.toThrow("b cannot be entered");
+		await tick();
+		expect(started).toEqual(["loaded@a"]);
+		expect(announced).toEqual(["a@a"]);
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+
+	it("a cancel that is still pending lets go of an entry that waits for the move (FINDING-78)", async () => {
+		const gc = await exposedGc();
+		const enterB = gate();
+		let failA: (() => void) | undefined;
+		let failure: WeakRef<Error> | undefined;
+		const machine = new WizardMachine<Data>(
+			{
+				id: "waiter",
+				initialStepId: "a",
+				// A cancel whose handler never settles: its reset never comes.
+				onCancel: () => new Promise<void>(() => undefined),
+				steps: {
+					a: {
+						id: "a",
+						next: { type: "static", to: "b" },
+						onEnter: () =>
+							new Promise<void>((_resolve, reject) => {
+								failA = () => {
+									const error = new Error("a failed to enter");
+									failure = new WeakRef(error);
+									reject(error);
+								};
+							}),
+					},
+					b: { id: "b", onEnter: () => enterB.promise },
+				},
+			},
+			{},
+			{ name: "" },
+		);
+		const move = machine.goNext();
+		await tick();
+		expect(machine.snapshot.currentStepId).toBe("b");
+		// The entry of a fails while the move is undecided: it waits for the
+		// move, holding on to its failure.
+		failA?.();
+		failA = undefined;
+		await tick();
+
+		void machine.cancel();
+		await tick();
+		enterB.open();
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+
+		// The session the entry belonged to is over: nothing waits any more,
+		// and nothing holds on to what the entry carried. (A `deref()` keeps
+		// its target alive until the end of the job: collect first.)
+		expect(failure).toBeDefined();
+		for (let round = 0; round < 5; round++) {
+			await tick();
+			gc();
+		}
+		await tick();
+		expect(failure?.deref()).toBeUndefined();
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+
+	it("guards: an answer during the move, a restore queued by a listener of the rollback: nothing of the old entry on b", async () => {
+		const answer = gate<boolean>();
+		let asked = 0;
+		const enterB = gate();
+		let armed = false;
+		let onRollback = (): void => undefined;
+		const steps: string[] = [];
+		const errors: string[] = [];
+		const machine = new WizardMachine<Data>(
+			{
+				id: "guarded",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: {
+						id: "b",
+						next: { type: "static", to: "c" },
+						onEnter: () => enterB.promise,
+					},
+					c: {
+						id: "c",
+						// The entry's first question is held; every later one is
+						// answered at once.
+						enabled: () => {
+							asked++;
+							return asked === 1 ? answer.promise : false;
+						},
+					},
+				},
+			},
+			{},
+			{ name: "" },
+			{
+				onStateChange: (state) => {
+					steps.push(`${state.currentStepId}:${state.isEntering}`);
+					if (armed && state.currentStepId === "a") {
+						armed = false;
+						queueMicrotask(onRollback);
+					}
+				},
+				onError: (error) => errors.push(error.message),
+			},
+		);
+		const saved = snapshotOnB(machine);
+		onRollback = () => machine.restore(saved);
+
+		const move = machine.goNext();
+		await tick();
+		answer.open(true);
+		await tick();
+
+		armed = true;
+		enterB.fail(new Error("b cannot be entered"));
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.isEntering).toBe(false);
+		// Only the restore's own state change after the rollback is on b; the
+		// entry ended on a, or not at all.
+		const afterRollback = steps.slice(steps.lastIndexOf("a:true"));
+		expect(afterRollback.filter((step) => step.startsWith("b"))).toEqual([
+			"b:false",
+		]);
+		expect(errors).toEqual([]);
+	});
+
+	it("lazy: a reset while the composed onEnter waits for the move: the old entry runs no loaded part", async () => {
+		const skeleton = gate();
+		const { machine, loadA, enterB, current } = setup({
+			lazy: true,
+			skeletonEnter: () => skeleton.promise,
+		});
+		const started: string[] = [];
+		loadA.open({
+			onEnter: async () => {
+				started.push(`loaded@${current()}`);
+			},
+		});
+		await tick();
+		const move = machine.goNext();
+		await tick();
+		skeleton.open();
+		await tick();
+		expect(started).toEqual([]);
+
+		machine.reset();
+		await tick();
+		// The new session's entry runs both parts (the skeleton's gate is open).
+		expect(started).toEqual(["loaded@a"]);
+		enterB.fail(new Error("b cannot be entered"));
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+		expect(started).toEqual(["loaded@a"]);
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+
+	it("a restore while a cancel is pending ends the waiting entry as well; nothing of it comes later", async () => {
+		const { machine, enterA, enterB, entered, errors } = setup();
+		const saved = machine.serialize();
+		const move = machine.goNext();
+		await tick();
+		enterA.fail(new Error("a failed to enter"));
+		await tick();
+
+		void machine.cancel();
+		machine.restore(saved);
+		enterB.fail(new Error("b cannot be entered"));
+		await expect(move).resolves.toBe("superseded");
+		await tick();
+
+		expect(machine.snapshot.currentStepId).toBe("a");
+		expect(entered).toEqual([]);
+		expect(errors).toEqual([]);
+		expect(machine.snapshot.isEntering).toBe(false);
 	});
 });

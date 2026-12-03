@@ -1,4 +1,4 @@
-import type { WizardError } from "../errors";
+import { messageOf, type WizardError } from "../errors";
 import type {
 	ErrorContext,
 	TransitionEvent,
@@ -62,7 +62,7 @@ export function createLoggingPlugin<TData>(config?: {
 		onError(error: WizardError | Error, ctx: ErrorContext<TData>): void {
 			// Errors are always surfaced at warn level.
 			logger.warn(
-				`[wizard:logging] error in phase "${ctx.phase}" @ step "${ctx.stepId}": ${error.message}`,
+				`[wizard:logging] error in phase "${ctx.phase}" @ step "${ctx.stepId}": ${messageOf(error)}`,
 			);
 		},
 		destroy(): void {

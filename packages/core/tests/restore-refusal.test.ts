@@ -409,6 +409,112 @@ describe("restore() takes plain data only (FINDING-72)", () => {
 	});
 });
 
+describe("restore() tells plain data by its prototype alone (review round 4)", () => {
+	/** Runs `code` in a realm of its own (Node's `vm`; the core has no Node types). */
+	async function inNewRealm(code: string): Promise<unknown> {
+		const specifier = "node:vm";
+		const vm: { runInNewContext(code: string): unknown } = await import(
+			/* @vite-ignore */ specifier
+		);
+		return vm.runInNewContext(code);
+	}
+
+	it("refuses data whose prototype only claims to be Object.prototype, before any change (FINDING-79)", () => {
+		const { machine, states } = gatedWizard();
+		const before = observable(machine);
+		const changes = states.length;
+		// A prototype that ends its chain and names Object as its constructor,
+		// but is not Object.prototype: what it holds would be dropped.
+		const proto = Object.create(null);
+		proto.constructor = Object;
+		proto.inherited = 3;
+		const data = Object.create(proto);
+		data.name = "restored";
+
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data,
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+		expect(observable(machine)).toEqual(before);
+		expect(states).toHaveLength(changes);
+	});
+
+	it("refuses such a prototype made in another realm (FINDING-79)", async () => {
+		const { machine } = gatedWizard();
+		const data = await inNewRealm(
+			`const proto = Object.create(null);
+			proto.constructor = Object;
+			proto.inherited = 3;
+			const data = Object.create(proto);
+			data.name = "foreign";
+			data`,
+		);
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data,
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+	});
+
+	it("refuses a prototype whose constructor is a function named Object that is not the intrinsic one (FINDING-79)", () => {
+		const { machine } = gatedWizard();
+		const proto = Object.create(null);
+		// A function named Object whose own `prototype` is that prototype.
+		const fake = Object.defineProperty(() => undefined, "name", {
+			value: "Object",
+		}) as unknown as { prototype: object; name: string };
+		fake.prototype = proto;
+		expect(fake.name).toBe("Object");
+		proto.constructor = fake;
+		proto.inherited = 3;
+		const data = Object.create(proto);
+		data.name = "restored";
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data,
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+	});
+
+	it("accepts a plain object with a Symbol.toStringTag of its own (FINDING-80)", () => {
+		const { machine } = gatedWizard();
+		const data = { name: "tagged", [Symbol.toStringTag]: "Data" };
+		expect(Object.prototype.toString.call(data)).toBe("[object Data]");
+
+		machine.restore({ ...snapshotOnB(), data });
+
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.data.name).toBe("tagged");
+	});
+
+	it("accepts a plain object of another realm with a Symbol.toStringTag (FINDING-80)", async () => {
+		const { machine } = gatedWizard();
+		const data = (await inNewRealm(
+			`({ name: "foreign", [Symbol.toStringTag]: "Data" })`,
+		)) as Data;
+		machine.restore({ ...snapshotOnB(), data });
+		expect(machine.snapshot.data.name).toBe("foreign");
+	});
+
+	it("still refuses an array, a revoked proxy and a value that is no object as data", () => {
+		const { machine } = gatedWizard();
+		const { proxy, revoke } = Proxy.revocable({ name: "restored" }, {});
+		revoke();
+		for (const data of [[], proxy, "text", null, new Map()]) {
+			expect(() =>
+				machine.restore({
+					...snapshotOnB(),
+					data,
+				} as unknown as WizardSerializedState<Data>),
+			).toThrow(WizardRestoreError);
+		}
+	});
+});
+
 describe("an explicit status of the current step survives a round trip (FINDING-64)", () => {
 	const definition: WizardDefinition<Data> = {
 		id: "statuses",

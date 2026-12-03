@@ -1,4 +1,9 @@
-import { isInstanceOf, toError, WizardRestoreError } from "../errors";
+import {
+	isInstanceOf,
+	messageOf,
+	toError,
+	WizardRestoreError,
+} from "../errors";
 import type { WizardSerializedState } from "../machine/wizard-machine";
 import type { WizardMachineReadonly, WizardPlugin } from "./types";
 
@@ -374,7 +379,7 @@ export function createPersistencePlugin<TData>(
 		}
 		if (!warnedRestore) {
 			warnedRestore = true;
-			console.warn(`[wizard:persistence] restore failed: ${e.message}`);
+			console.warn(`[wizard:persistence] restore failed: ${messageOf(e)}`);
 		}
 	}
 
@@ -390,7 +395,7 @@ export function createPersistencePlugin<TData>(
 		}
 		if (!warnedSave) {
 			warnedSave = true;
-			console.warn(`[wizard:persistence] save failed: ${e.message}`);
+			console.warn(`[wizard:persistence] save failed: ${messageOf(e)}`);
 		}
 	}
 

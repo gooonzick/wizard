@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { WizardStepLoadError } from "../src/errors";
 import { WizardMachine } from "../src/machine/wizard-machine";
+import { createLoggingPlugin } from "../src/plugins/logging";
 import { createPersistencePlugin } from "../src/plugins/persistence";
 import type { WizardPlugin } from "../src/plugins/types";
 import type { WizardDefinition } from "../src/types/definition";
@@ -372,5 +373,168 @@ describe("a revoked proxy is thrown (FINDING-73)", () => {
 		expect(onRestoreError.mock.calls[0][0].cause === thrown).toBe(true);
 		// Not known to be corrupt: the stored draft is kept.
 		expect(calls).toEqual([]);
+	});
+});
+
+describe("an Error whose message cannot be read (FINDING-81)", () => {
+	const UNREADABLE = "An error whose message cannot be read was thrown";
+
+	/** An `Error` whose `message` getter throws. */
+	function unreadable(): Error {
+		const error = new Error("hidden");
+		Object.defineProperty(error, "message", {
+			get() {
+				throw new Error("message getter");
+			},
+		});
+		return error;
+	}
+
+	it("preloadStep(): the load error is a WizardStepLoadError with the original as cause", async () => {
+		const thrown = unreadable();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: { id: "b", load: () => Promise.reject(thrown) },
+				},
+			},
+			{},
+			{ name: "" },
+		);
+
+		const failure = await machine
+			.preloadStep("b")
+			.catch((error: unknown) => error);
+
+		expect(failure).toBeInstanceOf(WizardStepLoadError);
+		expect((failure as Error).message).toBe(
+			`Failed to load step "b": ${UNREADABLE}`,
+		);
+		expect((failure as Error).cause).toBe(thrown);
+	});
+
+	it("a navigation into a step whose load fails with it is refused with WizardStepLoadError and reported", async () => {
+		const thrown = unreadable();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: { id: "b", load: () => Promise.reject(thrown) },
+				},
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		const failure = await machine.goNext().catch((error: unknown) => error);
+
+		expect(failure).toBeInstanceOf(WizardStepLoadError);
+		expect((failure as Error).cause).toBe(thrown);
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0]).toBe(failure);
+	});
+
+	it("validateAll(): a validator that throws it makes its step invalid with a readable _error", async () => {
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: {
+						id: "a",
+						validate: () => {
+							throw unreadable();
+						},
+					},
+				},
+			},
+			{},
+			{ name: "" },
+		);
+
+		const summary = await machine.validateAll();
+
+		expect(summary.valid).toBe(false);
+		expect(summary.steps[0].errors).toEqual({ _error: UNREADABLE });
+	});
+
+	it("the logging plugin logs it instead of throwing in its onError", async () => {
+		const warn = vi.fn();
+		const logger = {
+			debug: vi.fn(),
+			log: vi.fn(),
+			info: vi.fn(),
+			warn,
+			error: vi.fn(),
+		};
+		const consoleError = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		try {
+			const machine = new WizardMachine<Data>(
+				{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+				{},
+				{ name: "" },
+				{
+					onReset: () => {
+						throw unreadable();
+					},
+				},
+				[createLoggingPlugin<Data>({ logger })],
+			);
+			machine.reset();
+			await tick();
+
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(warn.mock.calls[0][0]).toContain(UNREADABLE);
+			// The plugin's onError did not throw.
+			expect(consoleError).not.toHaveBeenCalled();
+		} finally {
+			consoleError.mockRestore();
+		}
+	});
+
+	it("the persistence plugin warns about a load and a save that fail with it", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		try {
+			const plugin = createPersistencePlugin<Data>({
+				adapter: {
+					load: () => {
+						throw unreadable();
+					},
+					save: () => {
+						throw unreadable();
+					},
+					clear: () => undefined,
+				},
+				debounceMs: 0,
+			});
+			const machine = new WizardMachine<Data>(
+				{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+				{},
+				{ name: "" },
+				{},
+				[plugin],
+			);
+
+			const outcome = await plugin.ready;
+			expect(outcome.status).toBe("failed");
+			machine.updateField("name", "typed");
+			await plugin.flush();
+
+			expect(warn.mock.calls.map((call) => call[0])).toEqual([
+				`[wizard:persistence] restore failed: ${UNREADABLE}`,
+				`[wizard:persistence] save failed: ${UNREADABLE}`,
+			]);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });

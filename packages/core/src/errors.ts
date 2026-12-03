@@ -108,10 +108,7 @@ export class WizardStepLoadError extends WizardError {
 	) {
 		const base = `Failed to load step "${stepId}"`;
 		const cause = options?.cause;
-		super(
-			cause === undefined ? base : `${base}: ${toError(cause).message}`,
-			options,
-		);
+		super(cause === undefined ? base : `${base}: ${messageOf(cause)}`, options);
 		this.name = "WizardStepLoadError";
 	}
 }
@@ -140,6 +137,29 @@ export function toError(value: unknown): Error {
 	} catch {
 		return new Error(UNPRINTABLE_THROWN_VALUE, { cause: value });
 	}
+}
+
+/**
+ * The message of the `Error` made of an `Error` whose `message` cannot be
+ * read (see `messageOf`).
+ */
+const UNREADABLE_MESSAGE = "An error whose message cannot be read was thrown";
+
+/**
+ * The message of a thrown value, as `toError(value).message`, without letting
+ * it throw: an `Error` whose `message` is a getter that throws (or a proxy
+ * whose `get` trap does) gives a fixed text, and a `message` that is not a
+ * string is described (`describeValue`). Internal: not exported from the
+ * package.
+ */
+export function messageOf(value: unknown): string {
+	let message: unknown;
+	try {
+		message = toError(value).message;
+	} catch {
+		return UNREADABLE_MESSAGE;
+	}
+	return typeof message === "string" ? message : describeValue(message);
 }
 
 /**

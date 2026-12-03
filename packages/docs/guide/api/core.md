@@ -901,7 +901,7 @@ Every `events.*` listener observes the wizard; none of them can make an operatio
 
 A listener that ends the session (`reset()`, `restore()`, `cancel()` or `destroy()` from inside it) is obeyed first, and a throw that follows is not reported: it belongs to a session that is over. That holds for `onStateChange`, `onValidation` and `onDataChange` too, and for the error of a failing `onCancel` when a listener of the cancel's own reset starts yet another session.
 
-A thrown value that is not an `Error` reaches `onError` (and the plugins' `onError`) as `new Error(String(value))`. A value that cannot be turned into a string (`Object.create(null)`, an object whose `toString` throws) or cannot even be looked at (a revoked `Proxy`, on which `instanceof` throws) arrives as an `Error` with the message `"A value that is not an Error was thrown"` and the value as its `cause`; reporting it never makes the call that reports it throw. The same rule makes the message of a `WizardStepLoadError`, the `_error` of `validateAll()` and the errors of the persistence plugin (`onRestoreError`, `onSaveError`), and the bindings use it (`toError` of `@wizardkit/state`) for the errors they report themselves. A move or a completion that was announced resolves `"done"` whatever a listener does afterwards. Hooks are not listeners: a throwing `onEnter` of a target still takes the move back, and a throwing `onSubmit`, `onLeave` or `definition.onComplete` still fails the operation. (Until 2.0 a throwing `onStepEnter`, `onStepLeave`, `onSubmit`, `onComplete`, `onReset` or `onCancel` made the call reject, and could leave the wizard between a move and its announcement.)
+A thrown value that is not an `Error` reaches `onError` (and the plugins' `onError`) as `new Error(String(value))`. A value that cannot be turned into a string (`Object.create(null)`, an object whose `toString` throws) or cannot even be looked at (a revoked `Proxy`, on which `instanceof` throws) arrives as an `Error` with the message `"A value that is not an Error was thrown"` and the value as its `cause`; reporting it never makes the call that reports it throw. Where the library needs the message of an `Error` whose `message` cannot be read (a getter that throws), it uses the text `"An error whose message cannot be read was thrown"`; the error itself is still the one reported, and the `cause` of a `WizardStepLoadError`. The same rule makes the message of a `WizardStepLoadError`, the `_error` of `validateAll()` and the errors of the persistence plugin (`onRestoreError`, `onSaveError`), and the bindings use it (`toError` of `@wizardkit/state`) for the errors they report themselves. A move or a completion that was announced resolves `"done"` whatever a listener does afterwards. Hooks are not listeners: a throwing `onEnter` of a target still takes the move back, and a throwing `onSubmit`, `onLeave` or `definition.onComplete` still fails the operation. (Until 2.0 a throwing `onStepEnter`, `onStepLeave`, `onSubmit`, `onComplete`, `onReset` or `onCancel` made the call reject, and could leave the wizard between a move and its announcement.)
 
 ### Persist and Restore State
 
@@ -920,7 +920,9 @@ if (savedState) {
 that every serialized step ID still exists in the wizard definition, and the
 type of every field (`data` a plain object that can be cloned, whose prototype
 is `null` or the `Object.prototype` of any realm: a payload parsed in an iframe
-passes, an instance of a class does not; `isValid` and
+passes, an instance of a class does not, nor an object whose prototype only
+names `Object` as its constructor; it is told by the prototype alone, so a
+`Symbol.toStringTag` of the data's own does not matter; `isValid` and
 `isCompleted` booleans, `validationErrors` absent, `null` or a record of
 strings, `history` and `visitedSteps` arrays of step IDs, `history` ending with
 the current step, `stepStatuses` a record of known statuses). A payload that

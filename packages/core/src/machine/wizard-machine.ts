@@ -1,6 +1,7 @@
 import {
 	describeValue,
 	isInstanceOf,
+	messageOf,
 	toError,
 	WizardAbortError,
 	WizardConfigurationError,
@@ -312,12 +313,20 @@ interface ProvisionalMove<T> {
 	readonly stepId: StepId;
 	readonly before: MoveRecord<T>;
 	/**
-	 * The entry of the first step that this move took away and that settled
-	 * meanwhile waits here for the move to be decided (`entryGivenBack()`):
-	 * called once the move is kept, taken back or dropped.
+	 * The entry of the first step that this move took away waits here, at
+	 * its gate (`entryTurn()`), for the move to be decided: called once the
+	 * move is kept or taken back, and when the session ends.
 	 */
 	readonly waiters: Array<() => void>;
 }
+
+/**
+ * What `Function.prototype.toString` gives for the intrinsic `Object` of a
+ * realm, and for no function written in JavaScript (`restore()`'s check of
+ * plain data from another realm).
+ */
+const INTRINSIC_OBJECT_SOURCE =
+	/^function Object\(\) \{\s*\[native code\]\s*\}$/;
 
 /** Shared synchronous `ready` result: the no-load fast path allocates nothing. */
 const PREPARE_READY: PrepareResult = Object.freeze({ status: "ready" });
@@ -804,20 +813,116 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Initializes the first step by calling lifecycle hooks
+	 * The entry of the first step (the constructor, `reset()`): a lazy load,
+	 * the step's `onEnter`, `onStepEnter`, the refresh of function guards and
+	 * the state change that ends it (`snapshot.isEntering`, FINDING-4).
+	 *
+	 * The entry is written as a generator (`firstStepEntry()`) that yields
+	 * what it waits for, and this driver is its only continuation: after
+	 * every wait it passes the gate (`entryTurn()`) before it hands the
+	 * outcome back, in the same synchronous run in which the entry goes on to
+	 * call user code or announce anything. The gate lets the entry go on only
+	 * while it is the entry of the wizard's state: the session it began in
+	 * (FIX 2: a superseded reset / cancel does not fire `onStepEnter` or
+	 * `onStateChange`), the wizard alive, and its identity (`initialEntry`)
+	 * still in place.
+	 *
+	 * A committed move takes the identity away: the user left the step, and
+	 * the entry is over, eager or lazy, also when the user comes back before
+	 * it has settled (the return is an entry of its own, FINDING-63). Its
+	 * pending wait runs to its end, but nothing comes of it: no further part
+	 * of a composed `onEnter`, no `onStepEnter`, no report, no state change
+	 * (FINDING-71). While the move that took it is still provisional (its
+	 * target being entered), the gate waits for the move to be decided
+	 * (`ProvisionalMove.waiters`): a move that is taken back gives the
+	 * identity back and the entry goes on from where it was, as if it had
+	 * settled in place (FINDING-70); a move that is kept, or a session that
+	 * ends meanwhile, ends the entry. One gate for every wait, so that no
+	 * continuation can resume on a state it does not belong to (FINDING-76,
+	 * FINDING-77).
 	 */
 	private async initializeFirstStep(): Promise<void> {
-		// FIX 2: capture the generation so a stale re-enter from a superseded
-		// reset()/cancel() does not fire onStepEnter/onStateChange.
 		const gen = this.generation;
-		const initialStepId = this.definition.initialStepId;
-		// `snapshot.isEntering` is on until this entry ends (FINDING-4), when
-		// it has something to wait for. A reset() has set it already, before
-		// its own state change.
+		// `snapshot.isEntering` is on until this entry ends, when it has
+		// something to wait for. A reset() has set it already, before its own
+		// state change.
 		if (this.entryWillWait()) {
 			this.enteringGen = gen;
 		}
+		const entry = {};
+		this.initialEntry = entry;
+		const body = this.firstStepEntry(gen, entry);
+		let next = body.next();
+		while (!next.done) {
+			let outcome: { value: unknown } | { error: unknown };
+			try {
+				outcome = { value: await next.value };
+			} catch (error) {
+				outcome = { error };
+			}
+			for (
+				let turn = this.entryTurn(gen, entry);
+				turn !== true;
+				turn = this.entryTurn(gen, entry)
+			) {
+				if (turn === false) {
+					// Over: the entry stops where it waited (its `finally` runs).
+					body.return();
+					this.endEntering(gen);
+					return;
+				}
+				await turn;
+			}
+			next =
+				"error" in outcome
+					? body.throw(outcome.error)
+					: body.next(outcome.value);
+		}
+	}
 
+	/**
+	 * The gate of the entry `entry` of session `gen` (`initializeFirstStep()`):
+	 * `true` while it may go on, `false` once it is over, and a promise when a
+	 * move that took it away can still be taken back (released when that move
+	 * is decided, or the session ends: `releaseEntryWaiters()`).
+	 */
+	private entryTurn(gen: number, entry: object): boolean | Promise<void> {
+		if (this.ownsEntry(gen, entry)) {
+			return true;
+		}
+		const provisional = this.provisionalMove;
+		if (
+			this.generation !== gen ||
+			this.isDestroyed ||
+			provisional?.before.initialEntry !== entry
+		) {
+			return false;
+		}
+		return new Promise<void>((resolve) => {
+			provisional.waiters.push(resolve);
+		});
+	}
+
+	/** Whether the entry `entry` of session `gen` is the wizard's entry now. */
+	private ownsEntry(gen: number, entry: object): boolean {
+		return (
+			this.generation === gen &&
+			!this.isDestroyed &&
+			this.initialEntry === entry
+		);
+	}
+
+	/**
+	 * The steps of the entry of the first step, for `initializeFirstStep()`:
+	 * every `yield` is a wait, and the code after it runs only once the gate
+	 * has let the entry go on (the outcome of the wait comes back as the
+	 * value of the `yield`, or is thrown there).
+	 */
+	private *firstStepEntry(
+		gen: number,
+		entry: object,
+	): Generator<unknown, void, unknown> {
+		const initialStepId = this.definition.initialStepId;
 		// WIZ-013: load a lazy initial step first. On failure the error is
 		// reported (phase "load") and onEnter/onStepEnter are skipped, but the
 		// guard refresh + state notify below still run. The skipped entry is
@@ -827,23 +932,8 @@ export class WizardMachine<T extends WizardData> {
 		// it. Leaving it without validation never enters it (see
 		// navigateToStep). If the user navigated away during the load, the
 		// initial step is neither entered nor reported as failed.
-		// This entry, until a navigation leaves the step (FINDING-63): from
-		// then on it is over, eager or lazy, also when the user comes back to
-		// the step before the hook has settled (the return is an entry of its
-		// own). Its hook runs to its end, but nothing comes of it.
-		// A move that is taken back (its target failed to enter) gives the
-		// entry back. An entry that reaches one of its waits (the load, the
-		// hook, the guard refresh) while such a move is still undecided waits
-		// for it, and goes on from there when it is taken back, as if it had
-		// settled in place (FINDING-70; `entryGivenBack()`).
-		const entry = {};
-		this.initialEntry = entry;
-		const abandoned = () =>
-			this.generation !== gen || this.initialEntry !== entry;
 		const left = () =>
-			abandoned() ||
-			this.isDestroyed ||
-			this.state.currentStepId !== initialStepId;
+			!this.ownsEntry(gen, entry) || this.state.currentStepId !== initialStepId;
 		let entered = true;
 		for (;;) {
 			if (this.needsLoad(initialStepId)) {
@@ -853,20 +943,20 @@ export class WizardMachine<T extends WizardData> {
 			if (!isPromiseLike(prep)) {
 				break;
 			}
-			const prepared = await prep;
-			if (this.initialLoadInFlightGen === gen) {
-				this.initialLoadInFlightGen = undefined;
+			let prepared: PrepareResult;
+			try {
+				prepared = (yield prep) as PrepareResult;
+			} finally {
+				if (this.initialLoadInFlightGen === gen) {
+					this.initialLoadInFlightGen = undefined;
+				}
 			}
 			if (prepared.status === "stale") {
-				// The session is over, or the wizard left the step while it
-				// loaded: this entry will not happen, unless the move that left
-				// is taken back. Then the step is prepared again: a load that
-				// succeeded is there at once, one that failed is tried again.
-				if (await this.entryGivenBack(gen, entry)) {
-					continue;
-				}
-				this.endEntering(gen);
-				return;
+				// The wizard left the step while it loaded, and the move has been
+				// taken back since (the gate let the entry go on): the step is
+				// prepared again. A load that succeeded is there at once, one
+				// that failed is tried again.
+				continue;
 			}
 			if (prepared.status === "failed") {
 				entered = false;
@@ -875,93 +965,77 @@ export class WizardMachine<T extends WizardData> {
 			break;
 		}
 
-		try {
-			if (entered) {
-				const initialStep = this.resolvedStep(initialStepId);
-				if (initialStep.onEnter) {
-					let hookFailure: { error: unknown } | undefined;
-					try {
-						// The parts of a composed hook stop once the entry is over;
-						// not while a move that may give it back is undecided.
-						await this.runLifecycleHook(
-							initialStep,
-							"onEnter",
-							() => abandoned() && !this.entryMayComeBack(gen, entry),
-						);
-					} catch (error) {
-						hookFailure = { error };
+		if (entered) {
+			const initialStep = this.resolvedStep(initialStepId);
+			const hook = initialStep.onEnter;
+			if (hook) {
+				// The parts of a composed hook (skeleton + loaded) are waits of
+				// their own: the next part runs only once the gate lets the
+				// entry go on (FINDING-77). Both are handed the same data.
+				const parts = getComposedHookParts(hook);
+				const data = this.state.data;
+				try {
+					if (parts) {
+						for (const part of parts) {
+							yield part(data, this.context);
+						}
+					} else {
+						yield hook.call(initialStep, data, this.context);
 					}
-					// The entry of a session that is over (reset / cancel / restore
-					// / destroy while onEnter was pending), or one the user left,
-					// ends without a word, a failure included: it belongs to no
-					// state anybody can see.
-					if (abandoned() && !(await this.entryGivenBack(gen, entry))) {
-						this.endEntering(gen);
-						return;
+				} catch (error) {
+					// The entry has ended, failed: the flag goes off with a state
+					// change of its own, before the error is reported.
+					this.endEntering(gen);
+					this.notifyStateChange();
+					if (this.generation === gen) {
+						this.handleError(error, "lifecycle");
 					}
-					if (hookFailure) {
-						throw hookFailure.error;
-					}
-				}
-				// An observer: a throw is reported and the entry goes on to its
-				// end (the guards, the state change that turns isEntering off).
-				const enterFailure = this.callObserver(() =>
-					this.events.onStepEnter?.(initialStepId, this.state.data),
-				);
-				// The listener may have ended this session: nothing more of its
-				// entry is asked or announced.
-				if (this.generation !== gen) {
 					return;
 				}
-				if (enterFailure) {
-					this.handleError(enterFailure.error, "lifecycle");
-					if (this.generation !== gen) {
-						return;
-					}
-				}
-				this.debug(`Entered initial step: ${initialStepId}`);
 			}
-			// Recompute "skipped" for function `enabled` guards against the initial
-			// data (constructor and reset re-entry). Folded into the notify below.
-			// An entry the user left while its guards were deciding announces
-			// nothing on the step the wizard moved to, and reports no failure
-			// of them (FINDING-71); one that is given back asks them again.
-			let guardRefresh: GuardRefresh | undefined;
-			if (this.hasFunctionGuards) {
-				for (;;) {
-					guardRefresh = await this.refreshGuardStatuses(abandoned);
-					if (!abandoned()) {
-						break;
-					}
-					if (!(await this.entryGivenBack(gen, entry))) {
-						this.endEntering(gen);
-						return;
-					}
-				}
-			}
-			// FIX 7: emit a state change after the awaited onEnter so async onEnter
-			// side effects reach subscribers (harmless when there are none yet).
-			// It is the state change that ends the entry: `isEntering` is off.
-			this.endEntering(gen);
-			this.notifyStateChange();
-			if (guardRefresh?.failure && !abandoned()) {
-				this.handleError(guardRefresh.failure.error, "transition");
-			}
-		} catch (error) {
-			// Only the failure of the hook of an entry that is still this one
-			// arrives here (see above).
-			if (abandoned()) {
-				this.endEntering(gen);
-				return;
-			}
-			// The entry has ended, failed: the flag goes off with a state change
-			// of its own, before the error is reported.
-			this.endEntering(gen);
-			this.notifyStateChange();
+			// An observer: a throw is reported and the entry goes on to its
+			// end (the guards, the state change that turns isEntering off).
+			const enterFailure = this.callObserver(() =>
+				this.events.onStepEnter?.(initialStepId, this.state.data),
+			);
+			// The listener may have ended this session: nothing more of its
+			// entry is asked or announced.
 			if (this.generation !== gen) {
 				return;
 			}
-			this.handleError(error, "lifecycle");
+			if (enterFailure) {
+				this.handleError(enterFailure.error, "lifecycle");
+				if (this.generation !== gen) {
+					return;
+				}
+			}
+			this.debug(`Entered initial step: ${initialStepId}`);
+		}
+		// Recompute "skipped" for function `enabled` guards against the initial
+		// data (constructor and reset re-entry). Folded into the notify below.
+		// A refresh during which the entry was taken away has thrown its
+		// answers away (FINDING-71); when the entry is given back, the guards
+		// are asked again.
+		let guardRefresh: GuardRefresh | undefined;
+		if (this.hasFunctionGuards) {
+			for (;;) {
+				let lost = false;
+				const refresh = (yield this.refreshGuardStatuses(
+					() => (lost ||= !this.ownsEntry(gen, entry)),
+				)) as GuardRefresh | undefined;
+				if (!lost) {
+					guardRefresh = refresh;
+					break;
+				}
+			}
+		}
+		// FIX 7: emit a state change after the awaited onEnter so async onEnter
+		// side effects reach subscribers (harmless when there are none yet).
+		// It is the state change that ends the entry: `isEntering` is off.
+		this.endEntering(gen);
+		this.notifyStateChange();
+		if (guardRefresh?.failure && this.ownsEntry(gen, entry)) {
+			this.handleError(guardRefresh.failure.error, "transition");
 		}
 	}
 
@@ -1154,9 +1228,6 @@ export class WizardMachine<T extends WizardData> {
 			// End the session before the plugins are torn down: a plugin's
 			// destroy() that calls back finds a machine that is already inert.
 			this.supersedeOperations();
-			// An entry of the first step that waits for a move to be decided
-			// is over (the provisional record itself stays: `serialize()`).
-			this.releaseEntryWaiters(this.provisionalMove);
 			// A machine that is kept (in a closure, a ref) does not keep the
 			// listeners of the application alive.
 			this.fieldWatchers.clear();
@@ -1261,7 +1332,8 @@ export class WizardMachine<T extends WizardData> {
 	 * **A payload is checked whole before anything changes.** The envelope
 	 * and the type of every field (`version`, a known `currentStepId`, `data`
 	 * a plain object that can be cloned, whose prototype is `null` or the
-	 * `Object.prototype` of any realm: an instance of a class is refused;
+	 * `Object.prototype` of any realm, told by the prototype alone: an
+	 * instance of a class is refused, a `Symbol.toStringTag` does not matter;
 	 * `isValid` and `isCompleted` booleans, `validationErrors` absent, `null`
 	 * or a record of strings, `history` and `visitedSteps` arrays of known
 	 * step ids, `history` ending with the current step, `stepStatuses` a
@@ -1316,7 +1388,7 @@ export class WizardMachine<T extends WizardData> {
 		// The statuses of the restored state are its own: an "error" among them
 		// is no mark of a validateAll() of this session.
 		this.errorMarks.clear();
-		this.dropProvisionalMove();
+		this.provisionalMove = undefined;
 		this.stepHistory = prepared.history;
 		this.visitedSteps = prepared.visited;
 		this.state = prepared.state;
@@ -2060,7 +2132,7 @@ export class WizardMachine<T extends WizardData> {
 		const toErrorResult = (error: unknown): ValidationResult => ({
 			valid: false,
 			errors: {
-				_error: toError(error).message,
+				_error: messageOf(error),
 			},
 		});
 
@@ -3387,17 +3459,7 @@ export class WizardMachine<T extends WizardData> {
 		this.releaseEntryWaiters(provisional);
 	}
 
-	/**
-	 * Drops the provisional move, if any, because a `reset()` or a `restore()`
-	 * replaces the state: an entry of the first step that waits for it is over.
-	 */
-	private dropProvisionalMove(): void {
-		const provisional = this.provisionalMove;
-		this.provisionalMove = undefined;
-		this.releaseEntryWaiters(provisional);
-	}
-
-	/** Lets an entry that waits for the move go on (`entryGivenBack()`). */
+	/** Lets an entry that waits for the move pass its gate (`entryTurn()`). */
 	private releaseEntryWaiters(
 		provisional: ProvisionalMove<T> | undefined,
 	): void {
@@ -3407,42 +3469,6 @@ export class WizardMachine<T extends WizardData> {
 		for (const release of provisional.waiters.splice(0)) {
 			release();
 		}
-	}
-
-	/**
-	 * Whether the entry `entry` of the first step, of session `gen`, has been
-	 * taken away by a move that can still be taken back: one whose target is
-	 * being entered (`provisionalMove`).
-	 */
-	private entryMayComeBack(gen: number, entry: object): boolean {
-		return (
-			this.generation === gen &&
-			!this.isDestroyed &&
-			this.provisionalMove?.before.initialEntry === entry
-		);
-	}
-
-	/**
-	 * For an entry of the first step that has been taken away (FINDING-63):
-	 * when a move that can still be taken back took it, waits for that move
-	 * to be decided, and resolves whether the entry is back (the move was
-	 * taken back, FINDING-70). Resolves `false` at once otherwise, and when
-	 * the move is kept, or the session ends, or the wizard is destroyed
-	 * meanwhile.
-	 */
-	private async entryGivenBack(gen: number, entry: object): Promise<boolean> {
-		const provisional = this.provisionalMove;
-		if (provisional === undefined || !this.entryMayComeBack(gen, entry)) {
-			return false;
-		}
-		await new Promise<void>((resolve) => {
-			provisional.waiters.push(resolve);
-		});
-		return (
-			this.generation === gen &&
-			!this.isDestroyed &&
-			this.initialEntry === entry
-		);
 	}
 
 	/**
@@ -3720,7 +3746,7 @@ export class WizardMachine<T extends WizardData> {
 			this.enteringGen = gen;
 		}
 		this.errorMarks.clear();
-		this.dropProvisionalMove();
+		this.provisionalMove = undefined;
 		this.stepHistory = [initialStepId];
 		this.visitedSteps = new Set([initialStepId]);
 		this.state = {
@@ -4069,6 +4095,11 @@ export class WizardMachine<T extends WizardData> {
 	private supersedeOperations(): void {
 		this.generation++;
 		this.activeOperation = undefined;
+		// An entry of the first step that waits for a move to be decided is
+		// over with its session; a cancel that is still pending does not keep
+		// it waiting (FINDING-78). The provisional record itself stays until
+		// the state is replaced: `serialize()` reports it.
+		this.releaseEntryWaiters(this.provisionalMove);
 	}
 
 	/**
@@ -4738,23 +4769,33 @@ export class WizardMachine<T extends WizardData> {
 			}
 		};
 		// The data is installed as a copy of its own fields: it must be a plain
-		// object, or its prototype (a class's methods, getters) would be
-		// silently dropped (FINDING-72). Plain: no prototype, or an
-		// `Object.prototype` of any realm, which is the end of its chain and
-		// has that realm's `Object` as its constructor.
+		// object, or its prototype (a class's methods, getters, inherited
+		// fields) would be silently dropped (FINDING-72). Plain: no prototype,
+		// or the `Object.prototype` of any realm. Told by the prototype alone,
+		// not by `Object.prototype.toString`, which a `Symbol.toStringTag` of
+		// the data's own changes (FINDING-80). Another realm's
+		// `Object.prototype` ends its chain, and its own `constructor` is that
+		// realm's intrinsic `Object`, whose own `prototype` is it; a prototype
+		// that only names `Object` as its constructor is not it (FINDING-79).
+		// Never throws: a value that cannot be looked at is not plain.
 		const isPlainObject = (
 			value: unknown,
 		): value is Record<string, unknown> => {
-			if (!isRecord(value)) {
-				return false;
-			}
 			try {
+				if (
+					typeof value !== "object" ||
+					value === null ||
+					Array.isArray(value)
+				) {
+					return false;
+				}
 				const proto: unknown = Object.getPrototypeOf(value);
 				if (proto === null || proto === Object.prototype) {
 					return true;
 				}
 				if (
 					typeof proto !== "object" ||
+					proto === null ||
 					Object.getPrototypeOf(proto) !== null
 				) {
 					return false;
@@ -4763,7 +4804,11 @@ export class WizardMachine<T extends WizardData> {
 					proto,
 					"constructor",
 				)?.value;
-				return typeof ctor === "function" && ctor.name === "Object";
+				return (
+					typeof ctor === "function" &&
+					Object.getOwnPropertyDescriptor(ctor, "prototype")?.value === proto &&
+					INTRINSIC_OBJECT_SOURCE.test(Function.prototype.toString.call(ctor))
+				);
 			} catch {
 				return false;
 			}
