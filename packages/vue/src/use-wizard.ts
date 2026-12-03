@@ -4,6 +4,7 @@ import {
 	createWizardActions,
 	type LoadingState,
 	type NavigationState,
+	toError,
 	type WizardCallbacks,
 } from "@wizardkit/state";
 import { type ComputedRef, computed, onScopeDispose, shallowRef } from "vue";
@@ -96,7 +97,7 @@ export function useWizard<T extends WizardData>(
 	// reset()/restore() failures (e.g. WizardRestoreError from a malformed
 	// snapshot) go to the user's onError, falling back to console.error.
 	const reportError = (error: unknown) => {
-		const err = error instanceof Error ? error : new Error(String(error));
+		const err = toError(error);
 		if (onError) {
 			onError(err);
 		} else {

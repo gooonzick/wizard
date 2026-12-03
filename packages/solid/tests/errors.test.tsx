@@ -109,6 +109,31 @@ describe("errors", () => {
 		expect(wizard.currentStepId).toBe("plan");
 	});
 
+	it("E3b: an effect throwing a value that cannot be printed: onError gets an Error with it as cause (FINDING-68)", async () => {
+		const onError = vi.fn();
+		const wizard = makeWizard({ onError });
+		await flush();
+		wizard.actions.updateField("name", "ada");
+		const thrown = Object.create(null);
+
+		createRoot((dispose) => {
+			disposers.push(dispose);
+			createEffect(() => {
+				if (wizard.isNavigating) {
+					throw thrown;
+				}
+			});
+		});
+
+		await expect(wizard.goNext()).resolves.toBe(true);
+
+		expect(onError).toHaveBeenCalledTimes(1);
+		const reported = onError.mock.calls[0][0] as Error;
+		expect(reported).toBeInstanceOf(Error);
+		expect(reported.cause).toBe(thrown);
+		expect(wizard.currentStepId).toBe("plan");
+	});
+
 	it("E4: an effect throwing on the async navigation recompute goes to onError", async () => {
 		const onError = vi.fn();
 		const wizard = makeWizard({

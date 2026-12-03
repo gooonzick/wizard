@@ -653,7 +653,10 @@ and the plugin keeps it.
   write); `onDataChange` saves debounced; `onComplete` clears (or saves when
   `clearOnComplete: false`) and then goes inert until the next reset or a restore of an
   unfinished state (a `restore()` puts the plugin in the state the restored wizard is in: an
-  unfinished draft is saved again, a completed one is not); `onReset` — which also
+  unfinished draft is saved again, a completed one is not, and a save still held back by the
+  debounce is dropped and the record cleared, as on completion); a plugin that is attached
+  to a wizard that is already completed (`use()` after the completion, or after an earlier
+  plugin restored a completed state) is inert from the start; `onReset` — which also
   covers `cancel()` — drops the pending payload first, so a write scheduled just before a
   cancel can never land with pre-cancel data. `onInit` never saves. The plugin never vetoes a
   transition and never adds latency to navigation: no hook awaits the storage write.

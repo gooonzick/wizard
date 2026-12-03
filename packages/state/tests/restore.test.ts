@@ -107,8 +107,9 @@ describe("WizardStateManager.runRestore", () => {
 		expect(mgr.getStateSnapshot().currentStepId).toBe("step1"); // unchanged
 	});
 
-	// T3 — rejection propagates as an Error; loading channel saw set+clear.
-	it("surfaces the rejection as an Error and clears loading via finally", async () => {
+	// T3 — rejection propagates as an Error; a refused restore changes
+	// nothing, the loading channel included (FINDING-61).
+	it("surfaces the rejection as an Error and leaves the loading channel alone", async () => {
 		const { manager: mgr } = createWiredManager<D>(def, { name: "a" });
 		await settle();
 
@@ -127,8 +128,7 @@ describe("WizardStateManager.runRestore", () => {
 		} as unknown as Parameters<typeof mgr.runRestore>[0];
 
 		await expect(mgr.runRestore(bad)).rejects.toBeInstanceOf(Error);
-		// setLoadingState fired at the start AND in the finally block.
-		expect(loadingListener.mock.calls.length).toBeGreaterThanOrEqual(2);
+		expect(loadingListener).not.toHaveBeenCalled();
 		expect(mgr.getLoadingSnapshot()).toEqual({
 			isValidating: false,
 			isSubmitting: false,

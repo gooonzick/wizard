@@ -1,4 +1,4 @@
-import { WizardRestoreError } from "../errors";
+import { toError, WizardRestoreError } from "../errors";
 import type { WizardSerializedState } from "../machine/wizard-machine";
 import type { WizardMachineReadonly, WizardPlugin } from "./types";
 
@@ -346,8 +346,6 @@ export function createPersistencePlugin<TData>(
 		ready.resolve(o);
 	};
 
-	const toError = (e: unknown): Error =>
-		e instanceof Error ? e : new Error(String(e));
 	const isPromise = (v: unknown): v is Promise<unknown> =>
 		typeof (v as { then?: unknown } | null | undefined)?.then === "function";
 
@@ -936,6 +934,10 @@ export function createPersistencePlugin<TData>(
 				previous.ready = null;
 			}
 			const session = createSession(view, deferred, recordId);
+			// A wizard that is completed when the plugin arrives (`use()` after
+			// the completion, or an earlier plugin restored a completed state)
+			// is saved no more than one that completes later (FINDING-66).
+			session.inert = clearOnComplete && view.snapshot?.isCompleted === true;
 			current = session;
 			if (previous && !previous.ended) {
 				void endSession(previous);
@@ -1020,6 +1022,14 @@ export function createPersistencePlugin<TData>(
 			// state put back is not (with `clearOnComplete`), as on completion
 			// (FINDING-57).
 			session.inert = clearOnComplete && state.isCompleted;
+			if (session.inert) {
+				// As on completion: a save that is still held back (a debounce
+				// that has not run out) would write the completed wizard when it
+				// runs, so it is dropped, and the record is cleared (FINDING-65).
+				cancelTimer(session);
+				hold(session, null);
+				schedule(session, "clear", true);
+			}
 		},
 
 		onReset(): void {

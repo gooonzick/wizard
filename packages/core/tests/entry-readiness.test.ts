@@ -174,10 +174,11 @@ describe("snapshot.isEntering", () => {
 		expect(machine.snapshot.currentStepId).toBe("details");
 		expect(machine.snapshot.isEntering).toBe(false);
 		expect(calls).toEqual(["onEnter:intro", "onEnter:details"]);
-		// The first step's entry is not dropped by the move: it ends late.
+		// The move ended the first step's entry (FINDING-63): its hook runs to
+		// its end, and nothing is announced for it.
 		open();
 		await tick();
-		expect(events).toEqual(["enter:details", "enter:intro"]);
+		expect(events).toEqual(["enter:details"]);
 		expect(machine.snapshot.isEntering).toBe(false);
 
 		// Back on the first step: a navigation enters it, which is no entry of

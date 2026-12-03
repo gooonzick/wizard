@@ -1,0 +1,205 @@
+import { describe, expect, it, vi } from "vitest";
+import { WizardStepLoadError } from "../src/errors";
+import { WizardMachine } from "../src/machine/wizard-machine";
+import { createPersistencePlugin } from "../src/plugins/persistence";
+import type { WizardPlugin } from "../src/plugins/types";
+import type { WizardDefinition } from "../src/types/definition";
+import { tick } from "./operation-fixtures";
+
+// A thrown value that cannot be turned into a string (FINDING-68, reviewer
+// C4): `Object.create(null)` has no `toString`, so `String(value)` throws a
+// `TypeError`. Wherever the library makes an `Error` of a thrown value, it
+// falls back to an `Error` with a fixed message whose `cause` is the value,
+// and the operation that reports it is not affected.
+
+type Data = { name: string };
+
+const UNPRINTABLE = "A value that is not an Error was thrown";
+
+const unprintable = (): object => Object.create(null);
+
+describe("an unprintable thrown value (FINDING-68)", () => {
+	it("onReset throws it: reset() does not throw, onError gets an Error with the value as cause", async () => {
+		const thrown = unprintable();
+		const onError = vi.fn();
+		const pluginErrors: Error[] = [];
+		const plugin: WizardPlugin<Data> = {
+			name: "errors",
+			onError: (error) => void pluginErrors.push(error),
+		};
+		const machine = new WizardMachine<Data>(
+			{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+			{},
+			{ name: "" },
+			{
+				onReset: () => {
+					throw thrown;
+				},
+				onError,
+			},
+			[plugin],
+		);
+
+		expect(() => machine.reset()).not.toThrow();
+		await tick();
+
+		expect(onError).toHaveBeenCalledTimes(1);
+		const reported = onError.mock.calls[0][0] as Error;
+		expect(reported).toBeInstanceOf(Error);
+		expect(reported.message).toBe(UNPRINTABLE);
+		expect(reported.cause).toBe(thrown);
+		expect(pluginErrors).toEqual([reported]);
+	});
+
+	it("an onEnter rejects with it: the move is refused and the error is reported", async () => {
+		const thrown = unprintable();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: {
+						id: "b",
+						onEnter: () => Promise.reject(thrown),
+					},
+				},
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		await expect(machine.goNext()).rejects.toBe(thrown);
+		expect(machine.snapshot.currentStepId).toBe("a");
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0].cause).toBe(thrown);
+	});
+
+	it("a lazy load rejects with it: a WizardStepLoadError with a readable message", async () => {
+		const thrown = unprintable();
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{
+				id: "u",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: { id: "b", load: () => Promise.reject(thrown) },
+				},
+			},
+			{},
+			{ name: "" },
+			{ onError },
+		);
+
+		const failure = await machine.goNext().catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(WizardStepLoadError);
+		expect((failure as Error).message).toBe(
+			`Failed to load step "b": ${UNPRINTABLE}`,
+		);
+		expect((failure as Error).cause).toBe(thrown);
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+
+	it("validateAll(): a validator that throws it makes its step invalid with a readable _error", async () => {
+		const definition: WizardDefinition<Data> = {
+			id: "u",
+			initialStepId: "a",
+			steps: {
+				a: {
+					id: "a",
+					validate: () => {
+						throw unprintable();
+					},
+				},
+			},
+		};
+		const machine = new WizardMachine<Data>(definition, {}, { name: "" });
+
+		const summary = await machine.validateAll();
+
+		expect(summary.valid).toBe(false);
+		expect(summary.steps[0].errors).toEqual({ _error: UNPRINTABLE });
+	});
+
+	it("the persistence plugin: a load and a save that throw it are reported as Errors", async () => {
+		const loadThrown = unprintable();
+		const saveThrown = unprintable();
+		const onRestoreError = vi.fn();
+		const onSaveError = vi.fn();
+		const plugin = createPersistencePlugin<Data>({
+			adapter: {
+				load: () => {
+					throw loadThrown;
+				},
+				save: () => {
+					throw saveThrown;
+				},
+				clear: () => undefined,
+			},
+			debounceMs: 0,
+			onRestoreError,
+			onSaveError,
+		});
+		const machine = new WizardMachine<Data>(
+			{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+			{},
+			{ name: "" },
+			{},
+			[plugin],
+		);
+
+		const outcome = await plugin.ready;
+		expect(outcome.status).toBe("failed");
+		expect(onRestoreError).toHaveBeenCalledTimes(1);
+		expect(onRestoreError.mock.calls[0][0].message).toBe(UNPRINTABLE);
+		expect(onRestoreError.mock.calls[0][0].cause).toBe(loadThrown);
+
+		machine.updateField("name", "typed");
+		await plugin.flush();
+		expect(onSaveError).toHaveBeenCalledTimes(1);
+		expect(onSaveError.mock.calls[0][0].cause).toBe(saveThrown);
+	});
+
+	it("a value whose toString throws gets the same fallback", async () => {
+		const thrown = {
+			toString() {
+				throw new Error("no");
+			},
+		};
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+			{},
+			{ name: "" },
+			{
+				onReset: () => {
+					throw thrown;
+				},
+				onError,
+			},
+		);
+		machine.reset();
+		expect(onError.mock.calls[0][0].message).toBe(UNPRINTABLE);
+		expect(onError.mock.calls[0][0].cause).toBe(thrown);
+	});
+
+	it("a printable value keeps its message", async () => {
+		const onError = vi.fn();
+		const machine = new WizardMachine<Data>(
+			{ id: "u", initialStepId: "a", steps: { a: { id: "a" } } },
+			{},
+			{ name: "" },
+			{
+				onReset: () => {
+					throw "plain string";
+				},
+				onError,
+			},
+		);
+		machine.reset();
+		expect(onError.mock.calls[0][0].message).toBe("plain string");
+	});
+});

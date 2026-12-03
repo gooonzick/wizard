@@ -1,4 +1,6 @@
 import {
+	describeValue,
+	toError,
 	WizardAbortError,
 	WizardConfigurationError,
 	WizardDestroyedError,
@@ -295,6 +297,10 @@ interface MoveRecord<T> {
 	readonly targetWasVisited: boolean;
 	readonly pendingInitialEntryGen: number | undefined;
 	readonly errorMarks: Map<StepId, StepStatus>;
+	/** The entry of the first step that was pending (`initialEntry`). */
+	readonly initialEntry: object | undefined;
+	/** `enteringGen` (`snapshot.isEntering`) of before the commit. */
+	readonly enteringGen: number | undefined;
 }
 
 /**
@@ -302,7 +308,6 @@ interface MoveRecord<T> {
  * it can still be taken back, and `serialize()` reports `before` meanwhile.
  */
 interface ProvisionalMove<T> {
-	readonly op: Operation;
 	readonly stepId: StepId;
 	readonly before: MoveRecord<T>;
 }
@@ -658,6 +663,13 @@ export class WizardMachine<T extends WizardData> {
 	 */
 	private provisionalMove: ProvisionalMove<T> | undefined;
 	/**
+	 * The entry of the first step that `initializeFirstStep()` is running, by
+	 * identity. A committed move takes it away (the user left the step: the
+	 * entry announces nothing more, FINDING-63), and a move that is taken back
+	 * (its target failed to enter) gives it back.
+	 */
+	private initialEntry: object | undefined;
+	/**
 	 * @param plugins Optional plugins to register at construction time.
 	 *   Each plugin's `onInit` is dispatched fire-and-forget and may run
 	 *   concurrently with the initial step's `onEnter` — plugins must not
@@ -808,12 +820,18 @@ export class WizardMachine<T extends WizardData> {
 		// it. Leaving it without validation never enters it (see
 		// navigateToStep). If the user navigated away during the load, the
 		// initial step is neither entered nor reported as failed.
+		// This entry, until a navigation leaves the step (FINDING-63): from
+		// then on it is over, eager or lazy, also when the user comes back to
+		// the step before the hook has settled (the return is an entry of its
+		// own). Its hook runs to its end, but nothing comes of it.
+		const entry = {};
+		this.initialEntry = entry;
+		const abandoned = () =>
+			this.generation !== gen || this.initialEntry !== entry;
 		const left = () =>
-			this.generation !== gen ||
+			abandoned() ||
 			this.isDestroyed ||
 			this.state.currentStepId !== initialStepId;
-		// Captured synchronously: the post-onEnter drift check below applies only
-		// to lazy initial steps, so non-lazy wizards keep their exact behaviour.
 		const wasLazy = this.needsLoad(initialStepId);
 		let entered = true;
 		if (wasLazy) {
@@ -841,18 +859,9 @@ export class WizardMachine<T extends WizardData> {
 			if (entered) {
 				const initialStep = this.resolvedStep(initialStepId);
 				if (initialStep.onEnter) {
-					await this.runLifecycleHook(
-						initialStep,
-						"onEnter",
-						() =>
-							this.generation !== gen ||
-							(wasLazy && this.state.currentStepId !== initialStepId),
-					);
+					await this.runLifecycleHook(initialStep, "onEnter", abandoned);
 				}
-				if (
-					this.generation !== gen ||
-					(wasLazy && this.state.currentStepId !== initialStepId)
-				) {
+				if (abandoned()) {
 					this.endEntering(gen);
 					return;
 				}
@@ -895,9 +904,10 @@ export class WizardMachine<T extends WizardData> {
 			}
 		} catch (error) {
 			// The entry of a session that is over (reset / cancel / restore /
-			// destroy while onEnter was pending) fails without a report: the
-			// error belongs to no state anybody can see.
-			if (this.generation !== gen) {
+			// destroy while onEnter was pending), or one the user left, fails
+			// without a report: the error belongs to no state anybody can see.
+			if (abandoned()) {
+				this.endEntering(gen);
 				return;
 			}
 			// The entry has ended, failed: the flag goes off with a state change
@@ -1187,24 +1197,36 @@ export class WizardMachine<T extends WizardData> {
 	 * Restores a previously serialized wizard runtime state.
 	 *
 	 * The state comes back as it was serialized, its validation state
-	 * (`isValid`, `validationErrors`) included: no validator runs, and the
-	 * restore emits exactly one `onStateChange`. `serialize()` right after
-	 * returns what was restored (a round trip; the current step is added to
-	 * `visitedSteps` when a payload lacks it). Call `validate()` afterwards to
-	 * have the restored step checked against its data; a navigation and
-	 * `submit()` validate the step themselves, whatever `isValid` says. No
-	 * step hook (`onEnter`, `onLeave`) is replayed. Every plugin whose `onInit`
-	 * has been called is told with `onRestore` after the state change. A lazy
-	 * step that is restored before it was loaded is loaded then (it flips
-	 * `isLoadingStep`, which is a state change of its own).
+	 * (`isValid`, `validationErrors`) and every step status included (also an
+	 * explicit status of the current step, such as `"skipped"`): no validator
+	 * runs, and the restore emits one `onStateChange` of its own. When the
+	 * restored step is a lazy step that has not been loaded yet, it is loaded
+	 * then, and the load is announced like any other: `isLoadingStep` on,
+	 * then off (two more state changes). `serialize()` right after returns
+	 * what was restored (a round trip; the current step is added to
+	 * `visitedSteps` when a payload lacks it, and gets `"active"` when the
+	 * payload has no status for it). Call `validate()` afterwards to have the
+	 * restored step checked against its data; a navigation and `submit()`
+	 * validate the step themselves, whatever `isValid` says. No step hook
+	 * (`onEnter`, `onLeave`) is replayed. Every plugin whose `onInit` has been
+	 * called is told with `onRestore` after the state change.
+	 *
+	 * **A payload is checked whole before anything changes.** The envelope
+	 * and the type of every field (`version`, a known `currentStepId`, `data`
+	 * a plain object that can be cloned, `isValid` and `isCompleted`
+	 * booleans, `validationErrors` absent, `null` or a record of strings,
+	 * `history` and `visitedSteps` arrays of known step ids, `history` ending
+	 * with the current step, `stepStatuses` a record of known statuses of
+	 * known steps). A payload that fails throws `WizardRestoreError` (for data
+	 * that cannot be cloned, with the original error as `cause`) and changes
+	 * nothing at all: the work in flight is not superseded and goes on, no
+	 * field of the state is replaced, nothing is announced.
 	 *
 	 * Like `reset()`, a successful restore SUPERSEDES any in-flight async work:
 	 * it bumps the abort generation, so a pending transition (e.g. `goNext()`
 	 * awaiting `onLeave`), a pending `validate()`, and the constructor's /
 	 * `reset()`'s pending initial-step `onEnter` resume as silent no-ops instead
-	 * of committing over (or emitting against) the restored state. An invalid
-	 * payload throws `WizardRestoreError` BEFORE the bump, leaving in-flight work
-	 * untouched.
+	 * of committing over (or emitting against) the restored state.
 	 *
 	 * **A restore while the first step is being entered** (`snapshot.isEntering`:
 	 * right after construction or a `reset()`, while the initial step's
@@ -1229,7 +1251,10 @@ export class WizardMachine<T extends WizardData> {
 		if (this.isDestroyed) {
 			return;
 		}
-		this.assertRestorableState(serializedState);
+		// Everything the restore puts in place is prepared and checked first: a
+		// payload that is refused (`WizardRestoreError`) changes nothing at
+		// all, and the work in flight goes on (FINDING-61).
+		const prepared = this.prepareRestore(serializedState);
 
 		// Supersede in-flight transitions / initial-step entry (mirrors reset())
 		// and drop their lock.
@@ -1244,29 +1269,9 @@ export class WizardMachine<T extends WizardData> {
 		// is no mark of a validateAll() of this session.
 		this.errorMarks.clear();
 		this.provisionalMove = undefined;
-		this.stepHistory = [...serializedState.history];
-		this.visitedSteps = new Set([
-			...serializedState.visitedSteps,
-			serializedState.currentStepId,
-		]);
-
-		this.state = {
-			currentStepId: serializedState.currentStepId,
-			data: this.cloneData(serializedState.data),
-			isValid: serializedState.isValid,
-			isCompleted: serializedState.isCompleted,
-			// FIX 6: a restored state sitting on the initial step is not canGoBack,
-			// matching the first-step definition used elsewhere in the machine.
-			// Neither is a completed one: Back is refused there.
-			canGoBack:
-				!serializedState.isCompleted &&
-				serializedState.currentStepId !== this.definition.initialStepId &&
-				this.stepHistory.length > 1,
-			validationErrors: serializedState.validationErrors
-				? { ...serializedState.validationErrors }
-				: undefined,
-			stepStatuses: this.normalizeRestoredStepStatuses(serializedState),
-		};
+		this.stepHistory = prepared.history;
+		this.visitedSteps = prepared.visited;
+		this.state = prepared.state;
 
 		// The validation state comes back as it was serialized: no validator
 		// runs here, and this is the one state change of the restore
@@ -2007,7 +2012,7 @@ export class WizardMachine<T extends WizardData> {
 		const toErrorResult = (error: unknown): ValidationResult => ({
 			valid: false,
 			errors: {
-				_error: error instanceof Error ? error.message : String(error),
+				_error: toError(error).message,
 			},
 		});
 
@@ -3164,6 +3169,8 @@ export class WizardMachine<T extends WizardData> {
 			targetWasVisited: this.visitedSteps.has(stepId),
 			pendingInitialEntryGen: this.pendingInitialEntryGen,
 			errorMarks: new Map(this.errorMarks),
+			initialEntry: this.initialEntry,
+			enteringGen: this.enteringGen,
 		};
 
 		// The commit: from here on the step has been left. The validation state
@@ -3172,6 +3179,10 @@ export class WizardMachine<T extends WizardData> {
 		// No user code runs between here and the state write below.
 		op.committed = "move";
 		this.validationRun++;
+		// The step is left: an entry of the first step that is still pending
+		// is over, and `isEntering` goes off with this move (FINDING-63).
+		this.initialEntry = undefined;
+		this.enteringGen = undefined;
 
 		// Update history stack (commit AFTER the veto/stale checks above).
 		if (popHistory > 0) {
@@ -3225,7 +3236,7 @@ export class WizardMachine<T extends WizardData> {
 			if (targetStep.onEnter) {
 				// Until the target has been entered the move can be taken back:
 				// `serialize()` reports the state of before it meanwhile.
-				const provisional = { op, stepId, before: beforeMove };
+				const provisional = { stepId, before: beforeMove };
 				this.provisionalMove = provisional;
 				try {
 					await this.runLifecycleHook(targetStep, "onEnter", () =>
@@ -3338,6 +3349,8 @@ export class WizardMachine<T extends WizardData> {
 			this.visitedSteps.delete(stepId);
 		}
 		this.pendingInitialEntryGen = before.pendingInitialEntryGen;
+		this.initialEntry = before.initialEntry;
+		this.enteringGen = before.enteringGen;
 		this.state = { ...before.state, data: this.state.data };
 		this.errorMarks = before.errorMarks;
 	}
@@ -3754,6 +3767,10 @@ export class WizardMachine<T extends WizardData> {
 		// FIX 1: the wizard is ALWAYS returned to its initial state, even when
 		// a cancel handler throws. reset() ends this cancel's session and so
 		// releases its lock.
+		// The session the cancel's own reset begins (`reset()` moves the
+		// generation on by one): its failure is reported there, and not into a
+		// session that a listener of the reset began after it (FINDING-67).
+		const resetGen = this.generation + 1;
 		this.reset();
 		this.debug("Wizard cancelled");
 
@@ -3764,10 +3781,12 @@ export class WizardMachine<T extends WizardData> {
 			if (this.isDestroyed) {
 				return;
 			}
-			this.handleError(failure.error, "lifecycle");
+			if (this.generation === resetGen) {
+				this.handleError(failure.error, "lifecycle");
+			}
 			throw failure.error;
 		}
-		if (observerFailure && !this.isDestroyed) {
+		if (observerFailure && !this.isDestroyed && this.generation === resetGen) {
 			this.handleError(observerFailure.error, "lifecycle");
 		}
 	}
@@ -4518,42 +4537,150 @@ export class WizardMachine<T extends WizardData> {
 		// Isolate subscriber throws (mirrors emitDataChange): a throwing
 		// onStateChange must not reject the in-flight operation. handleError only
 		// calls events.onError and the plugin host, so it cannot recurse here.
+		// A listener that ended the session (reset, restore, cancel, destroy)
+		// and then threw is obeyed, and its throw is not reported: it would
+		// reach the session that replaced the one it was told about
+		// (FINDING-67), as for every other observer.
+		const gen = this.generation;
 		try {
 			this.events.onStateChange?.(this.snapshot);
 		} catch (err) {
+			if (this.generation !== gen) {
+				return;
+			}
 			this.handleError(err, "state");
 		}
 	}
 
+	/**
+	 * Checks a payload of `restore()` and builds what the restore puts in
+	 * place, without changing anything: the restore assigns the result only
+	 * once nothing can refuse it any more (FINDING-61). Throws
+	 * `WizardRestoreError` for a payload that is not a serialized state of
+	 * this wizard (FINDING-62), also for data that cannot be cloned (the
+	 * original error is its `cause`).
+	 */
+	private prepareRestore(serializedState: WizardSerializedState<T>): {
+		state: InternalState<T>;
+		history: StepId[];
+		visited: Set<StepId>;
+	} {
+		this.assertRestorableState(serializedState);
+		let data: T;
+		try {
+			data = this.cloneData(serializedState.data);
+		} catch (error) {
+			throw new WizardRestoreError("Serialized data cannot be cloned", {
+				cause: error,
+			});
+		}
+		const history = [...serializedState.history];
+		const errors = serializedState.validationErrors;
+		return {
+			history,
+			visited: new Set([
+				...serializedState.visitedSteps,
+				serializedState.currentStepId,
+			]),
+			state: {
+				currentStepId: serializedState.currentStepId,
+				data,
+				isValid: serializedState.isValid,
+				isCompleted: serializedState.isCompleted,
+				// FIX 6: a restored state sitting on the initial step is not
+				// canGoBack, matching the first-step definition used elsewhere in
+				// the machine. Neither is a completed one: Back is refused there.
+				canGoBack:
+					!serializedState.isCompleted &&
+					serializedState.currentStepId !== this.definition.initialStepId &&
+					history.length > 1,
+				// `null` is taken for "no errors", like a missing field.
+				validationErrors: errors ? { ...errors } : undefined,
+				stepStatuses: this.normalizeRestoredStepStatuses(serializedState),
+			},
+		};
+	}
+
+	/**
+	 * The checks of `prepareRestore()`: the envelope and the type of every
+	 * field (FINDING-62), so that a payload that arrives as JSON (a stored
+	 * draft, a server) cannot put a value of the wrong type into the state.
+	 * Untrusted values are described with `describeValue()`, which cannot
+	 * throw.
+	 */
 	private assertRestorableState(
 		serializedState: WizardSerializedState<T>,
 	): void {
-		if (!serializedState || typeof serializedState !== "object") {
+		const isRecord = (value: unknown): value is Record<string, unknown> =>
+			typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value) &&
+			// Realm-safe: a payload parsed in another realm (an iframe) has
+			// another `Object.prototype`.
+			Object.prototype.toString.call(value) === "[object Object]";
+		const isStepIdList = (value: unknown): value is StepId[] =>
+			Array.isArray(value) &&
+			value.every((stepId) => typeof stepId === "string");
+
+		if (!isRecord(serializedState)) {
 			throw new WizardRestoreError("Serialized state must be an object");
 		}
 
 		if (serializedState.version !== SERIALIZED_STATE_VERSION) {
 			throw new WizardRestoreError(
-				`Unsupported serialized wizard state version: ${serializedState.version}`,
+				`Unsupported serialized wizard state version: ${describeValue(serializedState.version)}`,
 			);
 		}
 
-		if (!this.isKnownStepId(serializedState.currentStepId)) {
+		if (
+			typeof serializedState.currentStepId !== "string" ||
+			!this.isKnownStepId(serializedState.currentStepId)
+		) {
 			throw new WizardRestoreError(
-				`Serialized current step "${serializedState.currentStepId}" does not exist`,
+				`Serialized current step "${describeValue(serializedState.currentStepId)}" does not exist`,
 			);
 		}
 
 		// FIX 5: data must be present, otherwise cloneData(undefined) yields an
-		// undefined state.data and a downstream crash.
+		// undefined state.data and a downstream crash. And it must be an object
+		// (FINDING-62): every write spreads it.
 		if (serializedState.data === undefined) {
 			throw new WizardRestoreError(
 				"Serialized state is missing required `data`",
 			);
 		}
+		if (!isRecord(serializedState.data)) {
+			throw new WizardRestoreError("Serialized `data` must be an object");
+		}
+
+		if (typeof serializedState.isValid !== "boolean") {
+			throw new WizardRestoreError("Serialized `isValid` must be a boolean");
+		}
+		if (typeof serializedState.isCompleted !== "boolean") {
+			throw new WizardRestoreError(
+				"Serialized `isCompleted` must be a boolean",
+			);
+		}
+
+		const errors: unknown = serializedState.validationErrors;
+		if (errors !== undefined && errors !== null) {
+			if (
+				!isRecord(errors) ||
+				!Object.values(errors).every((message) => typeof message === "string")
+			) {
+				throw new WizardRestoreError(
+					"Serialized `validationErrors` must map fields to messages",
+				);
+			}
+		}
 
 		if (!Array.isArray(serializedState.history)) {
 			throw new WizardRestoreError("Serialized history must be an array");
+		}
+		if (!isStepIdList(serializedState.history)) {
+			throw new WizardRestoreError(
+				"Serialized history must list step ids (strings)",
+			);
 		}
 
 		if (serializedState.history.length === 0) {
@@ -4572,12 +4699,13 @@ export class WizardMachine<T extends WizardData> {
 		if (!Array.isArray(serializedState.visitedSteps)) {
 			throw new WizardRestoreError("Serialized visitedSteps must be an array");
 		}
+		if (!isStepIdList(serializedState.visitedSteps)) {
+			throw new WizardRestoreError(
+				"Serialized visitedSteps must list step ids (strings)",
+			);
+		}
 
-		if (
-			!serializedState.stepStatuses ||
-			typeof serializedState.stepStatuses !== "object" ||
-			Array.isArray(serializedState.stepStatuses)
-		) {
+		if (!isRecord(serializedState.stepStatuses)) {
 			throw new WizardRestoreError("Serialized stepStatuses must be an object");
 		}
 
@@ -4600,14 +4728,25 @@ export class WizardMachine<T extends WizardData> {
 					`Serialized step status references unknown step "${stepId}"`,
 				);
 			}
-			if (!VALID_STEP_STATUSES.has(status as StepStatus)) {
+			if (
+				typeof status !== "string" ||
+				!VALID_STEP_STATUSES.has(status as StepStatus)
+			) {
 				throw new WizardRestoreError(
-					`Serialized step "${stepId}" has invalid status "${status}"`,
+					`Serialized step "${stepId}" has invalid status "${describeValue(status)}"`,
 				);
 			}
 		}
 	}
 
+	/**
+	 * The statuses of a restored state: those it was serialized with, every
+	 * one of them, the current step's included (FINDING-64: an explicit
+	 * `"skipped"` or `"pristine"` of the current step comes back as it was,
+	 * so serialize → restore → serialize is a round trip). A step the payload
+	 * has no status for gets the one a fresh wizard on that step would give
+	 * it (`"active"` for the current step).
+	 */
 	private normalizeRestoredStepStatuses(
 		serializedState: WizardSerializedState<T>,
 	): Record<StepId, StepStatus> {
@@ -4616,19 +4755,6 @@ export class WizardMachine<T extends WizardData> {
 			serializedState.stepStatuses,
 		)) {
 			statuses[stepId as StepId] = status as StepStatus;
-		}
-		if (!serializedState.isCompleted) {
-			// FIX 4: preserve a meaningful serialized status for the current step;
-			// only default to "active" when there is no meaningful serialized status.
-			const serializedCurrent =
-				serializedState.stepStatuses[serializedState.currentStepId];
-			const isMeaningful =
-				serializedCurrent === "completed" ||
-				serializedCurrent === "error" ||
-				serializedCurrent === "visited";
-			if (!isMeaningful) {
-				statuses[serializedState.currentStepId] = "active";
-			}
 		}
 		return statuses;
 	}
@@ -5040,7 +5166,9 @@ export class WizardMachine<T extends WizardData> {
 		stepId?: StepId,
 		data?: T,
 	): void {
-		const err = error instanceof Error ? error : new Error(String(error));
+		// `toError` never throws: a value that cannot be printed becomes an
+		// Error with a fixed message and the value as its `cause` (FINDING-68).
+		const err = toError(error);
 		// The context is that of the report: captured before the listener is
 		// called, which may reset, restore or destroy the wizard. The plugins
 		// of a session that ended there are not told of the error at all.

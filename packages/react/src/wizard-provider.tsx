@@ -10,6 +10,7 @@ import type {
 import {
 	createMachineAndManager,
 	createWizardActions,
+	toError,
 	type WizardBindingActions,
 	type WizardStateManager,
 } from "@wizardkit/state";
@@ -161,9 +162,7 @@ export function WizardProvider<T extends WizardData>({
 	// stale despite the empty dependency array — same contract as the
 	// `getCallbacks` reader passed to createMachineAndManager below.
 	const reportError = useCallback((error: unknown) => {
-		callbacksRef.current.onError?.(
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		callbacksRef.current.onError?.(toError(error));
 	}, []);
 
 	// Ref-guarded lazy creation. useRef persists across StrictMode's double

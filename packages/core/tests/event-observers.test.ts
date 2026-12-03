@@ -507,3 +507,95 @@ describe("a throwing onError", () => {
 		expect(machine.snapshot.currentStepId).toBe("b");
 	});
 });
+
+describe("an onStateChange that ended the session and then threw (FINDING-67)", () => {
+	it("a reset from the listener: nothing is reported into the new session", async () => {
+		const onError = vi.fn();
+		let armed = false;
+		const recorded = wizard({
+			onStateChange: () => {
+				if (!armed) return;
+				armed = false;
+				recorded.machine.reset();
+				boom("onStateChange");
+			},
+			onError,
+		});
+		await tick();
+		armed = true;
+
+		recorded.machine.updateField("name", "typed");
+		await tick();
+
+		expect(onError).not.toHaveBeenCalled();
+		expect(recorded.errors).toEqual([]);
+		expect(recorded.machine.snapshot.data.name).toBe("");
+	});
+
+	it("a restore or a destroy from the listener: nothing is reported either", async () => {
+		for (const end of ["restore", "destroy"] as const) {
+			const onError = vi.fn();
+			let armed = false;
+			const recorded = wizard({
+				onStateChange: () => {
+					if (!armed) return;
+					armed = false;
+					if (end === "restore") {
+						recorded.machine.restore(saved);
+					} else {
+						void recorded.machine.destroy();
+					}
+					boom("onStateChange");
+				},
+				onError,
+			});
+			const saved = recorded.machine.serialize();
+			await tick();
+			armed = true;
+
+			await recorded.machine.goNext();
+			await tick();
+
+			expect(onError).not.toHaveBeenCalled();
+			expect(recorded.errors).toEqual([]);
+		}
+	});
+
+	it("a listener that throws without ending the session is still reported", async () => {
+		const onError = vi.fn();
+		let armed = false;
+		const { machine } = wizard({
+			onStateChange: () => {
+				if (armed) {
+					armed = false;
+					boom("onStateChange");
+				}
+			},
+			onError,
+		});
+		await tick();
+		armed = true;
+		machine.updateField("name", "typed");
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(onError.mock.calls[0][0].message).toBe("onStateChange failed");
+	});
+
+	it("a failing onCancel event is not reported when a listener of the cancel's reset reset again", async () => {
+		const onError = vi.fn();
+		let resets = 0;
+		const recorded = wizard({
+			onCancel: () => boom("onCancel"),
+			onReset: () => {
+				resets++;
+				if (resets === 1) recorded.machine.reset();
+			},
+			onError,
+		});
+		await tick();
+		await recorded.machine.goNext();
+
+		await expect(recorded.machine.cancel()).resolves.toBeUndefined();
+		expect(resets).toBe(2);
+		expect(onError).not.toHaveBeenCalled();
+	});
+});

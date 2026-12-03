@@ -1397,7 +1397,7 @@ describe("WIZ-013 lazy steps — drift during a pending load", () => {
 		expect(machine.snapshot.isLoadingStep).toBe(false);
 	});
 
-	it("a NON-lazy initial step keeps its behaviour: onStepEnter still fires after an async onEnter even if the user left", async () => {
+	it("a NON-lazy initial step the user left: its late onEnter announces nothing either (FINDING-63)", async () => {
 		const gate = deferred();
 		const onEnter = vi.fn(() => gate.promise);
 		const onStepEnter = vi.fn();
@@ -1418,7 +1418,7 @@ describe("WIZ-013 lazy steps — drift during a pending load", () => {
 		gate.resolve();
 		await flush();
 		expect(machine.snapshot.currentStepId).toBe("end");
-		expect(onStepEnter).toHaveBeenCalledWith("start", initialData);
+		expect(onStepEnter).not.toHaveBeenCalledWith("start", expect.anything());
 	});
 
 	for (const outcome of ["resolves", "rejects"] as const) {

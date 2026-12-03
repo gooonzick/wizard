@@ -1,5 +1,9 @@
 import type { WizardData } from "@wizardkit/core";
-import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+import {
+	createMachineAndManager,
+	createWizardActions,
+	toError,
+} from "@wizardkit/state";
 import { batch, createSignal, getOwner, onCleanup } from "solid-js";
 import type {
 	CreateWizardOptions,
@@ -41,7 +45,7 @@ export function createWizard<T extends WizardData>(
 	// Errors the binding catches itself (isolated effect throws, reset/restore
 	// failures). Without an onError they are logged rather than silently lost.
 	const reportError = (error: unknown): void => {
-		const err = error instanceof Error ? error : new Error(String(error));
+		const err = toError(error);
 		if (callbacks.onError) {
 			callbacks.onError(err);
 		} else {

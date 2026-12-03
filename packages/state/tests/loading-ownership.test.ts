@@ -269,6 +269,92 @@ describe("the loading references of the session that follows a restore (FINDING-
 	});
 });
 
+describe("a refused restore changes nothing in the manager (FINDING-61)", () => {
+	const uncloneable = (): WizardSerializedState<Data> =>
+		({
+			version: 1,
+			currentStepId: "b",
+			data: { name: "x", fn: () => 1 },
+			isValid: true,
+			isCompleted: false,
+			stepStatuses: { a: "completed", b: "active" },
+			visitedSteps: ["a", "b"],
+			history: ["a", "b"],
+		}) as unknown as WizardSerializedState<Data>;
+	const malformed = (): WizardSerializedState<Data> =>
+		({
+			version: 1,
+			currentStepId: "b",
+			data: null,
+			isValid: "false",
+			isCompleted: false,
+			stepStatuses: { a: "completed", b: "active" },
+			visitedSteps: ["a", "b"],
+			history: ["a", "b"],
+		}) as unknown as WizardSerializedState<Data>;
+
+	for (const [label, payload] of [
+		["data that cannot be cloned", uncloneable],
+		["a malformed envelope", malformed],
+	] as const) {
+		it(`${label} while a navigation waits on its validator: no loading notification, the move goes on`, async () => {
+			const built = setup();
+			await tick();
+			built.slow(true);
+			const moving = built.actions.goNext();
+			await tick();
+			expect(built.loading().isNavigating).toBe(true);
+			const loadingNotifications = vi.fn();
+			built.manager.subscribe(loadingNotifications, "loading");
+			const stateNotifications = vi.fn();
+			built.manager.subscribe(stateNotifications, "state");
+
+			const restoring = built.manager.runRestore(payload());
+
+			await expect(restoring).rejects.toMatchObject({
+				name: "WizardRestoreError",
+			});
+			expect(loadingNotifications).not.toHaveBeenCalled();
+			expect(stateNotifications).not.toHaveBeenCalled();
+			expect(built.machine.isBusy).toBe(true);
+			expect(built.machine.history).toEqual(["a"]);
+			expect(built.loading().isNavigating).toBe(true);
+
+			built.checks[0].resolve();
+			await tick();
+			built.submits[0].resolve();
+			expect(await moving).toBe(true);
+			expect(built.machine.snapshot.currentStepId).toBe("b");
+			expect(built.loading().isNavigating).toBe(false);
+		});
+	}
+
+	it("a restore that is accepted still retires the references of the work it superseded", async () => {
+		const built = setup();
+		await tick();
+		built.slow(true);
+		const moving = built.actions.goNext();
+		await tick();
+		expect(built.loading().isNavigating).toBe(true);
+
+		await built.manager.runRestore({
+			version: 1,
+			currentStepId: "a",
+			data: { name: "restored" },
+			isValid: true,
+			isCompleted: false,
+			stepStatuses: { a: "active", b: "pristine" },
+			visitedSteps: ["a"],
+			history: ["a"],
+		});
+
+		expect(built.loading().isNavigating).toBe(false);
+		built.checks[0].resolve();
+		expect(await moving).toBe(false);
+		expect(built.loading().isNavigating).toBe(false);
+	});
+});
+
 describe("the loading references around a cancel (FINDING-39.5)", () => {
 	it("runCancel(): a move started from the onReset of the cancel's own reset keeps isNavigating on when the cancel has ended", async () => {
 		let next!: ReturnType<typeof replacement>;

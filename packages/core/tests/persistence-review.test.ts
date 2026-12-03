@@ -508,3 +508,225 @@ describe("a WizardRestoreError of another realm (FINDING-60)", () => {
 		expect(calls).toEqual([]);
 	});
 });
+
+describe("review round 2: completion state of the session", () => {
+	const definition: WizardDefinition<Data> = {
+		id: "finish-2",
+		initialStepId: "a",
+		steps: {
+			a: { id: "a", next: { type: "static", to: "b" } },
+			b: { id: "b" },
+		},
+	};
+
+	/** A completed state of the wizard, made without a plugin. */
+	async function completedState() {
+		const source = new WizardMachine<Data>(definition, {}, { n: 0, name: "" });
+		await source.goNext();
+		await source.submit();
+		return source.serialize();
+	}
+
+	const saves = (calls: string[]) => calls.filter((c) => c.startsWith("save"));
+
+	describe("a pending save across a restore of a completed state (FINDING-65)", () => {
+		for (const mode of ["sync", "async"] as const) {
+			it(`${mode}: the save is dropped and the record is cleared, as on completion`, async () => {
+				const completed = await completedState();
+				const record = memoryRecord(mode);
+				const plugin = createPersistencePlugin<Data>({
+					adapter: record.adapter,
+				});
+				const machine = new WizardMachine<Data>(
+					definition,
+					{},
+					{ n: 0, name: "" },
+					{},
+					[plugin],
+				);
+				await plugin.ready;
+				await settle();
+				// The debounce of this edit is still running ...
+				machine.updateField("n", 1);
+				// ... when a completed state is restored.
+				machine.restore(completed);
+				machine.updateField("n", 2);
+				await plugin.flush();
+				await settle();
+
+				expect(saves(record.calls)).toEqual([]);
+				expect(record.calls).toContain("clear");
+				expect(record.stored()).toBeNull();
+			});
+		}
+
+		it("a stored draft is cleared by the restore of a completed state", async () => {
+			const completed = await completedState();
+			const record = memoryRecord("sync");
+			const plugin = createPersistencePlugin<Data>({
+				adapter: record.adapter,
+				debounceMs: 0,
+			});
+			const machine = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 0, name: "" },
+				{},
+				[plugin],
+			);
+			machine.updateField("n", 1);
+			await settle();
+			expect(record.stored()?.state.data.n).toBe(1);
+
+			machine.restore(completed);
+			await settle();
+
+			expect(record.stored()).toBeNull();
+		});
+
+		it("clearOnComplete: false: the pending save writes the restored state", async () => {
+			const completed = await completedState();
+			const record = memoryRecord("sync");
+			const plugin = createPersistencePlugin<Data>({
+				adapter: record.adapter,
+				clearOnComplete: false,
+			});
+			const machine = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 0, name: "" },
+				{},
+				[plugin],
+			);
+			machine.updateField("n", 1);
+			machine.restore(completed);
+			machine.updateField("n", 2);
+			await plugin.flush();
+			await settle();
+
+			expect(record.stored()?.state).toMatchObject({
+				isCompleted: true,
+				data: { n: 2 },
+			});
+		});
+	});
+
+	describe("persistence attached to a completed wizard (FINDING-66)", () => {
+		it("use() after completion: an edit is not saved", async () => {
+			const record = memoryRecord("sync");
+			const machine = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 0, name: "" },
+			);
+			await machine.goNext();
+			await machine.submit();
+			const plugin = createPersistencePlugin<Data>({
+				adapter: record.adapter,
+				debounceMs: 0,
+			});
+			machine.use(plugin);
+			await plugin.ready;
+
+			machine.updateField("n", 5);
+			await plugin.flush();
+			await settle();
+
+			expect(saves(record.calls)).toEqual([]);
+			expect(record.stored()).toBeNull();
+		});
+
+		it("initialised after another plugin restored a completed state: an edit is not saved", async () => {
+			const completed = await completedState();
+			const record = memoryRecord("sync");
+			const restorer = {
+				name: "restorer",
+				onInit: (view: { restore?: (s: typeof completed) => void }) => {
+					view.restore?.(completed);
+				},
+			};
+			const plugin = createPersistencePlugin<Data>({
+				adapter: record.adapter,
+				debounceMs: 0,
+			});
+			const machine = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 0, name: "" },
+				{},
+				[restorer, plugin],
+			);
+			expect(machine.snapshot.isCompleted).toBe(true);
+			await plugin.ready;
+
+			machine.updateField("n", 5);
+			await plugin.flush();
+			await settle();
+
+			expect(saves(record.calls)).toEqual([]);
+		});
+
+		it("a stored draft restored onto a completed wizard is saved again", async () => {
+			const record = memoryRecord("sync");
+			const draftSource = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 3, name: "" },
+			);
+			await record.adapter.save({
+				envelope: 1,
+				version: 1,
+				savedAt: Date.now(),
+				state: draftSource.serialize(),
+			});
+			const machine = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 0, name: "" },
+			);
+			await machine.goNext();
+			await machine.submit();
+			const plugin = createPersistencePlugin<Data>({
+				adapter: record.adapter,
+				debounceMs: 0,
+			});
+			machine.use(plugin);
+			await expect(plugin.ready).resolves.toMatchObject({
+				status: "restored",
+			});
+
+			machine.updateField("n", 4);
+			await plugin.flush();
+			await settle();
+
+			expect(record.stored()?.state.data.n).toBe(4);
+		});
+
+		it("clearOnComplete: false: an edit after completion is saved", async () => {
+			const record = memoryRecord("sync");
+			const machine = new WizardMachine<Data>(
+				definition,
+				{},
+				{ n: 0, name: "" },
+			);
+			await machine.goNext();
+			await machine.submit();
+			const plugin = createPersistencePlugin<Data>({
+				adapter: record.adapter,
+				debounceMs: 0,
+				clearOnComplete: false,
+			});
+			machine.use(plugin);
+			await plugin.ready;
+
+			machine.updateField("n", 5);
+			await plugin.flush();
+			await settle();
+
+			expect(record.stored()?.state).toMatchObject({
+				isCompleted: true,
+				data: { n: 5 },
+			});
+		});
+	});
+});

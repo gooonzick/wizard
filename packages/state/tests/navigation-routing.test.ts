@@ -175,6 +175,25 @@ describe("navigation recompute errors are reported, not swallowed", () => {
 		expect(reported.message).toBe("bad guard");
 	});
 
+	it("a rejection that cannot be printed: an Error with the value as cause (FINDING-68)", async () => {
+		const definition = buildDefinition();
+		const machine = new WizardMachine<Data>(definition, {}, { name: "" });
+		const thrown = Object.create(null);
+		vi.spyOn(machine, "getNextStepId").mockRejectedValue(thrown);
+		const onError = vi.fn();
+
+		new WizardStateManager<Data>(machine, definition.initialStepId, {
+			onError,
+		});
+		await settle();
+
+		expect(onError).toHaveBeenCalledTimes(1);
+		const reported = onError.mock.calls[0][0];
+		expect(reported).toBeInstanceOf(Error);
+		expect(reported.message).toBe("A value that is not an Error was thrown");
+		expect(reported.cause).toBe(thrown);
+	});
+
 	it("falls back to console.error without an onError option", async () => {
 		const definition = buildDefinition();
 		const machine = new WizardMachine<Data>(definition, {}, { name: "" });

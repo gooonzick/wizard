@@ -899,7 +899,9 @@ Every `events.*` listener observes the wizard; none of them can make an operatio
 | `onStateChange` | `"state"` | The operation goes on. |
 | `onError` | — | Cannot be reported through itself: logged with `console.error`; the plugins still hear of the original error. |
 
-A listener that ends the session (`reset()`, `restore()`, `cancel()` or `destroy()` from inside it) is obeyed first, and a throw that follows is not reported: it belongs to a session that is over. A move or a completion that was announced resolves `"done"` whatever a listener does afterwards. Hooks are not listeners: a throwing `onEnter` of a target still takes the move back, and a throwing `onSubmit`, `onLeave` or `definition.onComplete` still fails the operation. (Until 2.0 a throwing `onStepEnter`, `onStepLeave`, `onSubmit`, `onComplete`, `onReset` or `onCancel` made the call reject, and could leave the wizard between a move and its announcement.)
+A listener that ends the session (`reset()`, `restore()`, `cancel()` or `destroy()` from inside it) is obeyed first, and a throw that follows is not reported: it belongs to a session that is over. That holds for `onStateChange`, `onValidation` and `onDataChange` too, and for the error of a failing `onCancel` when a listener of the cancel's own reset starts yet another session.
+
+A thrown value that is not an `Error` reaches `onError` (and the plugins' `onError`) as `new Error(String(value))`. A value that cannot be turned into a string (`Object.create(null)`, an object whose `toString` throws) arrives as an `Error` with the message `"A value that is not an Error was thrown"` and the value as its `cause`; reporting it never makes the call that reports it throw. The same rule makes the message of a `WizardStepLoadError`, the `_error` of `validateAll()` and the errors of the persistence plugin (`onRestoreError`, `onSaveError`), and the bindings use it (`toError` of `@wizardkit/state`) for the errors they report themselves. A move or a completion that was announced resolves `"done"` whatever a listener does afterwards. Hooks are not listeners: a throwing `onEnter` of a target still takes the move back, and a throwing `onSubmit`, `onLeave` or `definition.onComplete` still fails the operation. (Until 2.0 a throwing `onStepEnter`, `onStepLeave`, `onSubmit`, `onComplete`, `onReset` or `onCancel` made the call reject, and could leave the wizard between a move and its announcement.)
 
 ### Persist and Restore State
 
@@ -914,10 +916,22 @@ if (savedState) {
 }
 ```
 
-`restore()` validates that serialized step IDs still exist in the wizard
-definition. It emits one `onStateChange` event and does not replay step
-lifecycle hooks. It puts the state back **as it was serialized, its validation
-state included**: `isValid` and `validationErrors` are the stored ones, no
+`restore()` checks the whole payload before it changes anything: the version,
+that every serialized step ID still exists in the wizard definition, and the
+type of every field (`data` a plain object that can be cloned, `isValid` and
+`isCompleted` booleans, `validationErrors` absent, `null` or a record of
+strings, `history` and `visitedSteps` arrays of step IDs, `history` ending with
+the current step, `stepStatuses` a record of known statuses). A payload that
+fails throws `WizardRestoreError` and **changes nothing at all**: a navigation
+or a submit in flight is not superseded and goes on, no field is replaced and
+nothing is announced. A payload that passes emits one `onStateChange` of its
+own, and does not replay step lifecycle hooks; when the restored step is a lazy
+step that has not been loaded yet, the load follows and is announced like any
+other (`isLoadingStep` on, then off: two more state changes). It puts the state
+back **as it was serialized, its validation state and every step status
+included** (also an explicit status of the current step, such as `"skipped"`
+set with `setStepStatus()`; a step the payload has no status for gets the one a
+fresh wizard would give it): `isValid` and `validationErrors` are the stored ones, no
 validator runs, and `serialize()` right afterwards returns what was restored. A
 step that was saved before the user tried to leave it comes back without
 messages; one that was refused comes back with its messages. A stale
@@ -1195,11 +1209,15 @@ class WizardDestroyedError extends WizardError {
 ### `WizardRestoreError`
 
 Thrown by `restore()` when the serialized state is malformed or incompatible
-with the current wizard definition (unknown step IDs, bad version, etc.).
+with the current wizard definition (unknown step IDs, bad version, a field of
+the wrong type, etc.), before anything is changed. Data that cannot be cloned
+(a function, a class instance with private state) is refused with it as well,
+the original `DataCloneError` as its `cause`. The persistence plugin takes it
+for a corrupt record, and clears that record.
 
 ```ts
 class WizardRestoreError extends WizardError {
-  constructor(message: string);
+  constructor(message: string, options?: { cause?: unknown });
 }
 ```
 

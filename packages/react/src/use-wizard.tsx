@@ -16,6 +16,7 @@ import type {
 import {
 	createMachineAndManager,
 	createWizardActions,
+	toError,
 	type WizardBindingActions,
 	type WizardStateManager,
 } from "@wizardkit/state";
@@ -397,9 +398,7 @@ export function useWizard<T extends WizardData>(
 	// `callbacksRef.current` at call time, so the empty dependency array cannot
 	// go stale.
 	const reportError = useCallback((error: unknown) => {
-		callbacksRef.current.onError?.(
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		callbacksRef.current.onError?.(toError(error));
 	}, []);
 
 	// One action set per manager: identities are stable until a StrictMode-driven

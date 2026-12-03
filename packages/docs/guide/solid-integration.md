@@ -201,7 +201,7 @@ Either it was created without an owner (module scope, a shared store) or inside 
 
 ### After `restore()` my test sees the step, but not its loaded implementation
 
-`restore()` writes the restored state synchronously, with one state change, and runs no validator: the getters show the restored step, data and validation state right after the call. Only a lazy step that is restored before it was loaded needs a wait: its implementation is loaded afterwards (`isLoadingStep` is `true` until then).
+`restore()` writes the restored state synchronously, with one state change of its own, and runs no validator: the getters show the restored step, data and validation state right after the call. Only a lazy step that is restored before it was loaded needs a wait: its implementation is loaded afterwards (`isLoadingStep` is `true` until then).
 
 ```ts
 wizard.actions.restore(snapshot);

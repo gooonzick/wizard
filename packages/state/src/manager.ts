@@ -6,6 +6,7 @@ import type {
 	WizardState,
 	WizardStepDefinition,
 } from "@wizardkit/core";
+import { toError } from "./errors";
 import type {
 	LoadingState,
 	NavigationState,
@@ -48,6 +49,12 @@ export class WizardStateManager<T extends WizardData> {
 	// machine is busy, the machine is still in that cancel, and another
 	// runCancel() starts no cancel of its own.
 	private cancelEpoch: number | undefined;
+	// The loading epoch of a runRestore() whose restore has not announced its
+	// state yet: the first state change routed while it is set is that of the
+	// restore, which retires the references of the session it ended there
+	// (see handleStateChange). A refused restore announces nothing, and
+	// nothing is retired (FINDING-61).
+	private restoreEpoch: number | undefined;
 	// Bumped whenever the references are retired (reset/restore/cancel). A
 	// tracked operation that started in an older epoch was superseded with its
 	// session, so its later release is ignored instead of stealing the count of
@@ -478,7 +485,7 @@ export class WizardStateManager<T extends WizardData> {
 	 * promise, where a throw would become an unhandled rejection.
 	 */
 	private reportError(error: unknown): void {
-		const err = error instanceof Error ? error : new Error(String(error));
+		const err = toError(error);
 		const { onError } = this.options;
 		if (!onError) {
 			console.error("[WizardStateManager] navigation computation failed:", err);
@@ -803,45 +810,34 @@ export class WizardStateManager<T extends WizardData> {
 	 *
 	 * Like runReset(): the loading references of the session that ends are
 	 * retired once (every flag off, one "loading" notification), before the
-	 * machine's synchronous restore() announces the restored state, so that
-	 * work a listener starts from that announcement keeps its flag.
-	 * (`isLoadingStep` is machine-owned and is not touched by this.)
-	 *
-	 * A payload the machine refuses (it throws `WizardRestoreError`) ended no
-	 * session: the references are put back as they were, the work in flight
-	 * keeps its flags, and the error propagates.
+	 * restored state is routed to anybody, so that work a listener starts
+	 * from that announcement keeps its flag. They are retired by the state
+	 * change of the restore itself (`handleStateChange`), the first thing the
+	 * machine does once it has accepted the payload: a payload the machine
+	 * refuses (it throws `WizardRestoreError` before it changes anything)
+	 * changes nothing here either, not even the loading flags (FINDING-61),
+	 * and the error propagates. (`isLoadingStep` is machine-owned and is not
+	 * touched by this.)
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
-	 * machine's onStateChange auto-routing (restore emits sync + async-validate
-	 * onStateChange).
+	 * machine's onStateChange auto-routing.
 	 */
 	async runRestore(serializedState: WizardSerializedState<T>): Promise<void> {
-		const before = {
-			epoch: this.loadingEpoch,
-			counts: { ...this.loadingCounts },
-			cancelEpoch: this.cancelEpoch,
-			isValidating: this.loadingCache.isValidating,
-			isSubmitting: this.loadingCache.isSubmitting,
-			isNavigating: this.loadingCache.isNavigating,
-		};
-		this.forceLoadingOff();
 		const epoch = this.loadingEpoch;
+		this.restoreEpoch = epoch;
 		try {
 			this.machine.restore(serializedState);
-		} catch (error) {
-			// The machine validates the payload before it ends anything, and no
-			// user code has run: nothing can have been tracked meanwhile.
-			if (!this.machine.isDestroyed && this.loadingEpoch === epoch) {
-				this.loadingEpoch = before.epoch;
-				this.loadingCounts = before.counts;
-				this.cancelEpoch = before.cancelEpoch;
-				this.setLoadingState({
-					isValidating: before.isValidating,
-					isSubmitting: before.isSubmitting,
-					isNavigating: before.isNavigating,
-				});
+		} finally {
+			// No state change was routed here (a manager that is not wired to
+			// the machine's onStateChange, or a destroyed machine, where the
+			// restore does nothing): a restore that was accepted retires the
+			// references now. A refused one leaves everything as it was.
+			if (this.restoreEpoch === epoch) {
+				this.restoreEpoch = undefined;
 			}
-			throw error;
+		}
+		if (this.loadingEpoch === epoch && !this.machine.isDestroyed) {
+			this.forceLoadingOff();
 		}
 	}
 
@@ -887,6 +883,17 @@ export class WizardStateManager<T extends WizardData> {
 		// are retired here, before this change is routed to anybody: a listener
 		// of the reset that starts the next move acquires its reference after
 		// this line, in the new epoch.
+		// The first state change of a restore is the restore itself: the
+		// machine has accepted the payload and ended the session. Its
+		// references are retired here, before the change is routed (see
+		// runRestore()).
+		if (this.restoreEpoch !== undefined) {
+			const epoch = this.restoreEpoch;
+			this.restoreEpoch = undefined;
+			if (epoch === this.loadingEpoch) {
+				this.forceLoadingOff();
+			}
+		}
 		if (this.cancelEpoch !== undefined && !this.machine.isBusy) {
 			const epoch = this.cancelEpoch;
 			this.cancelEpoch = undefined;

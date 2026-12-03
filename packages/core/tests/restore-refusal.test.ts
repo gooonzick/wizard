@@ -1,0 +1,424 @@
+import { describe, expect, it, vi } from "vitest";
+import { WizardRestoreError } from "../src/errors";
+import {
+	WizardMachine,
+	type WizardSerializedState,
+	type WizardState,
+} from "../src/machine/wizard-machine";
+import {
+	createPersistencePlugin,
+	type PersistedWizardSnapshot,
+} from "../src/plugins/persistence";
+import type { ValidationResult } from "../src/types/base";
+import type { WizardDefinition } from "../src/types/definition";
+import { tick } from "./operation-fixtures";
+
+// Review round 2 of `restore()`:
+//
+// - a refused restore changes nothing at all: everything is prepared and
+//   checked before the work in flight is superseded or anything is assigned
+//   (FINDING-61, reviewer D1);
+// - a malformed envelope is refused with `WizardRestoreError` before any
+//   change: the types of every field are checked (FINDING-62, D2);
+// - an explicitly serialized status of the current step comes back as it was:
+//   serialize → restore → serialize is a round trip (FINDING-64, D4);
+// - one restore notification, followed by the loading notifications of a
+//   restored step that must be loaded (D5, a correction of the docs).
+
+type Data = { name: string; fn?: unknown };
+
+interface Gate {
+	open(result: ValidationResult): void;
+}
+
+function gatedWizard() {
+	const gates: Gate[] = [];
+	const definition: WizardDefinition<Data> = {
+		id: "refused",
+		initialStepId: "a",
+		steps: {
+			a: {
+				id: "a",
+				next: { type: "static", to: "b" },
+				validate: () =>
+					new Promise<ValidationResult>((resolve) => {
+						gates.push({ open: resolve });
+					}),
+			},
+			b: { id: "b", next: { type: "static", to: "c" } },
+			c: { id: "c" },
+		},
+	};
+	const states: WizardState<Data>[] = [];
+	const errors: unknown[] = [];
+	const machine = new WizardMachine<Data>(
+		definition,
+		{},
+		{ name: "" },
+		{
+			onStateChange: (state) => states.push(state),
+			onError: (error) => errors.push(error),
+		},
+	);
+	const open = () => gates[gates.length - 1].open({ valid: true });
+	return { machine, definition, states, errors, open };
+}
+
+/** A well-formed snapshot of the wizard of `gatedWizard()` on step `b`. */
+function snapshotOnB(): WizardSerializedState<Data> {
+	return {
+		version: 1,
+		currentStepId: "b",
+		data: { name: "restored" },
+		isValid: true,
+		isCompleted: false,
+		stepStatuses: { a: "completed", b: "active", c: "pristine" },
+		visitedSteps: ["a", "b"],
+		history: ["a", "b"],
+	};
+}
+
+/** What a refused restore must leave alone. */
+function observable(machine: WizardMachine<Data>) {
+	return {
+		snapshot: { ...machine.snapshot, progress: undefined },
+		serialized: machine.serialize(),
+		history: machine.history,
+		visited: machine.visited,
+		isBusy: machine.isBusy,
+	};
+}
+
+describe("a refused restore changes nothing (FINDING-61)", () => {
+	it("an uncloneable value in data: refused with WizardRestoreError, the navigation it found goes on", async () => {
+		const { machine, states, errors, open } = gatedWizard();
+		await tick();
+		const moving = machine.goNext();
+		await tick();
+		expect(machine.isBusy).toBe(true);
+		const before = observable(machine);
+		const changes = states.length;
+
+		const refused = { ...snapshotOnB(), data: { name: "x", fn: () => 1 } };
+		let thrown: unknown;
+		try {
+			machine.restore(refused as WizardSerializedState<Data>);
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBeInstanceOf(WizardRestoreError);
+		expect((thrown as Error).cause).toBeDefined();
+		expect(observable(machine)).toEqual(before);
+		expect(machine.history).toEqual(["a"]);
+		expect(machine.isBusy).toBe(true);
+		expect(states).toHaveLength(changes);
+		expect(errors).toEqual([]);
+
+		open();
+		await expect(moving).resolves.toBe("done");
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.history).toEqual(["a", "b"]);
+	});
+
+	it("a malformed payload while a navigation waits: refused, the navigation goes on", async () => {
+		const { machine, open } = gatedWizard();
+		await tick();
+		const moving = machine.goNext();
+		await tick();
+		const before = observable(machine);
+
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				data: null,
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+		expect(observable(machine)).toEqual(before);
+
+		open();
+		await expect(moving).resolves.toBe("done");
+	});
+
+	it("a refused restore during a pending cancel: the cancel still resets", async () => {
+		let release!: () => void;
+		const definition: WizardDefinition<Data> = {
+			id: "cancelling",
+			initialStepId: "a",
+			steps: {
+				a: { id: "a", next: { type: "static", to: "b" } },
+				b: { id: "b", next: { type: "static", to: "c" } },
+				c: { id: "c" },
+			},
+			onCancel: () =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		};
+		const machine = new WizardMachine<Data>(definition, {}, { name: "" });
+		await machine.goNext();
+		const cancelling = machine.cancel();
+		await tick();
+		expect(machine.isBusy).toBe(true);
+
+		const refused = { ...snapshotOnB(), data: { name: "x", fn: () => 1 } };
+		expect(() =>
+			machine.restore(refused as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+		expect(machine.isBusy).toBe(true);
+
+		release();
+		await cancelling;
+		expect(machine.snapshot.currentStepId).toBe("a");
+		expect(machine.history).toEqual(["a"]);
+	});
+
+	it("a refused restore during the entry of the first step: the entry ends as before", async () => {
+		let release!: () => void;
+		const entered: string[] = [];
+		const definition: WizardDefinition<Data> = {
+			id: "entering",
+			initialStepId: "a",
+			steps: {
+				a: {
+					id: "a",
+					next: { type: "static", to: "b" },
+					onEnter: () =>
+						new Promise<void>((resolve) => {
+							release = resolve;
+						}),
+				},
+				b: { id: "b", next: { type: "static", to: "c" } },
+				c: { id: "c" },
+			},
+		};
+		const machine = new WizardMachine<Data>(
+			definition,
+			{},
+			{ name: "" },
+			{ onStepEnter: (stepId) => entered.push(stepId) },
+		);
+		expect(machine.snapshot.isEntering).toBe(true);
+
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				isValid: "false",
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+		expect(machine.snapshot.isEntering).toBe(true);
+
+		release();
+		await tick();
+		expect(entered).toEqual(["a"]);
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+});
+
+describe("restore() checks the types of the envelope (FINDING-62)", () => {
+	const malformed: Array<[string, Record<string, unknown>]> = [
+		["data: null", { data: null }],
+		["data: an array", { data: [] }],
+		["data: a string", { data: "x" }],
+		["isValid: a string", { isValid: "false" }],
+		["isCompleted: a string", { isCompleted: "false" }],
+		["isValid missing", { isValid: undefined }],
+		["currentStepId: a number", { currentStepId: 1 }],
+		["history with a number", { history: ["a", 2, "b"] }],
+		["visitedSteps with null", { visitedSteps: ["a", null] }],
+		["validationErrors: an array", { validationErrors: ["x"] }],
+		["validationErrors with a number", { validationErrors: { name: 1 } }],
+		["stepStatuses: null", { stepStatuses: null }],
+	];
+
+	for (const [label, override] of malformed) {
+		it(`refuses ${label}, before any change`, async () => {
+			const { machine, states } = gatedWizard();
+			await tick();
+			const before = observable(machine);
+			const changes = states.length;
+
+			expect(() =>
+				machine.restore({
+					...snapshotOnB(),
+					...override,
+				} as unknown as WizardSerializedState<Data>),
+			).toThrow(WizardRestoreError);
+
+			expect(observable(machine)).toEqual(before);
+			expect(states).toHaveLength(changes);
+			// The wizard still works.
+			machine.updateField("name", "typed");
+			expect(machine.serialize().data.name).toBe("typed");
+		});
+	}
+
+	it("a value whose description throws is refused with WizardRestoreError, not a TypeError", () => {
+		const { machine } = gatedWizard();
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				version: Object.create(null),
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+		expect(() =>
+			machine.restore({
+				...snapshotOnB(),
+				stepStatuses: { a: "completed", b: Object.create(null) },
+			} as unknown as WizardSerializedState<Data>),
+		).toThrow(WizardRestoreError);
+	});
+
+	it("takes validationErrors: null for no errors", () => {
+		const { machine } = gatedWizard();
+		machine.restore({
+			...snapshotOnB(),
+			validationErrors: null,
+		} as unknown as WizardSerializedState<Data>);
+		expect(machine.snapshot.validationErrors).toBeUndefined();
+	});
+
+	it("accepts the payload serialize() produces, also after a JSON round trip", async () => {
+		const { machine } = gatedWizard();
+		const json = JSON.parse(
+			JSON.stringify({ ...snapshotOnB(), validationErrors: { name: "no" } }),
+		);
+		machine.restore(json);
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.validationErrors).toEqual({ name: "no" });
+	});
+
+	it("the persistence plugin clears a stored record that fails these checks", async () => {
+		const calls: string[] = [];
+		const stored: PersistedWizardSnapshot<Data> = {
+			envelope: 1,
+			version: 1,
+			savedAt: Date.now(),
+			state: {
+				...snapshotOnB(),
+				data: null,
+			} as unknown as WizardSerializedState<Data>,
+		};
+		const onRestoreError = vi.fn();
+		const plugin = createPersistencePlugin<Data>({
+			adapter: {
+				load: () => stored,
+				save: () => void calls.push("save"),
+				clear: () => void calls.push("clear"),
+			},
+			onRestoreError,
+		});
+		const { definition } = gatedWizard();
+		const machine = new WizardMachine<Data>(definition, {}, { name: "" }, {}, [
+			plugin,
+		]);
+		const outcome = await plugin.ready;
+		await tick();
+
+		expect(outcome.status).toBe("failed");
+		expect(onRestoreError).toHaveBeenCalledTimes(1);
+		expect(onRestoreError.mock.calls[0][0]).toBeInstanceOf(WizardRestoreError);
+		expect(calls).toEqual(["clear"]);
+		expect(machine.snapshot.currentStepId).toBe("a");
+		expect(machine.snapshot.data).toEqual({ name: "" });
+	});
+});
+
+describe("an explicit status of the current step survives a round trip (FINDING-64)", () => {
+	const definition: WizardDefinition<Data> = {
+		id: "statuses",
+		initialStepId: "a",
+		steps: {
+			a: { id: "a", next: { type: "static", to: "b" } },
+			b: { id: "b", next: { type: "static", to: "c" } },
+			c: { id: "c" },
+		},
+	};
+
+	for (const status of [
+		"skipped",
+		"pristine",
+		"visited",
+		"error",
+		"completed",
+		"active",
+	] as const) {
+		it(`"${status}" set on the current step is restored as "${status}"`, async () => {
+			const source = new WizardMachine<Data>(definition, {}, { name: "" });
+			await source.goNext();
+			source.setStepStatus("b", status);
+			const saved = JSON.parse(JSON.stringify(source.serialize()));
+			expect(saved.stepStatuses.b).toBe(status);
+
+			const target = new WizardMachine<Data>(definition, {}, { name: "" });
+			target.restore(saved);
+
+			expect(target.getStepStatus("b")).toBe(status);
+			expect(JSON.parse(JSON.stringify(target.serialize()))).toEqual(saved);
+		});
+	}
+
+	it('a payload without a status for the current step gets "active"', () => {
+		const target = new WizardMachine<Data>(definition, {}, { name: "" });
+		target.restore({
+			...snapshotOnB(),
+			stepStatuses: { a: "completed" },
+		});
+		expect(target.getStepStatus("b")).toBe("active");
+	});
+});
+
+describe("the notifications of a restore (D5)", () => {
+	it("one for the restore, then the loading of a restored step that must be loaded", async () => {
+		let release!: () => void;
+		const definition: WizardDefinition<Data> = {
+			id: "lazy",
+			initialStepId: "a",
+			steps: {
+				a: { id: "a", next: { type: "static", to: "b" } },
+				b: {
+					id: "b",
+					next: { type: "static", to: "c" },
+					load: () =>
+						new Promise((resolve) => {
+							release = () => resolve({});
+						}),
+				},
+				c: { id: "c" },
+			},
+		};
+		const states: WizardState<Data>[] = [];
+		const machine = new WizardMachine<Data>(
+			definition,
+			{},
+			{ name: "" },
+			{ onStateChange: (state) => states.push(state) },
+		);
+		await tick();
+		states.length = 0;
+
+		machine.restore(snapshotOnB());
+		release();
+		await tick();
+
+		expect(
+			states.map((state) => ({
+				step: state.currentStepId,
+				isLoadingStep: state.isLoadingStep,
+			})),
+		).toEqual([
+			{ step: "b", isLoadingStep: false },
+			{ step: "b", isLoadingStep: true },
+			{ step: "b", isLoadingStep: false },
+		]);
+	});
+
+	it("exactly one for a restored step that needs no load", async () => {
+		const { machine, states } = gatedWizard();
+		await tick();
+		states.length = 0;
+		machine.restore(snapshotOnB());
+		await tick();
+		expect(states).toHaveLength(1);
+	});
+});
