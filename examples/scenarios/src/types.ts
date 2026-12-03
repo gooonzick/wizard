@@ -1,5 +1,6 @@
 import type {
 	GoToOptions,
+	NavigationOutcome,
 	StepId,
 	StepStatus,
 	ValidationSummary,
@@ -460,7 +461,8 @@ export interface KnownIssue {
 	runners?: RunnerScope[];
 	/**
 	 * Assertion → what is observed instead of the expected value. Keys:
-	 * `result` (`"ok"` or `"refused"`), and the paths the report prints:
+	 * `result` (`"ok"`, `"refused"`, or headless `"dropped"` for a move the
+	 * machine resolved without making it), and the paths the report prints:
 	 * `step`, `completed`, `isLastStep`, `isValid`, `progress`, `banner`, `errors`,
 	 * `statuses.<step>`, `data.<name>`, `field.<name>`, `visibleFields`,
 	 * `options.<name>`, `isLoadingStep`, `summary.<key>`, `fixture.<key>`,
@@ -670,7 +672,16 @@ export interface ObservedState<T extends WizardData = WizardData> {
 	};
 }
 
-export type ActionOutcome = { ok: true } | { ok: false; reason: string };
+/**
+ * How an action ended. `ok: true` is an action that went through, in the
+ * driver's environment: a binding resolved `true` (or nothing), the machine
+ * resolved. For a navigation or a submit the machine driver also says what
+ * the machine resolved (`NavigationOutcome`): `"done"` for a move that was
+ * made, `"vetoed"`, `"superseded"` or `"outdated"` for one that was dropped.
+ */
+export type ActionOutcome =
+	| { ok: true; outcome?: NavigationOutcome }
+	| { ok: false; reason: string };
 
 /**
  * What the walkthrough interpreter drives. Implemented headless over

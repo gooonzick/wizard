@@ -50,8 +50,8 @@ Each walkthrough is a scripted session with the state that is expected after eve
 | A step back in the wizard is a step back in the browser | `back-and-forth` |
 | A jump from the step list shows the target's URL, and Back returns from it | `step-list-jumps` |
 | reset and cancel bring the address bar back to the first step | `reset-and-cancel` |
-| A router that refuses leaves the wizard on the step and the address bar behind | `blocked-navigation` |
-| Going on from a step whose URL was refused skips that URL for good | `blocked-then-onwards` |
+| A router that refuses keeps the wizard on its step, and the same click goes on | `blocked-navigation` |
+| After a refused URL the wizard and the browser keep the same history | `blocked-then-onwards` |
 | A reload without a stored draft starts over, and the address bar follows | `reload` |
 
 A walkthrough is one test, named `url-synced / <walkthrough id>`. To run the ones of this scenario headless, from `examples/scenarios`:

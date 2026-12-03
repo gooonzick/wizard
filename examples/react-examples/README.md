@@ -34,7 +34,7 @@ everything in `src/showcase/` is React.
 | Example | Folder | Theme | What to read it for |
 | --- | --- | --- | --- |
 | **Checkout** | `src/showcase/checkout/` | Branching | `WizardProvider` + granular hooks. A stepper drawn from `navigation.availableSteps`, so it shows the steps of the chosen branch; an order summary that subscribes to the data only; Back that follows the history; a failed order shown from `onError` and retried with the same button |
-| **Appointment booking** | `src/showcase/appointment-booking/` | Async | `useWizard`. Steps that load in `onEnter`: the loading state of the step the wizard is going to, a retry when the load fails, "this time was just taken", buttons and fields locked while a request is in flight. The switches above the form make the mock salon fail |
+| **Appointment booking** | `src/showcase/appointment-booking/` | Async | `useWizard`. Steps that load in `onEnter`: the loading state of the step the wizard is going to, a load that fails keeps the wizard where it was and the same button tries again, "this time was just taken", buttons and fields locked while a request is in flight. The switches above the form make the mock salon fail |
 | **Job application** | `src/showcase/job-application/` | Persistence | `WizardProvider` + `createPersistencePlugin` on `localStorage`. A "draft saved" indicator, "Resume your application?" after a reload, "Discard draft", and a button that reloads the page |
 | **Product configurator** | `src/showcase/product-configurator/` | Dependent data | `useWizard` + `onDataChange`. Pickers whose options depend on earlier answers, a note of what a new model cleared, a live summary, and a review that runs `validateAll()` and leads to the first step that needs another look |
 
@@ -55,7 +55,7 @@ move and to the first invalid field after a refusal), the stepper and the naviga
 Some of the code is there because of a known library defect. Each such place has a one-line
 comment that starts with the id of its entry in
 [`docs/superpowers/plans/2026-12-02-example-scenarios-findings.md`](../../docs/superpowers/plans/2026-12-02-example-scenarios-findings.md),
-for example `// FINDING-21: …`, so it can be found and removed when the library is fixed:
+for example `// FINDING-27: …`, so it can be found and removed when the library is fixed:
 
 ```sh
 grep -rn "FINDING-" examples/react-examples/src/showcase

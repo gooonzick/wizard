@@ -1104,7 +1104,7 @@ describe("WIZ-013 lazy steps — supersede, destroy, dedupe", () => {
 			const count = states.length;
 
 			loader.resolve();
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 			await flush();
 			expect(machine.snapshot.currentStepId).toBe("account");
 			expect(onEnter).not.toHaveBeenCalled();
@@ -1127,7 +1127,7 @@ describe("WIZ-013 lazy steps — supersede, destroy, dedupe", () => {
 		await flush();
 		machine.reset();
 		loader.reject();
-		await expect(p).resolves.toBeUndefined();
+		await expect(p).resolves.toBe("superseded");
 		expect(onError).not.toHaveBeenCalled();
 	});
 
@@ -1612,7 +1612,7 @@ describe("WIZ-013 lazy steps — composed hooks stop when superseded", () => {
 			expect(skeleton.fn).toHaveBeenCalledTimes(1);
 			machine.reset();
 			skeleton.release();
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 			await flush();
 
 			expect(loaded).not.toHaveBeenCalled();
@@ -1638,7 +1638,7 @@ describe("WIZ-013 lazy steps — composed hooks stop when superseded", () => {
 		expect(skeleton.fn).toHaveBeenCalledTimes(1);
 		machine.reset();
 		skeleton.release();
-		await expect(p).resolves.toBeUndefined();
+		await expect(p).resolves.toBe("superseded");
 		await flush();
 
 		expect(loaded).not.toHaveBeenCalled();
@@ -1665,7 +1665,7 @@ describe("WIZ-013 lazy steps — composed hooks stop when superseded", () => {
 		expect(skeleton.fn).toHaveBeenCalledTimes(1);
 		machine.reset();
 		skeleton.release();
-		await expect(p).resolves.toBeUndefined();
+		await expect(p).resolves.toBe("superseded");
 		await flush();
 
 		expect(loaded).not.toHaveBeenCalled();
@@ -1811,7 +1811,7 @@ describe("WIZ-013 lazy steps — concurrent operations wait for the initial-entr
 
 		t.onEnter.release();
 		await expect(v).resolves.toMatchObject({ valid: true });
-		await expect(n).resolves.toBeUndefined();
+		await expect(n).resolves.toBe("done");
 
 		expect(t.onEnter.fn).toHaveBeenCalledTimes(1);
 		expect(t.load).toHaveBeenCalledTimes(2);
@@ -1840,7 +1840,7 @@ describe("WIZ-013 lazy steps — concurrent operations wait for the initial-entr
 
 		t.onEnter.release();
 		await v;
-		await expect(g).resolves.toBeUndefined();
+		await expect(g).resolves.toBe("done");
 
 		expect(t.onEnter.fn).toHaveBeenCalledTimes(1);
 		expect(t.onLeave).toHaveBeenCalledTimes(1);
@@ -1934,7 +1934,7 @@ describe("WIZ-013 lazy steps — the departing step's definition is read right b
 		expect(onLeave).not.toHaveBeenCalled();
 
 		gate.resolve();
-		await expect(g).resolves.toBeUndefined();
+		await expect(g).resolves.toBe("done");
 
 		expect(machine.snapshot.currentStepId).toBe("end");
 		expect(skeletonOnLeave).toHaveBeenCalledTimes(1);

@@ -72,7 +72,7 @@ function createCancelFlow(
 	return { machine, events, discards, created, validated };
 }
 
-const outcomeOf = (operation: Promise<void>): Promise<string> =>
+const outcomeOf = (operation: Promise<unknown>): Promise<string> =>
 	operation.then(
 		() => "resolved",
 		(error: Error & { reason?: string }) =>

@@ -672,7 +672,7 @@ describe("nested-wizard: the outer wizard moves while the inner one is in the mi
 		expect(inner.isBusy).toBe(false);
 		answer({ valid: true });
 		// The submit that was cut off resolves, like a superseded one.
-		await expect(submitting).resolves.toBeUndefined();
+		await expect(submitting).resolves.toBe("superseded");
 		await settled();
 
 		// destroy() is terminal: the machine did not go on to complete, so its

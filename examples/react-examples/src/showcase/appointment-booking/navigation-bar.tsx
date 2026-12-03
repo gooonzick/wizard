@@ -27,7 +27,7 @@ export function NavigationBar({
 	books: boolean;
 }) {
 	const { isFirstStep, canGoPrevious } = wizard.navigation;
-	const { busy, pending, halfEnteredStep } = navigation;
+	const { busy, pending } = navigation;
 	const working = pending !== null && pending.action !== "back";
 
 	return (
@@ -44,21 +44,18 @@ export function NavigationBar({
 					Back
 				</Button>
 			)}
-			{/* FINDING-21: a step that failed to load has nothing to go on with. */}
-			{halfEnteredStep === null && (
-				<BusyButton
-					type="submit"
-					disabled={busy}
-					busy={working}
-					busyLabel={
-						books
-							? "Booking…"
-							: (BUSY_LABELS[pending?.target ?? ""] ?? "One moment…")
-					}
-				>
-					{books ? "Book appointment" : "Continue"}
-				</BusyButton>
-			)}
+			<BusyButton
+				type="submit"
+				disabled={busy}
+				busy={working}
+				busyLabel={
+					books
+						? "Booking…"
+						: (BUSY_LABELS[pending?.target ?? ""] ?? "One moment…")
+				}
+			>
+				{books ? "Book appointment" : "Continue"}
+			</BusyButton>
 		</div>
 	);
 }

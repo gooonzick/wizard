@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import {
 	initialVerificationData,
 	type VerificationData,
@@ -50,16 +50,6 @@ const application: VerificationData = {
 	...documentDetails,
 	...proof,
 	applicantId: FIRST_APPLICANT,
-};
-
-// FINDING-3. A move whose data changed while it was being decided is
-// dropped: `WizardMachine` resolves, and a binding promises `false` for a
-// move that was not made. The bindings resolve `true`.
-const droppedReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after the move was dropped",
-	environments: ["dom"],
-	observed: { result: "ok" },
 };
 
 // What the service remembers of a step it has checked.
@@ -665,7 +655,6 @@ const doubleClickDuringACheck: VerificationWalkthrough = {
 				isBusy: false,
 				loading: { isNavigating: false },
 			},
-			knownIssue: droppedReportedAsMoved,
 		},
 		{
 			// The second click has the step checked again, with the name it

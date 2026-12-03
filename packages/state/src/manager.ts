@@ -62,11 +62,10 @@ export class WizardStateManager<T extends WizardData> {
 	// Cached raw machine snapshot (FIX 12): same reference until state changes
 	private snapshotCache: WizardState<T>;
 
-	// Promise for async navigation computation
-	private navigationPromise: Promise<void> | null = null;
-	// Set when a recompute is requested while one is already in flight (M2):
-	// triggers a single trailing recompute so nav state reflects the last edit.
-	private navigationDirty = false;
+	// The number of the latest navigation computation. Every request starts
+	// one at once; an answer of an older one is dropped (latest wins), so a
+	// slow resolver of a state the wizard has left holds nothing up.
+	private navigationRun = 0;
 	// Set by destroy(): short-circuits notify/compute so no async callback can
 	// touch a torn-down manager.
 	private destroyed = false;
@@ -141,7 +140,7 @@ export class WizardStateManager<T extends WizardData> {
 		// "Finish" on a non-last step. The async compute overrides with the
 		// authoritative values.
 		this.navigationCache = {
-			canGoNext: !snapshot.progress.isLastStep,
+			canGoNext: !snapshot.isCompleted && !snapshot.progress.isLastStep,
 			canGoPrevious: false,
 			canGoBack: snapshot.canGoBack,
 			availableSteps: [],
@@ -269,7 +268,10 @@ export class WizardStateManager<T extends WizardData> {
 	 * changes) the previous values are kept and the async compute corrects
 	 * them if needed — re-seeding there would flicker an async-proven
 	 * `isLastStep: true` back to the conservative `false` on every edit.
-	 * canGoPrevious/availableSteps always keep their last computed values.
+	 * canGoPrevious/availableSteps keep their last computed values.
+	 *
+	 * On a completed wizard `canGoNext` and `canGoPrevious` are `false` at
+	 * once: every move is refused there.
 	 */
 	private updateNavigationCacheSync(): void {
 		const snapshot = this.snapshotCache;
@@ -277,11 +279,14 @@ export class WizardStateManager<T extends WizardData> {
 		if (reseed) {
 			this.navigationSeedStepId = snapshot.currentStepId;
 		}
+		const canGoNext = reseed
+			? !snapshot.progress.isLastStep
+			: this.navigationCache.canGoNext;
 		this.navigationCache = {
 			...this.navigationCache,
-			canGoNext: reseed
-				? !snapshot.progress.isLastStep
-				: this.navigationCache.canGoNext,
+			canGoNext: canGoNext && !snapshot.isCompleted,
+			canGoPrevious:
+				this.navigationCache.canGoPrevious && !snapshot.isCompleted,
 			isLastStep: reseed
 				? snapshot.progress.isLastStep
 				: this.navigationCache.isLastStep,
@@ -326,84 +331,143 @@ export class WizardStateManager<T extends WizardData> {
 	}
 
 	/**
-	 * Compute navigation state asynchronously and notify subscribers when ready
+	 * Computes the navigation flags asynchronously and notifies the
+	 * "navigation" channel when they change.
+	 *
+	 * **Latest wins.** Every request (every change of what the flags depend
+	 * on) starts a computation at once and gives it a number; an answer of a
+	 * computation that is not the latest is dropped. A computation that is
+	 * still waiting for a slow resolver of a step the wizard has left, or of
+	 * a session a `reset()` has ended, holds nothing up.
+	 *
+	 * **A slow question holds up only what it decides.** `getNextStepId()`
+	 * (for `canGoNext` and `isLastStep`), `getPreviousStepId()` (for
+	 * `canGoPrevious`) and `getAvailableSteps()` are committed together, in
+	 * one notification, when all three have answered. When one of them is
+	 * still waiting a task after another has answered, what has answered is
+	 * committed without it, so a slow `next` resolver holds up only the two
+	 * flags it decides.
+	 *
+	 * An answer for a step the wizard is no longer on (it was asked while a
+	 * move was entering its target, say) is dropped, and the flags are asked
+	 * again for the step it is on. The failure of a question is reported once
+	 * per computation, and only while that computation is the latest; the
+	 * answers of the other questions are still committed.
 	 */
 	private computeNavigationStateAsync(): void {
-		// If a compute is in flight, record that another recompute is needed
-		// (M2): the trailing pass will run against live data once it finishes.
-		if (this.navigationPromise) {
-			this.navigationDirty = true;
-			return;
-		}
 		// Never start work after teardown.
 		if (this.destroyed) {
 			return;
 		}
-		this.navigationDirty = false;
+		this.navigationRun += 1;
+		const run = this.navigationRun;
+		// The step this computation's answers belong to.
+		const stepId = this.machine.snapshot.currentStepId;
+		const answers: Partial<NavigationState> = {};
+		let unanswered = 3;
+		let reported = false;
+		let partialCommit: ReturnType<typeof setTimeout> | undefined;
+		const current = () => !this.destroyed && run === this.navigationRun;
 
-		// The step this compute's next/previous resolution belongs to.
-		const computedForStepId = this.machine.snapshot.currentStepId;
-
-		this.navigationPromise = (async () => {
-			try {
-				const [nextStep, prevStep, available] = await Promise.all([
-					this.machine.getNextStepId(),
-					this.machine.getPreviousStepId(),
-					this.machine.getAvailableSteps(),
-				]);
-
-				if (this.destroyed) {
-					return; // resolved after destroy(): drop, no commit / no notify
-				}
-
-				const machineSnapshot = this.machine.snapshot;
-
-				// The step changed while resolving: these values describe the
-				// previous step (e.g. a stale `isLastStep: true` after Back). Drop
-				// them and let the trailing recompute resolve the current step.
-				if (machineSnapshot.currentStepId !== computedForStepId) {
-					this.navigationDirty = true;
-					return;
-				}
-
-				const newNavigationState: NavigationState = {
-					canGoNext: !!nextStep,
-					canGoPrevious: !!prevStep,
-					canGoBack: machineSnapshot.canGoBack,
-					availableSteps: available,
-					isFirstStep: machineSnapshot.currentStepId === this.initialStepId,
-					isLastStep: !nextStep,
-					visitedSteps: [...this.machine.visited],
-					stepHistory: [...this.machine.history],
-				};
-
-				// Only update and notify if values actually changed. Compare ALL
-				// semantic fields (M1): availableSteps/canGoBack are written only
-				// here, so a boolean-only gate silently dropped their changes.
-				if (
-					!this.navigationStateEqual(this.navigationCache, newNavigationState)
-				) {
-					this.navigationCache = newNavigationState;
-					this.navigationSeedStepId = computedForStepId;
-
-					// Notify navigation subscribers that data is ready
-					this.notifySubscribersForChannel("navigation");
-				}
-			} catch (error) {
-				// A throwing user guard/resolver must not break the manager, but it
-				// must not vanish either: report it (unless torn down meanwhile).
-				if (!this.destroyed) {
-					this.reportError(error);
-				}
-			} finally {
-				this.navigationPromise = null;
-				// Trailing recompute (M2): a request arrived while we were computing.
-				if (this.navigationDirty && !this.destroyed) {
-					this.navigationDirty = false;
-					this.computeNavigationStateAsync();
-				}
+		const commit = (): void => {
+			if (partialCommit !== undefined) {
+				clearTimeout(partialCommit);
+				partialCommit = undefined;
 			}
-		})();
+			if (current() && Object.keys(answers).length > 0) {
+				this.commitNavigation(stepId, { ...answers });
+			}
+		};
+		const settled = (): void => {
+			unanswered -= 1;
+			if (unanswered === 0) {
+				commit();
+			} else if (partialCommit === undefined) {
+				partialCommit = setTimeout(() => {
+					partialCommit = undefined;
+					if (unanswered > 0) {
+						commit();
+					}
+				}, 0);
+			}
+		};
+		const land = <V>(
+			question: Promise<V>,
+			toFlags: (answer: V) => Partial<NavigationState>,
+		): void => {
+			question.then(
+				(answer) => {
+					if (!current()) {
+						return;
+					}
+					if (this.machine.snapshot.currentStepId !== stepId) {
+						// The values describe a step the wizard has left: ask again.
+						this.computeNavigationStateAsync();
+						return;
+					}
+					Object.assign(answers, toFlags(answer));
+					settled();
+				},
+				(error: unknown) => {
+					if (!current()) {
+						return;
+					}
+					// A throwing user guard/resolver must not break the manager, but
+					// it must not vanish either: report it, once per computation.
+					if (!reported) {
+						reported = true;
+						this.reportError(error);
+					}
+					settled();
+				},
+			);
+		};
+
+		land(this.machine.getNextStepId(), (nextStep) => ({
+			canGoNext: !!nextStep,
+			isLastStep: !nextStep,
+		}));
+		land(this.machine.getPreviousStepId(), (prevStep) => ({
+			canGoPrevious: !!prevStep,
+		}));
+		land(this.machine.getAvailableSteps(), (availableSteps) => ({
+			availableSteps,
+		}));
+	}
+
+	/**
+	 * Writes answers of the latest navigation computation into the cache,
+	 * with the synchronous fields read again from the machine, and notifies
+	 * the "navigation" channel when anything changed.
+	 */
+	private commitNavigation(
+		stepId: StepId,
+		answers: Partial<NavigationState>,
+	): void {
+		const machineSnapshot = this.machine.snapshot;
+		const next: NavigationState = {
+			...this.navigationCache,
+			...answers,
+			canGoBack: machineSnapshot.canGoBack,
+			isFirstStep: machineSnapshot.currentStepId === this.initialStepId,
+			visitedSteps: [...this.machine.visited],
+			stepHistory: [...this.machine.history],
+		};
+		if (machineSnapshot.isCompleted) {
+			// Every move is refused on a completed wizard.
+			next.canGoNext = false;
+			next.canGoPrevious = false;
+		}
+		if ("isLastStep" in answers) {
+			this.navigationSeedStepId = stepId;
+		}
+		// Only update and notify if values actually changed. Compare ALL
+		// semantic fields (M1): a boolean-only gate silently dropped changes of
+		// availableSteps / canGoBack.
+		if (!this.navigationStateEqual(this.navigationCache, next)) {
+			this.navigationCache = next;
+			this.notifySubscribersForChannel("navigation");
+		}
 	}
 
 	/**
@@ -605,10 +669,8 @@ export class WizardStateManager<T extends WizardData> {
 	 */
 	async destroy(): Promise<void> {
 		this.destroyed = true;
-		// Ignore any in-flight nav compute result (guarded inside the IIFE) and
-		// stop further recompute scheduling.
-		this.navigationPromise = null;
-		this.navigationDirty = false;
+		// Any navigation answer still in flight is dropped (`destroyed` is
+		// checked when it lands), and no computation starts any more.
 		// Drop subscribers so no post-destroy notify can reach a listener.
 		for (const set of this.subscribers.values()) {
 			set.clear();
@@ -842,9 +904,10 @@ export class WizardStateManager<T extends WizardData> {
 			affected.push("state", "navigation");
 		}
 
-		// Completion affects state
+		// Completion affects state, and navigation: a completed wizard refuses
+		// every move (canGoNext / canGoPrevious / canGoBack are false).
 		if (newState.isCompleted !== oldState.isCompleted) {
-			affected.push("state");
+			affected.push("state", "navigation");
 		}
 
 		// Validation changes affect validation channel

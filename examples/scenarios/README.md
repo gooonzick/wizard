@@ -314,7 +314,11 @@ Without a flag an action must go through. Two flags say otherwise:
 { do: "next", dropped: true, expect: { step: "form", banner: null } }
 ```
 
-The bindings currently resolve `true` in all three cases (FINDING-2 for a veto, FINDING-3 for a move that was superseded or dropped for its data). See "Library bugs" for the marker such a step carries.
+The machine says which of the three it was: it resolves `"vetoed"`, `"superseded"` or `"outdated"` (`NavigationOutcome`), and the headless driver checks that a `dropped` move resolved one of them, and that a move that goes through resolved `"done"`. A binding resolves `false` for all three, `true` for `"done"` only. (Until FINDING-2 and FINDING-3 were fixed the bindings resolved `true` in all three cases.)
+
+A move that is **taken back** is no dropped move: when the target's `onEnter` fails, the wizard returns to the step it left and the move is `refused` (the machine rejects with the hook's error, a binding resolves `false`, the banner shows it); the same click tries again (`appointment-booking / times-fail-to-load`, `url-synced / blocked-navigation`). What the step it left ran (`onSubmit`, `onLeave`, the `leave:` event) ran once per click.
+
+Back on a completed wizard is `refused` like every other move ("Wizard is already completed"), and a runner offers neither Back nor Next there (`navigation.canGoPrevious` and `navigation.canGoNext` are `false`).
 
 A walkthrough gets a move dropped for its data by typing while the move waits at a gate: a runner never disables a control (contract rule 4), and a `fill` during a pending `next` is what an impatient user does. The hooks that had run by then have run (`onSubmit`, a plugin that said yes), and they run again when the walkthrough presses the button a second time: assert both.
 
@@ -491,7 +495,7 @@ These things differ between the environments while a wizard works. Leave them ou
 - **A gate in a guard or a resolver.** Both environments call the resolver of the **current** step, and the guard of the step it leads to, on their own: the machine's snapshot does, for `progress.isLastStep`, the first time it is read for a step and its data, and the headless driver reads the snapshot on every look. A resolver of the current step that waits at a held gate is therefore running in both (`busy: ["next:review"]` after the move that arrives on the review step, headless and in a runner). What only a runner runs is everything else: the binding also asks the guards of **all** steps in the background after every change, for `availableSteps`. A gate in the guard of a step that is not next keeps a runner busy (`busy: ["enabled:offer"]`) where headless nothing runs. Hold such a gate right before the action it is about, with `{ do: "hold", gate }`, not from the start with `options.hold`, and state `busy` for the environment you looked at in a test run of both.
 - **The banner of a throwing guard or resolver.** A runner shows that error as soon as the data it reads is typed. Headless it arrives a moment after the first look at a state in which the resolver throws (the look is what reports it), so the first expectation after a `fill` may or may not see it. Assert the banner after the `next` that is refused, where both agree.
 - **The banner after a move away from a step whose resolver throws.** It is empty in both environments: a `goTo` or a `previous` that starts on such a step and goes through reports nothing. The verdict such a move writes before it leaves the step changes neither the step nor the data, so the resolver is not asked about them again (`payment-confirmation / no-acquirer-for-the-card` asserts `banner: null` there). Until FINDING-5 was fixed a runner showed the resolver's error on the step the wizard had gone to.
-- **The navigation slice while a guard or a resolver is waiting.** A binding derives the slice with one computation at a time, the vanilla runner starts one on every change of what the slice depends on (the data, the step, the statuses, the history) and lets the latest win. While a computation waits at a gate the two show different `canGoPrevious` and `availableSteps`, and the bindings are the ones that are behind (FINDING-18). Assert the slice once the gate is open, or mark the step for the bindings (below).
+- **The navigation slice while a guard or a resolver is waiting.** A binding and the vanilla runner both start a computation on every change of what the slice depends on (the data, the step, the statuses, the history) and let the latest win, so a computation for a step the wizard has left holds nothing up. They differ in one thing: while one question waits at a gate, a binding commits the answers it has a task later (a slow `next` resolver holds up only `canGoNext` and `isLastStep`), the vanilla runner commits the three together. Assert `canGoPrevious` and `availableSteps` of a step whose own resolver waits at a gate once the gate is open. (Until FINDING-18 was fixed a binding ran one computation at a time and was behind the vanilla runner.)
 
 ### A page reload
 
@@ -528,12 +532,13 @@ When a walkthrough exposes a library bug, do not weaken the expectation. Record 
 		finding: "FINDING-2: a binding's navigation resolves true after a plugin veto",
 		environments: ["dom"],
 		observed: { result: "ok" },
+		// How FINDING-2 was pinned until it was fixed.
 	},
 }
 ```
 
 - `finding` starts with the id of the entry in the findings log, `"FINDING-<n>: "`. The registry test refuses anything else.
-- `observed` maps an assertion to what is found instead. `result` is how the action ended, `"ok"` or `"refused"`. Every other key is a path the report prints: `step`, `completed`, `isLastStep`, `isValid`, `progress`, `banner`, `errors`, `statuses.<step>`, `data.<name>`, `field.<name>`, `visibleFields`, `options.<name>`, `summary.<key>`, `fixture.<key>`, `busy`, `flags`, `loading.<flag>`, `navigation.<flag>`, and so on.
+- `observed` maps an assertion to what is found instead. `result` is how the action ended, `"ok"` or `"refused"` (headless also `"dropped"`, for a move the machine resolved without making it). Every other key is a path the report prints: `step`, `completed`, `isLastStep`, `isValid`, `progress`, `banner`, `errors`, `statuses.<step>`, `data.<name>`, `field.<name>`, `visibleFields`, `options.<name>`, `summary.<key>`, `fixture.<key>`, `busy`, `flags`, `loading.<flag>`, `navigation.<flag>`, and so on.
 - `busy` and `flags` are two assertions. `busy` is the list of what is running; `flags` is the sorted list of the library's busy flags that are on while nothing is supposed to run (`["isBusy"]` headless, `["isNavigating"]` in a runner, so a marker that announces it applies in one environment). A marker for work that is missing does not cover a flag that is stuck: announce both or the step fails "in another way". An action the harness lost track of cannot be announced at all.
 - **The announced mismatch must be the state the wizard settles in.** The first read that shows the announced values is not enough: a wizard may pass through them on its way to the right ones. The interpreter goes on reading for a short window (15 ms, at least three reads, `stableMs` of `runWalkthrough`) and takes the step for failed as announced only if every read of the window shows exactly the announced values. If they do not last, the step is judged by what follows: a pass means "the issue no longer reproduces", anything else "failed in another way", and the report says that the announced mismatch was read and did not last. A marker that announces only `result` waits for nothing: how an action ended is a fact. A step that samples a wizard at work on purpose (`expect.busy` with a gate held) is read over the same window, which a held gate does not disturb. What the window does not cover is listed under "What idle means": a write debounced by 300 ms settles long after it.
 - The observation of `errors` has the shape of `expect.errors`. With a list (`errors: []`) it is the sorted list of keys: `observed: { errors: ["seat"] }`. With a record (`errors: {}`) it is the record with the messages: `observed: { errors: { seat: "Seat 14C has just been taken" } }`.
@@ -561,7 +566,7 @@ A marker says where the bug shows with two optional lists, and applies where bot
 | --- | --- | --- |
 | none | every runner | the core, when it shows the same way everywhere |
 | `environments: ["machine"]` | `machine` | the core, when only a headless assertion sees it (`events`, `history`) |
-| `environments: ["dom"]` | `vanilla` and the six runners of the apps | the mapping every runner does: a navigation that resolves is reported as `true` (FINDING-2, FINDING-3). The vanilla runner copies the bindings there. |
+| `environments: ["dom"]` | `vanilla` and the six runners of the apps | the mapping every runner does from what the machine resolves to a boolean (FINDING-2 and FINDING-3 were pinned this way until they were fixed). The vanilla runner does the same mapping. |
 | `runners: ["bindings"]` | the six runners of the apps | `@wizardkit/state` and the bindings: the loading flags, the navigation slice. The vanilla runner does these itself, has not got the bug and **must pass the step**. |
 | `runners: ["react-strict"]`, … | that runner | one binding, or one mode of it |
 
@@ -581,7 +586,7 @@ knownIssue: [
 ],
 ```
 
-One face of a bug can hide another bug. While the machine rejected there, the binding's `false` for a rejection hid that it reports a superseded move as made (FINDING-3). When FINDING-22 was fixed, those steps began to fail on `result`, and they carry the marker of FINDING-3 now. A fix that makes a marked step fail in a new way is not done until the new way has its own finding and marker.
+One face of a bug can hide another bug. While the machine rejected there, the binding's `false` for a rejection hid that it reported a superseded move as made (FINDING-3). When FINDING-22 was fixed, those steps began to fail on `result`, and they carried the marker of FINDING-3 until that was fixed too. A fix that makes a marked step fail in a new way is not done until the new way has its own finding and marker.
 
 #### The steps after a marked step
 
@@ -592,7 +597,7 @@ A marked step fails as announced and the walkthrough goes on, from the state the
 - When that is not possible, the marked step is the **last** step of its walkthrough.
 - When the bug shows in some runners only and the rest of the walkthrough cannot be written for a wizard that has it, the marker says `stops: true`: where it applies, the walkthrough ends at that step, and every other runner goes on. `onboarding-funnel / resumed-session` did this for React StrictMode, where nothing was saved after the first step, until FINDING-29 was fixed; no walkthrough of the catalog needs it today. The result of such a run names the steps it did not run (`stoppedAt`, `skipped`), and the report prints how many. The registry test follows the stops of a walkthrough runner by runner (`stoppedRunners()`): several markers may each stop some runners, on one step or on different ones, and the test fails when together they leave no runner for the steps after the last stop.
 
-A marker states one expected outcome. When the library could be fixed in two ways (a move that fails in the `onEnter` of its target: refused and rolled back, or reported as made), the step is written for one of them, and the findings log lists the choice under "Decisions needed". If the other is taken, the step is rewritten, not only unmarked.
+A marker states one expected outcome. When the library could be fixed in two ways (a move that fails in the `onEnter` of its target was: refused and rolled back, or reported as made), the step is written for one of them, and the findings log lists the choice under "Decisions needed". If the other is taken, the step is rewritten, not only unmarked.
 
 #### A bug no walkthrough can show
 
@@ -893,13 +898,13 @@ The factory is called again for every `remount`, so it mounts a new runner each 
 | Probe | Walkthrough | Checks |
 | --- | --- | --- |
 | `runner-probe` | `controls-follow-data` | Every field kind starts with a value, so every control shows the data on mount. Controls follow the data after typing, after emptying, when the step is entered again and after `reset()`. A `visibleWhen` field appears and disappears. |
-| | `plugin-veto` | The runner passes `plugins` on: a plugin vetoes every move while a box is ticked. The wizard stays and nothing is shown. The two vetoed moves are `dropped` and marked `knownIssue` for the runners (FINDING-2). |
+| | `plugin-veto` | The runner passes `plugins` on: a plugin vetoes every move while a box is ticked. The wizard stays and nothing is shown. The two vetoed moves are `dropped`: headless the machine resolves `"vetoed"`, a runner reports `false`. |
 | | `cancel-refused` | The cancel handler throws: `cancel` is `"refused"`, the banner shows the error, the wizard is reset, and the next `reset` clears the banner. |
 | `runner-probe-async` | `gated-entry` | The runner passes the fixture on and shows `data-work`: the first step is being entered while its `onEnter` waits at a gate, and no flag of the library is on (FINDING-4). |
 | | `entry-fails-after-reset` | `reset` is logged at once while the entry it starts is still running; the error of that entry reaches the banner later. |
 | | `lazy-entry` | A lazy first step: `isLoadingStep` while it loads, entered afterwards. |
 | | `overlapping-clicks` | Two actions in the log at once. The second is refused while the first is pending, and each keeps its own result. |
-| | `superseded-navigation` | A reset during a pending validation. The superseded navigation is `dropped` and marked `knownIssue` for the runners (FINDING-3). |
+| | `superseded-navigation` | A reset during a pending validation. The superseded navigation is `dropped`: headless the machine resolves `"superseded"`, a runner reports `false`. |
 | | `lazy-step` | `isLoadingStep` during a navigation, a failed load in the banner, the `preload` buttons, no second load afterwards. |
 | | `loaded-options` | Options that a step's `onEnter` loaded into the context, there when the step is shown. A dependent field: `onDataChange` and `updateData` through the binding. |
 | | `validate-step` | The `validate` button, `data-valid`, and `isValidating` while it runs. |

@@ -1,5 +1,5 @@
 import type { StepStatus } from "@wizardkit/core";
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { TICKET_ERROR } from "./support-desk";
 import {
 	initialTriageData,
@@ -60,16 +60,6 @@ const toLineTest: TriageStep[] = [
 	{ do: "fill", data: { internetLight: "red" } },
 	{ do: "next", expect: { step: "line-test" } },
 ];
-
-// FINDING-17. goNext(), goTo() and submit() refuse to move a completed
-// wizard; goPrevious() and goBack() move it and leave it completed.
-const backAfterCompletion = (
-	observed: Record<string, unknown>,
-): KnownIssue => ({
-	finding:
-		"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-	observed: { result: "ok", banner: null, ...observed },
-});
 
 const restartFixesIt: TriageWalkthrough = {
 	id: "restart-fixes-it",
@@ -1840,8 +1830,8 @@ const backFromFinishedSession: TriageWalkthrough = {
 				step: "resolved",
 				completed: true,
 				banner: "Wizard is already completed",
+				navigation: { canGoPrevious: false, canGoNext: false },
 			},
-			knownIssue: backAfterCompletion({ step: "restart-router" }),
 		},
 	],
 };

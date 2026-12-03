@@ -150,7 +150,7 @@ describe("identity-verification: the abort signal of the context", () => {
 
 		// The submit that was under way completes the wizard although the
 		// signal was aborted meanwhile.
-		await expect(finish).resolves.toBeUndefined();
+		await expect(finish).resolves.toBe("done");
 		expect(machine.snapshot.isCompleted).toBe(true);
 		// With the reference the first check answered with, which its
 		// `onSubmit` returned as a patch.

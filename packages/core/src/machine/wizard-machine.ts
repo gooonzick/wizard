@@ -49,6 +49,10 @@ export interface WizardState<T> {
 	data: T;
 	isValid: boolean;
 	isCompleted: boolean;
+	/**
+	 * Whether `goPrevious()` can go back through the history: the history
+	 * holds an earlier step. `false` on a completed wizard, which refuses Back.
+	 */
 	canGoBack: boolean;
 	validationErrors?: Record<string, string>;
 	stepStatuses: Record<StepId, StepStatus>;
@@ -226,6 +230,15 @@ interface GuardRefresh {
 	readonly failure?: { readonly error: unknown };
 }
 
+/** What the commit of a move changed, for `rollBackMove`. */
+interface MoveRecord<T> {
+	readonly state: InternalState<T>;
+	readonly history: StepId[];
+	readonly targetWasVisited: boolean;
+	readonly pendingInitialEntryGen: number | undefined;
+	readonly errorMarks: Map<StepId, StepStatus>;
+}
+
 /** Shared synchronous `ready` result: the no-load fast path allocates nothing. */
 const PREPARE_READY: PrepareResult = Object.freeze({ status: "ready" });
 
@@ -296,6 +309,13 @@ interface Operation {
 	 */
 	committed?: "move" | "completion";
 	/**
+	 * The state change that announces the move or the completion has been
+	 * delivered (`notifyStateChange`). From then on the operation is `"done"`
+	 * whatever ends the session afterwards: the wizard moved or completed, and
+	 * everyone who follows its state was told.
+	 */
+	announced?: boolean;
+	/**
 	 * The `WizardValidationError` this operation raised for its own invalid
 	 * step (`settleValidation`). It was reported where it arose and is the
 	 * operation's own decision: `runOperation` rethrows it as it is.
@@ -333,26 +353,47 @@ interface CancelOperation extends Operation {
 }
 
 /**
- * How a navigation or a submit ended when it did not throw. Internal: the
- * public methods resolve `void` for all four.
- * - `done`: it ran to its end (the wizard moved or completed, or was already
- *   on the step it was sent to), in the session it started in;
- * - `vetoed`: a plugin's `beforeTransition` returned `false`;
- * - `superseded`: the session ended (`reset()` / `cancel()` / `restore()`) or
- *   the machine was destroyed before the operation had returned, whether it
- *   was waiting for user code or being called back by it;
- * - `outdated`: the data changed after the operation's validator was called
- *   and before the operation was committed, and it was dropped at its next
- *   step. The session goes on: the same call made again validates the data
- *   as it is then.
+ * How a navigation (`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`) or
+ * a `submit()` ended when it did not reject. What their promises resolve:
  *
- * **One precedence**, wherever more than one applies: `superseded` first
- * (nothing of a session that is over counts), then `outdated` (the plugins
+ * - `"done"`: it ran to its end in the session it started in. The wizard
+ *   moved, or completed, or (`submit()` on a step that has a next step) the
+ *   step was submitted, or (`goTo()`) it was already on the step it was sent
+ *   to;
+ * - `"vetoed"`: a plugin's `beforeTransition` returned `false`. Nothing
+ *   moved, nothing is reported;
+ * - `"superseded"`: the session ended (`reset()` / `cancel()` / `restore()`)
+ *   or the machine was destroyed before the move or the completion had been
+ *   announced (`onStateChange`), whether the operation was waiting for user
+ *   code or being called back by it. Nothing more of it is committed,
+ *   announced or reported. A session that ends after the announcement (a
+ *   listener of the state change, of `onComplete` or a plugin's
+ *   `afterTransition` resets or destroys the wizard) does not undo the
+ *   outcome: the operation is `"done"`, and only the deliveries after that
+ *   point are skipped;
+ * - `"outdated"`: the data changed after the operation's validator was
+ *   called and before the operation was committed, and it was dropped at its
+ *   next step. The session goes on: the same call made again validates the
+ *   data as it is then.
+ *
+ * Only `"done"` is a move that was made. A refusal (invalid data, no step to
+ * go to, a disabled target, a busy or completed wizard) and a failure of user
+ * code are rejections, not outcomes.
+ *
+ * **One precedence**, wherever more than one applies: `"superseded"` first
+ * (nothing of a session that is over counts), then `"outdated"` (the plugins
  * were asked about data the wizard no longer holds, so what they said is
- * void), then `vetoed`, then `done`. A plugin that says no after it changed
- * the data did not veto: the move was outdated before it answered.
+ * void), then `"vetoed"`, then `"done"`. A plugin that says no after it
+ * changed the data did not veto: the move was outdated before it answered.
+ *
+ * A caller that only awaits the promise can go on ignoring the value; the
+ * bindings of `@wizardkit/state` resolve `true` for `"done"` and `false` for
+ * the other three.
  */
-type OperationOutcome = "done" | "vetoed" | "superseded" | "outdated";
+export type NavigationOutcome = "done" | "vetoed" | "superseded" | "outdated";
+
+/** The internal name of {@link NavigationOutcome}. */
+type OperationOutcome = NavigationOutcome;
 
 /** What `validate()` resolves when no verdict can be given. */
 function validationUnavailable(): ValidationResult {
@@ -1005,7 +1046,9 @@ export class WizardMachine<T extends WizardData> {
 			isCompleted: serializedState.isCompleted,
 			// FIX 6: a restored state sitting on the initial step is not canGoBack,
 			// matching the first-step definition used elsewhere in the machine.
+			// Neither is a completed one: Back is refused there.
 			canGoBack:
+				!serializedState.isCompleted &&
 				serializedState.currentStepId !== this.definition.initialStepId &&
 				this.stepHistory.length > 1,
 			validationErrors: serializedState.validationErrors
@@ -1933,6 +1976,11 @@ export class WizardMachine<T extends WizardData> {
 	 *
 	 * Resolves `null` on a destroyed machine, without calling a guard or a
 	 * transition (see {@link WizardMachine.getNextStepId}).
+	 *
+	 * It describes the history and the graph, also on a completed wizard,
+	 * where `goPrevious()` itself is refused (as `goNext()` is, whatever
+	 * `getNextStepId()` answers): a binding's `canGoPrevious` and `canGoNext`
+	 * are `false` there.
 	 */
 	async getPreviousStepId(): Promise<StepId | null> {
 		if (this.isDestroyed) {
@@ -1955,9 +2003,13 @@ export class WizardMachine<T extends WizardData> {
 	 * a `submit()`/`goNext()` race from invoking `onSubmit` twice. `isBusy` is
 	 * `true` for the duration.
 	 *
+	 * Resolves the {@link NavigationOutcome}: `"done"` when the step was
+	 * submitted (and, on the last step, the wizard completed).
+	 *
 	 * A `reset()` / `cancel()` / `restore()` while it waits supersedes it: it
-	 * stops at its next step and resolves, and an error its request raises
-	 * later is not reported. On a destroyed machine it rejects with
+	 * stops at its next step and resolves `"superseded"`, and an error its
+	 * request raises later is not reported. A plugin's veto does not apply:
+	 * a submit asks no plugin. On a destroyed machine it rejects with
 	 * `WizardDestroyedError`.
 	 *
 	 * **Data that changes while it works.** The submit is decided on the data
@@ -1966,7 +2018,7 @@ export class WizardMachine<T extends WizardData> {
 	 * called and before `definition.onComplete` is called drops the submit at
 	 * its next step, see {@link WizardMachine.goNext}: `onSubmit` and
 	 * `onComplete` are never handed data that was not validated. The promise
-	 * resolves. What `onSubmit` returns as a patch is the operation's own
+	 * resolves `"outdated"`. What `onSubmit` returns as a patch is the operation's own
 	 * write and drops nothing (see `SubmitHandler`).
 	 *
 	 * **The completion boundary.** Calling `definition.onComplete` is the point
@@ -1985,8 +2037,8 @@ export class WizardMachine<T extends WizardData> {
 	 * Errors other than a validation failure and a reported load failure are
 	 * reported with phase `"submit"`.
 	 */
-	async submit(): Promise<void> {
-		await this.runOperation("submit", async (op) => {
+	async submit(): Promise<NavigationOutcome> {
+		return this.runOperation("submit", async (op) => {
 			if (this.state.isCompleted) {
 				throw new WizardNavigationError("Wizard is already completed");
 			}
@@ -2057,6 +2109,24 @@ export class WizardMachine<T extends WizardData> {
 	 * `"error"` and `isValid` / `validationErrors` hold the verdict, also when
 	 * the validator threw (`{ general: "Validation error occurred" }`).
 	 *
+	 * Resolves the {@link NavigationOutcome}: `"done"` when the wizard moved
+	 * (or completed), `"vetoed"` when a plugin's `beforeTransition` said no,
+	 * `"superseded"` when a `reset()` / `cancel()` / `restore()` / `destroy()`
+	 * ended the session first, `"outdated"` when the data changed (below).
+	 *
+	 * **The target's `onEnter` fails.** The move is taken back: the wizard is
+	 * on the step it left, with the statuses, the history, the visited list and
+	 * the validation state it had before the attempt, and one `onStateChange`
+	 * announces that. The promise rejects with the hook's error, which is
+	 * reported once (phase `"transition"`); `onStepEnter` and the plugins'
+	 * `afterTransition` are not called. The same call is a real retry. What
+	 * the source side ran before the target was entered has run and is not
+	 * taken back: the validator, `onSubmit`, the plugins' `beforeTransition`,
+	 * `onLeave` and the `onStepLeave` event. They run again on the retry, so
+	 * they must be safe to run twice. A reset (or another end of the session)
+	 * during the `onEnter` supersedes the move instead: nothing is taken back
+	 * then, because the new session owns the state.
+	 *
 	 * **Data that changes while it works.** The move is decided on the data
 	 * the validator was given. When the data changes (an `updateField` /
 	 * `updateData` / `setData` that changes at least one top-level field, the
@@ -2073,8 +2143,8 @@ export class WizardMachine<T extends WizardData> {
 	 *   it had; a verdict about data that is gone is not written, and an
 	 *   invalid one does not mark the step. An exception of the validator is
 	 *   still reported;
-	 * - the promise **resolves**, as for a move that a `reset()` superseded,
-	 *   and `onError` hears nothing;
+	 * - the promise **resolves** `"outdated"` (where a move that a `reset()`
+	 *   superseded resolves `"superseded"`), and `onError` hears nothing;
 	 * - what had run by then has run (the validator, `onSubmit`, a plugin that
 	 *   said yes, `onLeave`), and runs again when the call is made again. The
 	 *   machine does not retry on its own.
@@ -2093,8 +2163,9 @@ export class WizardMachine<T extends WizardData> {
 	 * write, happens inside the write it responds to and drops nothing either.
 	 *
 	 * Once the step has been left (during the `onEnter` of the target) a
-	 * change is one of the new step and drops nothing: the move was made, and
-	 * an `onEnter` that fails then is reported whatever was typed meanwhile.
+	 * change is one of the new step and drops nothing: an `onEnter` that fails
+	 * then is taken back (above) and reported whatever was typed meanwhile,
+	 * and what was typed stays in the data.
 	 * An application that does not want a keystroke to cost the user the
 	 * click disables its inputs while the navigation is pending.
 	 *
@@ -2109,8 +2180,8 @@ export class WizardMachine<T extends WizardData> {
 	 * a hook) is obeyed at once: the move stops on the line after that call.
 	 * Nothing of it is committed, and no further event of it is delivered.
 	 */
-	async goNext(): Promise<void> {
-		await this.runOperation("navigation", async (op) => {
+	async goNext(): Promise<NavigationOutcome> {
+		return this.runOperation("navigation", async (op) => {
 			if (this.state.isCompleted) {
 				throw new WizardNavigationError("Wizard is already completed");
 			}
@@ -2192,9 +2263,22 @@ export class WizardMachine<T extends WizardData> {
 	 * too). Throws `WizardNavigationError` (reason `"disabled"`) when none of the
 	 * earlier entries is enabled. Falls back to the `previous` transition
 	 * resolver only when the history holds just the current step.
+	 *
+	 * On a completed wizard it is refused like `goNext()`, `goTo()` and
+	 * `submit()`: it rejects with `WizardNavigationError` ("Wizard is already
+	 * completed") before any guard or hook runs, and the wizard stays on the
+	 * step it completed on. `reset()` starts it again.
+	 *
+	 * Resolves the {@link NavigationOutcome}: `"done"` when it moved,
+	 * `"vetoed"` or `"superseded"` when it did not.
 	 */
-	async goPrevious(): Promise<void> {
-		await this.runOperation("navigation", async (op) => {
+	async goPrevious(): Promise<NavigationOutcome> {
+		return this.runOperation("navigation", async (op) => {
+			// A completed wizard is refused like goNext() / goTo() / submit():
+			// nothing could take it forward to its end again.
+			if (this.state.isCompleted) {
+				throw new WizardNavigationError("Wizard is already completed");
+			}
 			// History-first: if we have history entries beyond the current step, pop back
 			if (this.stepHistory.length > 1) {
 				// Compute the target without mutating the stack. navigateToStep pops
@@ -2263,9 +2347,14 @@ export class WizardMachine<T extends WizardData> {
 	 * @param steps Number of steps to go back (default: 1)
 	 * @deprecated Use `goPrevious()` instead, which now uses the navigation history stack.
 	 * `goBack(1)` is equivalent to `goPrevious()`. For multiple steps, call `goPrevious()` repeatedly.
+	 * Refused on a completed wizard, like `goPrevious()`. Resolves the
+	 * {@link NavigationOutcome}.
 	 */
-	async goBack(steps = 1): Promise<void> {
-		await this.runOperation("navigation", async (op) => {
+	async goBack(steps = 1): Promise<NavigationOutcome> {
+		return this.runOperation("navigation", async (op) => {
+			if (this.state.isCompleted) {
+				throw new WizardNavigationError("Wizard is already completed");
+			}
 			if (this.stepHistory.length - 1 < steps) {
 				throw new WizardNavigationError(
 					`Cannot go back ${steps} steps, only ${this.stepHistory.length - 1} steps in history`,
@@ -2322,19 +2411,27 @@ export class WizardMachine<T extends WizardData> {
 	 * has been left, exactly as {@link WizardMachine.goNext} describes. With
 	 * `skipValidation` (and for `goPrevious()` / `goBack()`) nothing is
 	 * validated, and a change of the data meanwhile drops nothing.
+	 *
+	 * Resolves the {@link NavigationOutcome} (`"done"` also when the wizard is
+	 * already on `stepId`). A target whose `onEnter` fails is taken back as
+	 * {@link WizardMachine.goNext} describes; with `skipLifecycle` no `onEnter`
+	 * runs. Refused on a completed wizard.
 	 * @param stepId Target step ID
 	 * @param options Navigation options
 	 * @throws WizardNavigationError if step not found or disabled (when skipGuards is false)
 	 * @throws WizardValidationError if current step is invalid (when skipValidation is false)
 	 */
-	async goTo(stepId: StepId, options?: GoToOptions): Promise<void> {
+	async goTo(
+		stepId: StepId,
+		options?: GoToOptions,
+	): Promise<NavigationOutcome> {
 		const {
 			skipValidation = false,
 			skipGuards = false,
 			skipLifecycle = false,
 		} = options ?? {};
 
-		await this.runOperation("navigation", async (op) => {
+		return this.runOperation("navigation", async (op) => {
 			if (this.state.isCompleted) {
 				throw new WizardNavigationError("Wizard is already completed");
 			}
@@ -2416,7 +2513,7 @@ export class WizardMachine<T extends WizardData> {
 	 * @deprecated Use `goTo(stepId)` instead. Will be removed in next major version.
 	 * Note: goToStep skips validation (unlike goTo which validates by default).
 	 */
-	async goToStep(stepId: StepId): Promise<void> {
+	async goToStep(stepId: StepId): Promise<NavigationOutcome> {
 		return this.goTo(stepId, { skipValidation: true });
 	}
 
@@ -2593,10 +2690,14 @@ export class WizardMachine<T extends WizardData> {
 	 * @param options.pushToHistory Whether to push the target step onto the history stack (default: true).
 	 *   Set to false when navigating backward (the target is already in the stack).
 	 *
-	 * FIX F4: if `onEnter` throws, the machine remains on the target step (the
-	 * state was already committed before `onEnter`) and emits one `onStateChange`;
-	 * `onStepEnter` and `afterTransition` do not fire; the error is reported once
-	 * (phase `transition`).
+	 * If the target's `onEnter` throws, the move is **taken back**
+	 * (`rollBackMove`): the wizard is on the step it left, with the history,
+	 * the statuses, the visited list and the validation state of before the
+	 * commit, one `onStateChange` announces that, `onStepEnter` and
+	 * `afterTransition` do not fire, and the error is reported once (phase
+	 * `transition`) by `runOperation` and rethrown. The data is not taken
+	 * back: a write made during `onEnter` is the application's. (Until 2.0 the
+	 * wizard stayed on the target, "FIX F4".)
 	 *
 	 * The method has two halves, divided by **the commit** (`op.committed =
 	 * "move"`, in one synchronous block with the history, the statuses of the
@@ -2611,9 +2712,11 @@ export class WizardMachine<T extends WizardData> {
 	 *   after `onEnter`, the `onStepEnter` event, the guards, the state change
 	 *   and each plugin's `afterTransition`).
 	 *
-	 * Whoever needs to undo a move (a failed `onEnter`) has the commit to go
-	 * by: the committed state may be taken back only while the operation
-	 * still owns it, that is, while `!isSuperseded(op)`.
+	 * Undoing the move (a failed `onEnter`) goes by the same line: the
+	 * committed state is taken back only while the operation still owns it,
+	 * that is, while `!isSuperseded(op)`. The lock keeps every other
+	 * navigation out meanwhile, so the only one who can have committed
+	 * anything since is a new session, and that one keeps what it made.
 	 */
 	private async navigateToStep(
 		op: Operation,
@@ -2754,6 +2857,15 @@ export class WizardMachine<T extends WizardData> {
 			}
 		}
 
+		// What the commit changes, for a target whose onEnter fails.
+		const beforeMove: MoveRecord<T> = {
+			state: this.state,
+			history: [...this.stepHistory],
+			targetWasVisited: this.visitedSteps.has(stepId),
+			pendingInitialEntryGen: this.pendingInitialEntryGen,
+			errorMarks: new Map(this.errorMarks),
+		};
+
 		// The commit: from here on the step has been left. The validation state
 		// is reset for the step the wizard arrives on, so a validation of the
 		// step it leaves that is still in flight is overtaken (`validationRun`).
@@ -2815,14 +2927,17 @@ export class WizardMachine<T extends WizardData> {
 						this.isSuperseded(op),
 					);
 				} catch (err) {
-					// FIX F4: state is already committed to the target step (above,
-					// after the beforeTransition veto). Guarantee subscribers observe
-					// the committed target snapshot before the error propagates.
-					// onStepEnter / afterTransition are intentionally skipped (they
-					// signal a SUCCESSFUL entry). The error is reported once by
-					// runOperation (phase "transition"), unless the operation was
-					// superseded meanwhile: then it reaches nobody. No rollback.
+					// The target was not entered: the move is taken back while this
+					// operation still owns the session, and subscribers see the
+					// wizard on the step it left before the error propagates.
+					// onStepEnter / afterTransition are skipped (they signal a
+					// SUCCESSFUL entry). The error is reported once by runOperation
+					// (phase "transition"): `op.committed` stays, so data typed
+					// during the onEnter does not turn the failure into a drop. A
+					// superseded operation takes nothing back (the new session owns
+					// the state) and its error reaches nobody.
 					if (!this.isSuperseded(op)) {
+						this.rollBackMove(stepId, beforeMove);
 						this.notifyStateChange();
 					}
 					throw err;
@@ -2853,6 +2968,10 @@ export class WizardMachine<T extends WizardData> {
 		}
 
 		this.notifyStateChange();
+		// The move has been made and announced: whatever ends the session from
+		// here on (a listener of that state change, a plugin's afterTransition)
+		// does not take it back, and the operation resolves "done".
+		op.announced = true;
 
 		// WIZ-007: afterTransition fires ONLY after the committed notifyStateChange
 		// (not on any stale early-return above). Isolated per-plugin. A plugin
@@ -2873,6 +2992,25 @@ export class WizardMachine<T extends WizardData> {
 		// The move was committed and announced before afterTransition ran. (A
 		// session that ended since then makes it "superseded": `runOperation`.)
 		return "done";
+	}
+
+	/**
+	 * Takes back the commit of a move whose target failed to enter (see
+	 * `navigateToStep`): the state of before the commit with the data as it
+	 * is now, the history, the visited list, the pending entry of the initial
+	 * step and the `"error"` marks of `validateAll()`. A validation of the
+	 * target that is still in flight is overtaken (`validationRun`), so it
+	 * cannot write its verdict onto the step the wizard is back on.
+	 */
+	private rollBackMove(stepId: StepId, before: MoveRecord<T>): void {
+		this.validationRun++;
+		this.stepHistory = before.history;
+		if (!before.targetWasVisited) {
+			this.visitedSteps.delete(stepId);
+		}
+		this.pendingInitialEntryGen = before.pendingInitialEntryGen;
+		this.state = { ...before.state, data: this.state.data };
+		this.errorMarks = before.errorMarks;
 	}
 
 	/**
@@ -3350,6 +3488,8 @@ export class WizardMachine<T extends WizardData> {
 		this.state = {
 			...this.state,
 			isCompleted: true,
+			// Back is refused on a completed wizard (goPrevious / goBack).
+			canGoBack: false,
 			stepStatuses: {
 				...stepStatuses,
 				[this.state.currentStepId]: "completed",
@@ -3357,8 +3497,11 @@ export class WizardMachine<T extends WizardData> {
 		};
 		this.debug("Wizard completed");
 		this.notifyStateChange();
+		// Completed and announced: the operation resolves "done", also when a
+		// listener ends the session from here on (see `runOperation`).
+		op.announced = true;
 		if (this.isSuperseded(op)) {
-			return "superseded";
+			return "done";
 		}
 
 		// WIZ-007: plugin onComplete (isolated) is invoked synchronously for every
@@ -3368,7 +3511,7 @@ export class WizardMachine<T extends WizardData> {
 			this.isSuperseded(op),
 		);
 		if (this.isSuperseded(op)) {
-			return "superseded";
+			return "done";
 		}
 		this.events.onComplete?.(payload);
 		// Not after a teardown or a reset inside `onComplete`: the report would
@@ -4507,8 +4650,10 @@ export class WizardMachine<T extends WizardData> {
 	 * `body` gets the operation and must check `droppedAs(op)` after every
 	 * `await` and after every other call into user code, and return what that
 	 * says (`droppedAs` is `isSuperseded` once the operation is committed).
-	 * Whatever it returns, an operation whose session has ended by the time it
-	 * returns is `"superseded"`.
+	 * An operation whose move or completion has been announced
+	 * (`op.announced`) is `"done"`; otherwise, whatever it returns, an
+	 * operation whose session has ended by the time it returns is
+	 * `"superseded"`.
 	 *
 	 * An error it throws is reported once (phase `"submit"` for a submit,
 	 * `"transition"` otherwise) and rethrown, with these exceptions:
@@ -4542,6 +4687,9 @@ export class WizardMachine<T extends WizardData> {
 		this.activeOperation = op;
 		try {
 			const outcome = await body(op);
+			if (op.announced) {
+				return "done";
+			}
 			return this.isSuperseded(op) ? "superseded" : outcome;
 		} catch (error) {
 			if (this.isSuperseded(op)) {

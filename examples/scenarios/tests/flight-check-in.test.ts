@@ -73,7 +73,7 @@ describe("flight-check-in: a lookup superseded by a reset", () => {
 		fixture.gates.release(LOOKUP);
 		// A superseded navigation is a silent no-op: it resolves, and the
 		// session after it hears nothing of the booking it found.
-		await expect(moving).resolves.toBeUndefined();
+		await expect(moving).resolves.toBe("superseded");
 		await settled();
 		expect(machine.isBusy).toBe(false);
 		expect(machine.snapshot.currentStepId).toBe("passengers");

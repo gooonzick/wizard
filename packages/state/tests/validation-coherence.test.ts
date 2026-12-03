@@ -273,9 +273,8 @@ describe("FINDING-9: the validation slice after a check that failed with an exce
 });
 
 describe("FINDING-8: data that changes while Next or Finish is working", () => {
-	// What the action resolves for a dropped move is not asserted here: a
-	// binding has no way to tell a dropped move from one that was made until
-	// the machine reports the outcome (FINDING-3).
+	// A dropped move resolves `false`: the machine reports it as "outdated"
+	// (FINDING-3).
 
 	it("goNext(): the wizard does not leave a step whose data changed while it was validated", async () => {
 		const { actions, answer, answerAtOnce, shown, manager, onError } = setup();
@@ -287,7 +286,7 @@ describe("FINDING-8: data that changes while Next or Finish is working", () => {
 		expect(manager.getLoadingSnapshot().isNavigating).toBe(true);
 		actions.updateField("username", "ada"); // taken, and never validated
 		answer("grace");
-		await moving;
+		expect(await moving).toBe(false);
 		await tick();
 
 		expect(shown()).toEqual({
@@ -322,7 +321,7 @@ describe("FINDING-8: data that changes while Next or Finish is working", () => {
 		expect(manager.getLoadingSnapshot().isSubmitting).toBe(true);
 		actions.updateField("username", "ada");
 		answer("grace");
-		await submitting;
+		expect(await submitting).toBe(false);
 		await tick();
 
 		expect(manager.getStateSnapshot().isCompleted).toBe(false);

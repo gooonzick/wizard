@@ -496,12 +496,6 @@ const resetWhilePaying: PaymentWalkthrough = {
 				statuses: { amount: "active", review: "pristine" },
 				fixture: { captureAttempts: 1, captured: [paid("card")] },
 			},
-			knownIssue: {
-				finding:
-					"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-				environments: ["dom"],
-				observed: { result: "ok" },
-			},
 		},
 		// The wizard works again.
 		{ do: "fill", data: invoice },
@@ -540,14 +534,15 @@ const paidIsFinal: PaymentWalkthrough = {
 			expect: { step: "review", completed: true, banner: ALREADY_COMPLETED },
 		},
 		{
-			// Back is the one move a completed wizard still makes.
+			// Back is refused like every other move of a completed wizard.
 			do: "previous",
 			refused: true,
-			expect: { step: "review", completed: true, isLastStep: true },
-			knownIssue: {
-				finding:
-					"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-				observed: { result: "ok", step: "method", isLastStep: false },
+			expect: {
+				step: "review",
+				completed: true,
+				isLastStep: true,
+				banner: ALREADY_COMPLETED,
+				navigation: { canGoPrevious: false, canGoNext: false },
 			},
 		},
 		{

@@ -1,4 +1,5 @@
 import {
+	type NavigationOutcome,
 	type ValidationSummary,
 	type WizardData,
 	WizardMachine,
@@ -20,6 +21,17 @@ import type {
 } from "../types";
 import { trackWork } from "../work";
 import { assertFieldValue } from "./field-values";
+
+/** The actions whose machine call resolves a `NavigationOutcome`. */
+function isNavigation(action: DriverAction["do"]): boolean {
+	return (
+		action === "next" ||
+		action === "previous" ||
+		action === "back" ||
+		action === "goTo"
+	);
+}
+
 import type { DriverInit } from "./run-walkthrough";
 
 export interface MachineDriverOptions {
@@ -201,7 +213,10 @@ export async function createMachineDriver(
 				// The call is made now, synchronously, as a click would make it.
 				new Promise<unknown>((resolve) => resolve(call()))
 					.then(
-						(): ActionOutcome => ({ ok: true }),
+						(resolved): ActionOutcome =>
+							isNavigation(action.do)
+								? { ok: true, outcome: resolved as NavigationOutcome }
+								: { ok: true },
 						(error: unknown): ActionOutcome => ({
 							ok: false,
 							reason: error instanceof Error ? error.message : String(error),

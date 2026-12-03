@@ -112,9 +112,6 @@ export function AppointmentBookingShowcase({
 
 	const handleSubmit = (event: FormEvent) => {
 		event.preventDefault();
-		if (navigation.halfEnteredStep !== null) {
-			return;
-		}
 		if (books) {
 			navigation.book();
 		} else {
@@ -129,8 +126,8 @@ export function AppointmentBookingShowcase({
 	};
 
 	if (state.isCompleted) {
-		// FINDING-17: Back still moves a completed wizard and nothing moves it
-		// forward again, so a booked appointment has no navigation at all.
+		// A completed wizard refuses every move, Back included: a booked
+		// appointment has no navigation, only a way to start again.
 		return (
 			<Card ref={container} className="gap-4 p-6">
 				<h2 {...STEP_HEADING} className="text-xl font-semibold outline-none">
@@ -176,25 +173,6 @@ export function AppointmentBookingShowcase({
 					<p role="status" className="text-sm text-muted-foreground">
 						Reserving {state.data.slot} for you…
 					</p>
-				) : navigation.halfEnteredStep !== null ? (
-					// FINDING-21: the wizard is on a step whose `onEnter` failed. The
-					// step is not shown: the times were never loaded, the time was
-					// never reserved. Each of them has its own way out.
-					<FailureBanner message={failure ?? "This step could not be loaded."}>
-						{state.currentStepId === "slot" ? (
-							<Button type="button" size="sm" onClick={navigation.reloadTimes}>
-								Try again
-							</Button>
-						) : (
-							<Button
-								type="button"
-								size="sm"
-								onClick={navigation.chooseAnotherTime}
-							>
-								Choose another time
-							</Button>
-						)}
-					</FailureBanner>
 				) : (
 					<>
 						<FailureBanner message={failure} />

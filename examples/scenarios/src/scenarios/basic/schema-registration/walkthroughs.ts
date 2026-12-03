@@ -44,16 +44,6 @@ const ADA_IS_TAKEN = '"ada" is already taken';
 // (docs/superpowers/plans/2026-12-02-example-scenarios-findings.md)
 // ---------------------------------------------------------------------------
 
-// FINDING-3. A move whose data changed while it was being decided is
-// dropped: `WizardMachine` resolves, and a binding promises `false` for a
-// move that was not made. The bindings resolve `true`.
-const droppedReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after the move was dropped",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
 // FINDING-13. createStandardSchemaValidator keeps one message per field, the
 // last one. It joins the messages of form-level issues with "; ".
 const fieldMessageLost: KnownIssue = {
@@ -681,7 +671,6 @@ function walkthroughsFor(library: SchemaLibrary): RegistrationWalkthrough[] {
 					isBusy: false,
 					loading: { isNavigating: false },
 				},
-				knownIssue: droppedReportedAsMoved,
 			},
 			{
 				// The user presses Next again, and the name on screen is checked.

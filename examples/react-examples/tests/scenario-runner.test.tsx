@@ -11,7 +11,6 @@ import { createDomDriver } from "@wizardkit/example-scenarios/dom";
 import {
 	assertWalkthrough,
 	type DriverFactory,
-	expectKnownMismatch,
 	expectQuietConsole,
 	probeCases,
 	probeFailureCases,
@@ -212,12 +211,11 @@ describe.each(modes)("ScenarioRunner ($mode)", ({ mode, runner, mount }) => {
 		});
 	});
 
-	// FINDING-3. Back and Reset in one task: the reset supersedes the Back
-	// before the wizard has found out that there is no step to go back to.
-	// The machine drops the Back without a word (it used to report "No
-	// previous step available" into the session after the reset), and the
-	// binding takes a call that resolved for a move that was made.
-	it("FINDING-3: a Back that a Reset supersedes in the same task is logged as a move that was made", async () => {
+	// Back and Reset in one task: the reset supersedes the Back before the
+	// wizard has found out that there is no step to go back to. The machine
+	// drops the Back without a word and resolves it as superseded, and the
+	// binding reports a move that was not made (FINDING-3, fixed).
+	it("a Back that a Reset supersedes in the same task is logged as a move that was not made", async () => {
 		mount(<ScenarioRunner scenario={newsletter} />);
 		const click = (testId: string): void =>
 			root().querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.click();
@@ -243,14 +241,7 @@ describe.each(modes)("ScenarioRunner ($mode)", ({ mode, runner, mount }) => {
 		expect(
 			root().querySelector(`[data-testid="${TEST_IDS.errorBanner}"]`),
 		).toBeNull();
-		expectKnownMismatch(
-			"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-			{
-				expected: ["1:previous:refused", "2:reset:ok"],
-				observed: ["1:previous:ok", "2:reset:ok"],
-				actual: log(),
-			},
-		);
+		expect(log()).toEqual(["1:previous:refused", "2:reset:ok"]);
 	});
 
 	it("starts with no action logged and every goTo option unticked", () => {

@@ -58,15 +58,6 @@ const restoreShowsErrors: KnownIssue = {
 	},
 };
 
-// FINDING-17. goNext(), goTo() and submit() refuse a completed wizard;
-// goPrevious() walks back through it and leaves it "completed" on a step
-// that is not the last one.
-const backOnCompletedWizard: KnownIssue = {
-	finding:
-		"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-	observed: { result: "ok", step: "documents" },
-};
-
 const happyPath: JobApplicationWalkthrough = {
 	id: "happy-path",
 	title: "Applies in one go; every step change is saved, the end clears it",
@@ -787,8 +778,12 @@ const keptAfterCompletion: JobApplicationWalkthrough = {
 		{
 			do: "previous",
 			refused: true,
-			expect: { step: "review", completed: true },
-			knownIssue: backOnCompletedWizard,
+			expect: {
+				step: "review",
+				completed: true,
+				banner: "Wizard is already completed",
+				navigation: { canGoPrevious: false, canGoNext: false },
+			},
 		},
 		{
 			// Reset is the way out, and it removes the kept record.

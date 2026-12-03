@@ -293,7 +293,7 @@ describe("WizardMachine before/afterTransition", () => {
 		);
 		const statusesBefore = { ...m.snapshot.stepStatuses };
 		const result = await m.goTo("step2", { skipValidation: true });
-		expect(result).toBeUndefined(); // goTo stays Promise<void>
+		expect(result).toBe("vetoed"); // the machine reports the veto
 		expect(m.snapshot.currentStepId).toBe("step1"); // unchanged
 		expect(m.snapshot.stepStatuses).toEqual(statusesBefore); // statuses unchanged
 		expect(after).not.toHaveBeenCalled();

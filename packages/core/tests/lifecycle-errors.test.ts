@@ -8,8 +8,8 @@ interface TestData extends Record<string, unknown> {
 
 const defaultContext = {};
 
-describe("navigateToStep onEnter throw (F4)", () => {
-	it("emits the committed target snapshot before the onEnter error propagates", async () => {
+describe("navigateToStep onEnter throw: the move is taken back", () => {
+	it("emits the snapshot of the step it left before the onEnter error propagates", async () => {
 		const onStateChange = vi.fn();
 		const onError = vi.fn();
 		const def: WizardDefinition<TestData> = {
@@ -36,10 +36,14 @@ describe("navigateToStep onEnter throw (F4)", () => {
 		await expect(machine.goNext()).rejects.toThrow("load failed");
 
 		const last = onStateChange.mock.calls.at(-1)?.[0];
-		// The last emit must reflect the committed target step, not the origin.
-		expect(last.currentStepId).toBe("c");
-		// State is NOT rolled back.
-		expect(machine.snapshot.currentStepId).toBe("c");
+		// The last emit shows the step the move came from: it was taken back.
+		expect(last.currentStepId).toBe("b");
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.history).toEqual(["b"]);
+		expect(machine.snapshot.stepStatuses).toEqual({
+			b: "active",
+			c: "pristine",
+		});
 		// The error is reported exactly once (phase "transition").
 		expect(onError).toHaveBeenCalledTimes(1);
 	});

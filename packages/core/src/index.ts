@@ -40,6 +40,7 @@ export {
 // Machine
 export {
 	type GoToOptions,
+	type NavigationOutcome,
 	type WizardEvents,
 	WizardMachine,
 	type WizardSerializedState,

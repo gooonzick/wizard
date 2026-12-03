@@ -130,13 +130,21 @@ wizard moved, is written nowhere, and a validator that throws leaves
 `{ general: "Validation error occurred" }` there (the exception goes to `onError`).
 `goNext()`, `goTo()` and `submit()` are decided on the data their validator was given: when
 the data changes before the step has been left or the completion handler has been called,
-the operation is dropped (its promise resolves) and `onSubmit`, `onLeave` and `onComplete`
+the operation is dropped (its promise resolves `"outdated"`) and `onSubmit`, `onLeave` and `onComplete`
 are never handed data that was not validated. An `onSubmit` that has something to store
 returns it as a patch (`return { orderId }`), which the wizard applies as the operation's
 own write. Once `onComplete` has been called, the wizard is completed when it answers,
 whatever was typed meanwhile. A listener that resets, cancels or destroys the wizard from
 inside an event is obeyed at once: the operation that called it commits nothing more. See
 [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
+
+The navigation methods and `submit()` resolve what became of the move, a
+`NavigationOutcome`: `"done"`, `"vetoed"` (a plugin's `beforeTransition` said no),
+`"superseded"` (a `reset()`, `cancel()`, `restore()` or `destroy()` came first) or
+`"outdated"` (the data changed meanwhile); a refusal or a failure rejects. A target whose
+`onEnter` fails is taken back: the wizard stays on the step it left and the call rejects, so
+the same click retries. A completed wizard refuses every move, Back included. See
+[When a navigation does not happen](https://wizardkit.dev/guide/defining-wizards#when-a-navigation-does-not-happen).
 
 For automatic persistence (restore on init + debounced auto-save) use
 `createPersistencePlugin` instead of wiring `serialize` / `restore` by hand — see Plugins

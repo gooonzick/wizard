@@ -51,7 +51,7 @@ describe("onStateChange subscriber isolation", () => {
 		onStepEnter.mockClear();
 		arm();
 
-		await expect(m.goNext()).resolves.toBeUndefined();
+		await expect(m.goNext()).resolves.toBe("done");
 
 		expect(onStateChange).toHaveBeenCalled();
 		expect(onStepEnter).toHaveBeenCalledWith("step2", expect.anything());

@@ -1,4 +1,5 @@
 import {
+	type NavigationOutcome,
 	type WizardData,
 	WizardMachine,
 	type WizardState,
@@ -83,14 +84,13 @@ function h<K extends keyof HTMLElementTagNameMap>(
  *
  * Where it deliberately differs from the manager:
  *
- * - The navigation flags are "latest wins": every change of what they
- *   depend on starts a computation and an older result is dropped. The
- *   manager runs one computation at a time and one trailing recompute, so
- *   while a resolver or a guard is waiting its flags can be older than these
- *   (FINDING-18). Transient navigation flags are therefore not comparable
- *   between this runner and a binding: a step that asserts them while a
- *   guard or a resolver is in flight is marked for the bindings, or asserts
- *   only what both show.
+ * - Both compute the navigation flags "latest wins": every change of what
+ *   they depend on starts a computation and an older result is dropped.
+ *   This runner commits the three answers together; the manager commits
+ *   what has answered a task after the first answer when another question
+ *   is still waiting, so while a resolver is slow its `canGoPrevious` and
+ *   `availableSteps` are fresher than these. A step that asserts the flags
+ *   while a resolver or a guard is in flight asserts only what both show.
  *
  * Where it does the same as the manager, in its own code: `isNavigating` is
  * on for the whole of a `cancel()`, whatever settles meanwhile; a second
@@ -102,9 +102,10 @@ function h<K extends keyof HTMLElementTagNameMap>(
  * therefore reported by this computation once per such change, and not once
  * more by a `goTo()` that validates the step before it leaves it.
  *
- * Where it copies the bindings, bug included: a navigation that the machine
- * resolves is reported as `true`, also after a veto or a reset (FINDING-2,
- * FINDING-3). Those markers name the `"dom"` environment and hold here.
+ * Where it does the same as the bindings: a navigation resolves `true` only
+ * when the machine resolved `"done"`, and `false` for a move that was
+ * vetoed, superseded or dropped for its data; on a completed wizard
+ * `canGoNext` and `canGoPrevious` are `false`.
  */
 export function mountVanillaRunner(
 	container: HTMLElement,
@@ -255,9 +256,11 @@ export function mountVanillaRunner(
 				if (run !== navigationRun) {
 					return;
 				}
+				// Every move is refused on a completed wizard.
+				const completed = machine.snapshot.isCompleted;
 				navigation = {
-					canGoNext: next !== null,
-					canGoPrevious: previous !== null,
+					canGoNext: next !== null && !completed,
+					canGoPrevious: previous !== null && !completed,
 					isFirstStep:
 						machine.snapshot.currentStepId ===
 						instance.definition.initialStepId,
@@ -275,9 +278,9 @@ export function mountVanillaRunner(
 	}
 
 	/** Navigation resolves whether the wizard moved and never rejects. */
-	const moved = (operation: Promise<void>): Promise<boolean> =>
+	const moved = (operation: Promise<NavigationOutcome>): Promise<boolean> =>
 		operation.then(
-			() => true,
+			(outcome) => outcome === "done",
 			() => false,
 		);
 	const binding: RunnerBinding = {

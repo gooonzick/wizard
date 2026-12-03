@@ -5,13 +5,7 @@ import {
 } from "@wizardkit/core";
 import { defineScenario } from "../define-scenario";
 import { type WalkthroughCase, walkthroughCases } from "../registry";
-import type {
-	Environment,
-	FieldName,
-	KnownIssue,
-	Scenario,
-	Walkthrough,
-} from "../types";
+import type { Environment, FieldName, Scenario, Walkthrough } from "../types";
 import { asyncProbeScenario, lateEntryError } from "./probe-async-scenario";
 
 // A test fixture, not a catalog entry: it is not in the registry and no
@@ -196,17 +190,6 @@ const controlsFollowData: Walkthrough<ProbeData> = {
 	],
 };
 
-// FINDING-2. A veto drops the move: `WizardMachine` resolves, as the plugin
-// guide says, and a binding promises `false` for a move that was not made.
-// The bindings resolve `true`. The marker names that one mismatch; when the
-// bindings are fixed, removing it is the whole change.
-const vetoReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-2: a binding's navigation resolves true after a plugin veto",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
 const pluginVeto: Walkthrough<ProbeData> = {
 	id: "plugin-veto",
 	title: "A plugin of the scenario vetoes every move while the box is ticked",
@@ -223,7 +206,6 @@ const pluginVeto: Walkthrough<ProbeData> = {
 				statuses: { form: "active", summary: "pristine" },
 				history: ["form"],
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{
 			do: "goTo",
@@ -231,7 +213,6 @@ const pluginVeto: Walkthrough<ProbeData> = {
 			options: { skipValidation: true, skipGuards: true, skipLifecycle: true },
 			dropped: true,
 			expect: { step: "form", banner: null, history: ["form"] },
-			knownIssue: vetoReportedAsMoved,
 		},
 		{
 			do: "fill",

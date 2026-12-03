@@ -611,15 +611,44 @@ describe("the DOM driver does not take a broken binding for a refusal", () => {
 });
 
 describe("a knownIssue marker covers the announced mismatch and nothing else", () => {
-	const vetoStep = probeScenario.walkthroughs.find(
+	// The bug these tests mark is reproduced by patching the reference runner:
+	// a binding that reports a vetoed move as made, which is what the bindings
+	// did until FINDING-2 was fixed. The finding number is a placeholder.
+	const EXAMPLE_FINDING =
+		"FINDING-0: a runner reports a vetoed move as a move that was made";
+	const unmarkedVetoStep = probeScenario.walkthroughs.find(
 		(walkthrough) => walkthrough.id === "plugin-veto",
 	)?.steps[0] as AnyStep;
+	const vetoStep = {
+		...unmarkedVetoStep,
+		knownIssue: {
+			finding: EXAMPLE_FINDING,
+			environments: ["dom"],
+			observed: { result: "ok" },
+		},
+	} as AnyStep;
 
-	it("fails as announced on the reference runner", async () => {
+	/** The reference runner with the bug: every Next resolves `true`. */
+	const buggy: DriverFactory = ({ scenario, createOptions, fixture }) => {
+		const mounted = mountVanillaRunner(document.body, scenario, {
+			createOptions,
+			fixture,
+			patchBinding: (binding) => ({
+				goNext: () => Promise.resolve(binding.goNext()).then(() => true),
+			}),
+		});
+		return createDomDriver(scenario, {
+			runner: "vanilla",
+			...FAST,
+			unmount: mounted.unmount,
+		});
+	};
+
+	it("fails as announced on a runner that has the bug", async () => {
 		const result = await runWalkthrough(
 			probeScenario,
 			probe([vetoStep]),
-			vanilla("sync"),
+			buggy,
 			FAST,
 		);
 
@@ -666,7 +695,7 @@ describe("a knownIssue marker covers the announced mismatch and nothing else", (
 		expect(result.knownIssues).toEqual([]);
 		expect(result.failure?.problems).toEqual([
 			'the driver could not perform "next": clicked [data-testid="primary"] but no action was logged: every contract button adds a [data-testid="action"] entry when it is clicked',
-			`this step is marked knownIssue ("FINDING-2: a binding's navigation resolves true after a plugin veto"), which announces exactly {"result":"ok"}: it failed in another way`,
+			`this step is marked knownIssue ("${EXAMPLE_FINDING}"), which announces exactly {"result":"ok"}: it failed in another way`,
 		]);
 	});
 
@@ -684,7 +713,7 @@ describe("a knownIssue marker covers the announced mismatch and nothing else", (
 		const result = await runWalkthrough(
 			withoutPlugins,
 			probe([vetoStep]),
-			vanilla("sync"),
+			buggy,
 			FAST,
 		);
 
@@ -700,36 +729,22 @@ describe("a knownIssue marker covers the announced mismatch and nothing else", (
 	});
 
 	it("fails once the bug is fixed, and needs only the marker removed", async () => {
-		// A binding that reports a vetoed move as it is documented to.
-		const fixed: DriverFactory = ({ scenario, createOptions, fixture }) => {
-			const mounted = mountVanillaRunner(document.body, scenario, {
-				createOptions,
-				fixture,
-				patchBinding: () => ({ goNext: () => Promise.resolve(false) }),
-			});
-			return createDomDriver(scenario, {
-				runner: "vanilla",
-				...FAST,
-				unmount: mounted.unmount,
-			});
-		};
-		const { knownIssue: _marker, ...unmarked } = vetoStep;
-
+		// The reference runner reports a vetoed move as it is documented to.
 		const marked = await runWalkthrough(
 			probeScenario,
 			probe([vetoStep]),
-			fixed,
+			vanilla("sync", FAST),
 			FAST,
 		);
 		const cleaned = await runWalkthrough(
 			probeScenario,
-			probe([unmarked as AnyStep]),
-			fixed,
+			probe([unmarkedVetoStep]),
+			vanilla("sync", FAST),
 			FAST,
 		);
 
 		expect(marked.failure?.problems).toEqual([
-			`this step is marked knownIssue ("FINDING-2: a binding's navigation resolves true after a plugin veto") but it passed: the issue no longer reproduces, remove the marker`,
+			`this step is marked knownIssue ("${EXAMPLE_FINDING}") but it passed: the issue no longer reproduces, remove the marker`,
 		]);
 		expect(cleaned.passed).toBe(true);
 	});

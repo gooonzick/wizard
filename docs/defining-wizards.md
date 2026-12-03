@@ -449,7 +449,7 @@ Such an operation spends most of its time waiting for your code: a validator, `o
 **`reset()`, `cancel()` and `restore()` start a new session.** The operation that was waiting is *superseded*:
 
 - **The wizard is free at once.** After `reset()` or `restore()` returns, `isBusy` is `false` and the new session can navigate, whether the abandoned request answers a second later or never. (`cancel()` then holds the wizard itself, see below.)
-- **The abandoned operation stops at its next step.** When its request answers, nothing more runs: no further hook, no `onComplete`, no event, no state change. The promise of the machine's method resolves.
+- **The abandoned operation stops at its next step.** When its request answers, nothing more runs: no further hook, no `onComplete`, no event, no state change. The promise of the machine's method resolves `"superseded"` (a binding resolves `false`).
 - **A late failure reaches nobody.** When the abandoned request fails instead (a `401` because the session it belonged to is over), `onError` and the plugins' `onError` are not called and the promise still resolves. The error belongs to a session that no longer exists. The same holds for the plugin hooks the wizard does not wait for (`onDataChange`, `onReset`, `onComplete`): a request one of them sent in a session that is over, or for a wizard that was destroyed, fails without a report. See [Which Hooks Are Awaited](./plugins.md#which-hooks-are-awaited).
 - **The request itself is not taken back.** A hook that had already asked a server gets its answer. The wizard stops itself, not the network: make such requests safe to arrive late (an idempotency key, a session id the server checks), or pass an `AbortSignal` of your own to `fetch`.
 
@@ -462,7 +462,7 @@ Such an operation spends most of its time waiting for your code: a validator, `o
 - a verdict is **not handed back**: a `validate()` whose `onValidation` listener destroys the wizard resolves `{ valid: false, errors: { general: "Validation error occurred" } }`;
 - an `updateData` updater that ends the session **writes nothing**.
 
-If you end the session from inside a completion, do it in the `onComplete` event: it is the last recipient, so the plugins (analytics, persistence) have heard of the completion by then.
+If you end the session from inside a completion, do it in the `onComplete` event: it is the last recipient, so the plugins (analytics, persistence) have heard of the completion by then. A session that ends after the state change that announced a move or a completion (from that `onStateChange`, from `onComplete` or from a plugin's `afterTransition`) does not undo the outcome: the move was made and announced, and the call resolves `"done"` (a binding resolves `true`).
 
 **`cancel()` owns the wizard while its handlers run.** It supersedes whatever was in flight, awaits `definition.onCancel` and then `events.onCancel`, and resets.
 
@@ -490,6 +490,14 @@ If you end the session from inside a completion, do it in the `onComplete` event
 So an order is not placed for a user who has left the page: a `submit()` that was waiting for its validator when the component unmounted does not go on to `onSubmit` and `onComplete`. And actions that outlive their wizard (kept in a ref, a closure of a timer, a toast) are inert: in a binding, navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
 
 The commands reject and the validations do not for a reason. An effect that validates when the data changes can run once more with the actions of a wizard that is gone (React StrictMode does exactly that), and nothing is lost when it gets "not valid" for an answer. A `cancel()` that arrives too late has lost something: `definition.onCancel`, the server-side half of the cancel, did not run, and the rejection says so. To cancel a wizard when its component goes away, call `cancel()` in the handler that closes it, before the unmount. What decides is whether the owner of the wizard has already destroyed it when your call runs, not where the call is written: the cleanup of an effect in the component that created the wizard (or in a child of it) usually runs after the binding's own teardown, and then the wizard is destroyed; a cleanup that is guaranteed to run before that teardown still cancels.
+
+### When a navigation does not happen
+
+`machine.goNext()`, `goPrevious()`, `goBack()`, `goTo()`, `goToStep()` and `submit()` reject when the move is refused (invalid data, no step to go to, a disabled target, a busy or a completed wizard) or when your code throws, and otherwise resolve what became of the move, a `NavigationOutcome`: `"done"` (it was made, or the wizard completed), `"vetoed"` (a plugin's `beforeTransition` said no), `"superseded"` (a `reset()`, `cancel()`, `restore()` or `destroy()` came first) or `"outdated"` (the data changed while it was being decided, see below). A binding turns that into a boolean: `true` for `"done"`, `false` for everything else. Do not compare `currentStepId` before and after to find out.
+
+**A target that fails to enter.** When the `onEnter` of the step a navigation goes to throws or rejects, the move is taken back: the wizard is on the step it left, with its statuses, history, visited list and validation state, and the call rejects with the error (reported once to `onError`, phase `"transition"`). The same click is a real retry. What ran on the way out has run, and runs again on the retry: the validator, `onSubmit`, the plugins' `beforeTransition`, `onLeave` and the `onStepLeave` event. Keep them safe to run twice (an idempotency key, a request the server recognises), and release in `onLeave` only what that step acquired itself. A `reset()` during the `onEnter` supersedes the move instead; nothing is taken back then.
+
+**A completed wizard refuses every move**, Back included: `goPrevious()` and `goBack()` reject with "Wizard is already completed", like `goNext()`, `goTo()` and `submit()`, before any hook runs. `snapshot.canGoBack` is `false`, and a binding's navigation slice reports `canGoPrevious: false` and `canGoNext: false`. Use `reset()` to start again; a "review your answers" page that must be editable belongs before the completion, not after it.
 
 ### Validation and data that changes while the wizard is working
 
@@ -520,7 +528,7 @@ The verdict follows the validation, not the data: `isValid` stays `false` after 
 | `onComplete` | **Nothing is dropped**: the handler has been called with what was validated, and when it answers the wizard is completed (see "The completion boundary" below). |
 | the `onEnter` of the target | Nothing is dropped: the step has been left, and the change is one of the new step. |
 
-In every dropped case the wizard stays on its step with the status it had, `onError` hears nothing and the machine's promise **resolves**, as for an operation that a `reset()` superseded. The user presses the button again, and that call starts from the validator with the data as it is then. The wizard does not retry on its own: what had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`) has run, and a retry would run it a second time without anybody having asked. Design those hooks for it, as for a [target that fails to load](#lazy-steps): an idempotency key, or a request the server recognises.
+In every dropped case the wizard stays on its step with the status it had, `onError` hears nothing and the machine's promise **resolves** `"outdated"` (an operation that a `reset()` superseded resolves `"superseded"`; a binding resolves `false` for both). The user presses the button again, and that call starts from the validator with the data as it is then. The wizard does not retry on its own: what had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`) has run, and a retry would run it a second time without anybody having asked. Design those hooks for it, as for a [target that fails to load](#lazy-steps): an idempotency key, or a request the server recognises.
 
 Two things a change of the data does **not** do:
 
@@ -535,7 +543,7 @@ Two things a change of the data does **not** do:
 - a handler that throws or rejects leaves the wizard open and is reported, also when the data changed meanwhile: that failure is a real one;
 - `reset()`, `restore()`, `cancel()` and `destroy()` while the handler works still supersede the completion, as described [above](#reset-cancel-and-destroy-while-the-wizard-is-working).
 
-The same line is drawn for a move: once the step has been left, an `onEnter` of the target that fails is reported whatever was typed meanwhile.
+The same line is drawn for a move: once the step has been left, an `onEnter` of the target that fails is reported whatever was typed meanwhile, and the move is taken back (see [When a navigation does not happen](#when-a-navigation-does-not-happen)).
 
 What counts as a change is what `onDataChange` reports: an `updateField()`, `updateData()` or `setData()` that changes at least one top-level field (`Object.is`). Writing the value a field already holds is no change; changing a value and changing it back is one. Three consequences:
 

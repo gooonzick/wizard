@@ -488,9 +488,32 @@ function judge(
 	const refused = "refused" in step && step.refused === true;
 	const dropped = "dropped" in step && step.dropped === true;
 	// A dropped move is the one ending that differs between the two: the
-	// machine resolves, a binding must resolve false.
+	// machine resolves (with an outcome other than "done"), a binding must
+	// resolve false.
 	const expectRefusal =
 		refused || (dropped && run.driver.environment === "dom");
+
+	// Headless, the machine says what became of a navigation or a submit.
+	if (outcome.ok && !expectRefusal && outcome.outcome !== undefined) {
+		if (dropped && outcome.outcome === "done") {
+			return [
+				{
+					key: "result",
+					observed: "ok",
+					message: `expected "${action}" to be dropped, but the machine resolved "done": the move was made`,
+				},
+			];
+		}
+		if (!dropped && outcome.outcome !== "done") {
+			return [
+				{
+					key: "result",
+					observed: "dropped",
+					message: `expected "${action}" to go through, but the machine resolved "${outcome.outcome}": the move was not made`,
+				},
+			];
+		}
+	}
 
 	if (outcome.ok && expectRefusal) {
 		return [

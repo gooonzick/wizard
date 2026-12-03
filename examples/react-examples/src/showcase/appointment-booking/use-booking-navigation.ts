@@ -19,24 +19,15 @@ export interface BookingNavigation {
 	pending: PendingAction | null;
 	/** Something is in flight: nothing may be pressed or typed. */
 	busy: boolean;
-	/**
-	 * FINDING-21: the step the wizard is on although its `onEnter` failed.
-	 * What the hook was to load is not there, and only leaving and coming
-	 * back runs it again.
-	 */
-	halfEnteredStep: string | null;
 	next: () => void;
 	back: () => void;
 	book: () => void;
-	/** Runs the `onEnter` of the time step again. */
-	reloadTimes: () => void;
-	/** From a reservation that failed back to the list of free times. */
-	chooseAnotherTime: () => void;
 }
 
 /**
- * The navigation of the booking form: Next, Back and Book, plus the two ways
- * out of a step that failed to load.
+ * The navigation of the booking form: Next, Back and Book. A step that fails
+ * to load (its `onEnter` asks the salon) is not entered: the wizard stays on
+ * the step before, and the same button tries again.
  *
  * `stepOrder` is the definition's steps in order. The wizard is linear, and
  * the binding has no "which step is next" to ask.
@@ -53,49 +44,25 @@ export function useBookingNavigation(
 ): BookingNavigation {
 	const { navigation, actions, loading, state } = wizard;
 	const [pending, setPending] = useState<PendingAction | null>(null);
-	const [halfEnteredStep, setHalfEnteredStep] = useState<string | null>(null);
 	const busy = pending !== null || loading.isNavigating || loading.isSubmitting;
 
-	// The step the machine is on right now. `state.currentStepId` is the step
-	// of the last render, which an `await` in a handler outlives.
-	const stepNow = (): string => actions.serialize().currentStepId;
-
-	/** Runs the moves one after another and stops at the first refusal. */
-	const run = async (action: PendingAction, ...moves: Move[]) => {
+	const run = async (action: PendingAction, move: Move) => {
 		if (busy) {
 			return;
 		}
 		callbacks.onStart();
 		setPending(action);
-		setHalfEnteredStep(null);
-
-		let moved = true;
-		let from = stepNow();
-		for (const move of moves) {
-			from = stepNow();
-			// Navigation resolves a boolean and never rejects.
-			moved = await move();
-			if (!moved) {
-				break;
-			}
-		}
-
-		// FINDING-21: a move that failed in the `onEnter` of its target is
-		// answered with `false`, and the wizard is on the target all the same.
-		const arrived = stepNow();
-		setHalfEnteredStep(!moved && arrived !== from ? arrived : null);
+		// Navigation resolves a boolean and never rejects.
+		const moved = await move();
 		setPending(null);
 		callbacks.onSettled(moved);
 	};
 
 	const following = stepOrder[stepOrder.indexOf(state.currentStepId) + 1];
 
-	const toTimes: PendingAction = { action: "next", target: "slot" };
-
 	return {
 		pending,
 		busy,
-		halfEnteredStep,
 		next: () =>
 			run({ action: "next", target: following ?? null }, navigation.goNext),
 		back: () =>
@@ -105,8 +72,5 @@ export function useBookingNavigation(
 				navigation.goPrevious,
 			),
 		book: () => run({ action: "book", target: null }, actions.submit),
-		reloadTimes: () => run(toTimes, navigation.goPrevious, navigation.goNext),
-		chooseAnotherTime: () =>
-			run(toTimes, navigation.goPrevious, navigation.goPrevious),
 	};
 }

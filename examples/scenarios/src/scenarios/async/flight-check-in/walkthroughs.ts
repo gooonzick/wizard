@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { LOOKUP_TIMEOUT, SEATS, TAKEN_SEAT } from "./airline";
 import {
 	type CheckInData,
@@ -57,25 +57,6 @@ const toBoardingPass: CheckInStep[] = [
 	{ do: "next", expect: { step: "boarding-pass", isLastStep: true } },
 	{ do: "fill", data: { delivery: "wallet" } },
 ];
-
-// FINDING-3. A reset or a cancel supersedes the operation that was in
-// flight. The machine lets the abandoned call resolve; a binding must report
-// it as a move that was not made, and reports `true`.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
-// FINDING-3 again, for a move that was dropped because the data changed
-// while it was being decided: the same `true` for a move that was not made.
-const droppedReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after the move was dropped",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
 
 const checkIn: CheckInWalkthrough = {
 	id: "check-in",
@@ -559,7 +540,6 @@ const sessionTimeoutDuringLookup: CheckInWalkthrough = {
 				isBusy: false,
 				loading: { isNavigating: false },
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		{ do: "fill", data: passport },
 		{
@@ -604,7 +584,6 @@ const staleAnswersDoNotLeak: CheckInWalkthrough = {
 				data: initialCheckInData,
 				events: ["reset", "enter:booking"],
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		// The same with validate() on its own.
 		{ do: "hold", gate: `lookup:${UNKNOWN_REFERENCE}` },
@@ -680,7 +659,6 @@ const expiredSessionLookup: CheckInWalkthrough = {
 				statuses: untouched,
 				events: ["reset", "enter:booking"],
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		// In a session of its own the same request is answered.
 		{ do: "fill", data: booking },
@@ -693,9 +671,8 @@ const expiredSessionLookup: CheckInWalkthrough = {
  * session ends while the hook's request is on its way, and the request
  * fails. A superseded operation is a silent no-op, and its error belongs to
  * a session that is over: the machine's promise resolves, `onError` is not
- * called and no banner appears. (Until the machine kept the error to itself,
- * a binding resolved `false` for its rejection, which hid FINDING-3 on these
- * four steps. They carry its marker now, like every other superseded move.)
+ * called and no banner appears. The move is `dropped`: the machine resolves
+ * `"superseded"`, a binding `false`.
  */
 function expiredSessionHooks(): CheckInWalkthrough {
 	/** A reset during the pending `next`, then the late failure. */
@@ -742,7 +719,6 @@ function expiredSessionHooks(): CheckInWalkthrough {
 				isBusy: false,
 				loading: { isNavigating: false, isSubmitting: false },
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	];
 
@@ -849,7 +825,6 @@ const resetWhileStoringDocument: CheckInWalkthrough = {
 				fixture: { documents: ["533401372"], session: 2 },
 				isBusy: false,
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };
@@ -904,7 +879,6 @@ const resetWhileLoadingSeats: CheckInWalkthrough = {
 				events: ["reset", "enter:booking"],
 				isBusy: false,
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		// The seat map of the old session was not kept: the new one loads its
 		// own when it gets there.
@@ -962,7 +936,6 @@ const resetWhileHoldingSeat: CheckInWalkthrough = {
 				events: ["reset", "enter:booking"],
 				fixture: { heldSeats: ["12A"] },
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };
@@ -1013,7 +986,6 @@ const resetWhileIssuing: CheckInWalkthrough = {
 				fixture: { issued: [`${REFERENCE} 12A`] },
 				isBusy: false,
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };
@@ -1067,7 +1039,6 @@ const cancelDuringSeatCheck: CheckInWalkthrough = {
 				isBusy: true,
 				loading: { isNavigating: true },
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		{
 			// A move during the cancel is refused as busy, with no report.
@@ -1156,7 +1127,6 @@ const cancelOutrunsSeatCheck: CheckInWalkthrough = {
 				events: ["leave:booking", "enter:passengers"],
 				isBusy: false,
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };
@@ -1197,7 +1167,6 @@ const cancelWhileHoldingSeat: CheckInWalkthrough = {
 				fixture: { releases: 1, heldSeats: ["12A"] },
 				events: ["cancel", "reset", "enter:booking"],
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };
@@ -1268,7 +1237,6 @@ const editDuringLookup: CheckInWalkthrough = {
 				isBusy: false,
 				loading: { isNavigating: false },
 			},
-			knownIssue: droppedReportedAsMoved,
 		},
 		{
 			// The second click looks up what is on screen.

@@ -1,27 +1,29 @@
 ---
 title: Migrating to 2.0
-description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well.
+description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well. A navigation says what became of it, a target that fails to enter is taken back, and a completed wizard refuses Back.
 ---
 
 # Migrating to 2.0
 
-WizardKit 2.0 changes five things:
+WizardKit 2.0 changes six things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
 - In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something, also when one of your own callbacks calls them while the wizard is calling it. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
 - In every package, a validation writes its answer only while the answer is still about the step and the question at hand, a validator that throws shows in the validation state, and a navigation or a submit is dropped when the data changes while it is being decided. An `onSubmit` may return a patch of the data, which is how a hook stores what its request produced, and a completion is not taken back once its handler has been called. See [Validation and data that changes](#validation-and-data-that-changes).
 - In every package, a guard or a resolver that fails while the wizard only describes its state is reported once and never as an unhandled rejection, guard combinators stay synchronous, a completed wizard reports 100% with its closed steps skipped, and `validateAll({ updateStatuses: true })` takes its marks off again. See [Guards, progress and step statuses](#guards-progress-and-step-statuses).
 - In every package, a plugin object serves one wizard at a time and is torn down before the next wizard gets it, a wizard that replaces another one starts from the draft its predecessor had not saved yet, listeners, field watchers and plugins hear data changes in the order they were made, and a plugin hook that fails late is not reported against a session it does not belong to. See [Plugins and data notifications](#plugins-and-data-notifications).
+- In every package, the machine's navigation methods resolve what became of the move, so a binding resolves `false` for a move that was vetoed, superseded or dropped; a move whose target fails to enter is taken back; Back is refused on a completed wizard; and a binding's navigation flags no longer wait for a step the wizard has left. See [Navigation outcome and availability](#navigation-outcome-and-availability).
 
 ## What changed
 
 `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` now return `Promise<boolean>` and never reject. In 1.x they returned `Promise<void>` and rejected when the wizard did not move.
 
 - `true`: the wizard moved, submitted or completed.
-- `false`: it did not. There are three reasons:
+- `false`: it did not. There are four reasons:
   - Validation failed. The messages are in `validationErrors`.
-  - The move was refused: another navigation or a `cancel()` is in flight, there is no step to go to, or the target is disabled.
-  - Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to the `onError` option. When no `onError` is set, it is logged with `console.error`.
+  - The move was refused: another navigation or a `cancel()` is in flight, the wizard is completed (Back included), there is no step to go to, or the target is disabled.
+  - A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it, or the data changed while it was being decided. Nothing is reported.
+  - Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to the `onError` option. When no `onError` is set, it is logged with `console.error`. When the `onEnter` of the target threw, the wizard is back on the step it left.
 
 You can call these methods from an event handler without `await` or `catch`.
 
@@ -245,7 +247,7 @@ In 2.0 such an operation is decided on the data its validator was given. If the 
 
 - Nothing further runs: no `onSubmit`, no plugin that has not been asked yet, no `onLeave`, no `onComplete`, and none of their events.
 - The wizard stays on its step, with the status and the validation state it had. A verdict about data that is gone is not written, and an invalid one does not mark the step.
-- Nothing is reported to `onError`, and the machine's promise resolves, as it does for an operation that a `reset()` superseded.
+- Nothing is reported to `onError`, and the machine's promise resolves `"outdated"` (an operation that a `reset()` superseded resolves `"superseded"`); a binding resolves `false`.
 - The same call made again starts from the validator, with the data as it is then. What had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`) runs again.
 - A request of the operation that **fails** after the data changed (a rejected `onSubmit`, a resolver that throws, a lazy target that fails to load) is dropped with it: nothing is reported and the promise resolves. It was made for a move that is not going to be made.
 
@@ -537,3 +539,61 @@ In 2.0:
 - Code that relied on a pending save being written *a microtask after* `destroy()` or `flush()` now finds it written when the call returns.
 - **In tests**, destroy a wizard (or unmount its component) before the next test builds one over the same storage object and key. A wizard that is still alive and holds a save back hands that snapshot to the next wizard of the same record, whatever the test did to the storage in between. A storage object per test avoids it as well.
 - A debounced save over a synchronous adapter is still written by a timer, and after a transition, a completion or a reset one microtask later, as before.
+
+## Navigation outcome and availability
+
+These changes are in `@wizardkit/core` and `@wizardkit/state` and reach every binding.
+
+### The machine says what became of a move
+
+`WizardMachine.goNext()`, `goPrevious()`, `goBack()`, `goTo()`, `goToStep()` and `submit()` resolve a `NavigationOutcome` (exported from `@wizardkit/core`) where they resolved `undefined`:
+
+```ts
+type NavigationOutcome = "done" | "vetoed" | "superseded" | "outdated";
+```
+
+- `"done"`: the move was made or the wizard completed (also `submit()` on a step with a next step, and `goTo()` the current step). Also when a listener of the state change that announced it, of `onComplete` or a plugin's `afterTransition` ends the session afterwards.
+- `"vetoed"`: a plugin's `beforeTransition` returned `false`.
+- `"superseded"`: `reset()`, `cancel()`, `restore()` or `destroy()` came before the move or the completion was announced.
+- `"outdated"`: the data changed while the move was being decided (see [A navigation or a submit is dropped when its data changes](#a-navigation-or-a-submit-is-dropped-when-its-data-changes)).
+
+Refusals and failures still reject. Before this change a binding could not tell these apart from a move that was made: `if (await goNext())` took a vetoed move, and a move that a `reset()` or `cancel()` superseded or a change of the data dropped, for one that happened. **A binding now resolves `false` for all three**, and `true` only for `"done"`.
+
+**What to change:**
+
+- In a binding, code that treated `true` as "the button was handled" and relied on it after a veto or a reset now gets `false`. If you vetoed moves from a plugin and compared `currentStepId` before and after to tell a veto from a move, drop the comparison.
+- With `WizardMachine`, `await machine.goNext()` keeps working. A type annotation does not: a helper typed `() => Promise<void>` that is given a navigation method, or a class that overrides one with `Promise<void>`, fails to compile. Type it `Promise<NavigationOutcome>`, or `Promise<unknown>` where the value does not matter:
+
+  ```ts
+  // 1.x
+  const run = (go: () => Promise<void>) => go();
+  // 2.0
+  const run = (go: () => Promise<NavigationOutcome>) => go();
+  ```
+
+### A target that fails to enter is taken back
+
+In 1.x a navigation whose target step threw in its `onEnter` was refused (the machine rejected, a binding resolved `false`), and the wizard was on the target all the same: the step was shown without what its `onEnter` was to load, the next Next left it without trying again, and its `onLeave` ran for a step that had never finished entering.
+
+In 2.0 the move is taken back: the wizard is on the step it left, with the statuses, history, visited list and validation state it had before the attempt, and one `onStateChange` says so. The error is still reported once (phase `"transition"`), and the call still rejects (a binding resolves `false`). Data written during the `onEnter` stays. The same click is a real retry.
+
+**What to change:**
+
+- What the source side ran before the target was entered has run and is not taken back: the validator, `onSubmit`, the plugins' `beforeTransition`, `onLeave` and the `onStepLeave` event. They run again on the retry. Make them safe to run twice (an idempotency key, a request the server recognises).
+- Remove workarounds that kept "the step that failed to enter" and offered a retry by going back and forth (`goPrevious()` then `goNext()`): the user presses the same button again.
+- An analytics or logging plugin that resynced to the target step on a `"transition"` error now finds the wizard on the step it was on. The built-in analytics plugin needs nothing.
+
+### Back is refused on a completed wizard
+
+In 1.x `goPrevious()` and `goBack()` moved a completed wizard, which `goNext()`, `goTo()` and `submit()` then refused for good, and ran the hooks of the steps again on the way. In 2.0 they reject with `WizardNavigationError` ("Wizard is already completed") before any hook runs, like the other moves, and the refusal is reported to `onError`. `snapshot.canGoBack` is `false` on a completed wizard, and a binding's navigation slice reports `canGoPrevious: false` and `canGoNext: false` (also when the data is changed after the end).
+
+**What to change:** a page shown after the completion offers `reset()` (start again), not Back. If users must be able to correct an answer, show a review step before the completion.
+
+### The navigation flags do not wait for a step the wizard has left
+
+In 1.x a binding computed its navigation slice one computation at a time. While a slow `next` resolver of one step was waiting, nothing newer was computed: after a `reset()` the first step showed the `canGoPrevious` and `availableSteps` of the step before, and on the step with the resolver itself `canGoPrevious` and `availableSteps` were those of the step the wizard came from, until the resolver answered.
+
+In 2.0 every change starts a computation and the latest one wins; an answer for a step or a session the wizard has left is dropped, and so is its failure. `canGoNext` and `isLastStep` wait for the `next` resolver; `canGoPrevious` and `availableSteps` land a task after they are answered when the resolver is still waiting.
+
+**What to change:** nothing, unless a test counted navigation notifications: while a resolver is slow, the slice can now change twice (the answers that are in, then the resolver's). A resolver or a guard is asked once per change of the data, also while an older question is still waiting.
+

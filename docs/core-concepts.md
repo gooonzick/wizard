@@ -357,6 +357,8 @@ onEnter: async (data, ctx) => {
 };
 ```
 
+**An `onEnter` that fails** (it throws or rejects) means the step was not entered: the move is taken back, and the wizard stays on the step it came from, with its status, history and validation state. The navigation is refused (`machine.goNext()` rejects with the error, a binding's `goNext()` resolves `false`), the error goes to `onError`, and the same button tries again. The step that was left has run its `onSubmit` and `onLeave` by then, and runs them again on the retry: keep them safe to run twice.
+
 ### onLeave
 
 Called before leaving the step:

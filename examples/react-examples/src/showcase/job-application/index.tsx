@@ -162,8 +162,8 @@ function Application({
 	};
 
 	if (isCompleted) {
-		// FINDING-17: Back still moves a completed wizard and nothing moves it
-		// forward again, so a sent application has no navigation at all.
+		// A completed wizard refuses every move, Back included: a sent
+		// application has no navigation, only a way to start again.
 		return (
 			<Card ref={container} className="gap-4 p-6">
 				<h2 {...STEP_HEADING} className="text-xl font-semibold outline-none">

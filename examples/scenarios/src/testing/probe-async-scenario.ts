@@ -11,7 +11,6 @@ import { createGates } from "../gates";
 import type {
 	FieldOption,
 	Gates,
-	KnownIssue,
 	Scenario,
 	ScenarioCreateOptions,
 	ScenarioFixture,
@@ -25,7 +24,7 @@ import type {
 // - gates, and a wizard that is looked at while it works (`expect.busy`);
 // - the initial step being entered: gated, failing after a reset, lazy;
 // - an action that is started, left pending and collected later;
-// - a navigation that a reset supersedes (FINDING-3);
+// - a navigation that a reset supersedes, which a runner reports as not made;
 // - a lazy step: `isLoadingStep`, a failed load in the banner, `preload`;
 // - `validate`, `validateAll` and its summary;
 // - `reset(data)` from a named data set;
@@ -441,16 +440,6 @@ const overlappingClicks: AsyncProbeWalkthrough = {
 	],
 };
 
-// FINDING-3. A reset supersedes the navigation that was validating. The
-// machine lets the abandoned call resolve; a binding must report it as a
-// move that was not made, and reports `true`.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
 const supersededNavigation: AsyncProbeWalkthrough = {
 	id: "superseded-navigation",
 	title: "A reset during a pending validation drops the navigation",
@@ -485,7 +474,6 @@ const supersededNavigation: AsyncProbeWalkthrough = {
 				data: initialData,
 				statuses: { intro: "active", details: "pristine" },
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };

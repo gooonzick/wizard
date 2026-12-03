@@ -218,7 +218,7 @@ async function journey(machine: WizardMachine<WizardData>): Promise<string[]> {
 	const refused: string[] = [];
 	const attempt = async (
 		name: string,
-		move: () => Promise<void>,
+		move: () => Promise<unknown>,
 	): Promise<void> => {
 		try {
 			await move();

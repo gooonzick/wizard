@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { RECORD_ERROR } from "./rule-book";
 import {
 	initialScreenerData,
@@ -57,26 +57,6 @@ const toNorthernHouseholdAboveLimit: ScreenerStep[] = [
 		},
 	},
 ];
-
-// FINDING-3. A move whose data changed while it was being decided is
-// dropped: `WizardMachine` resolves, and a binding promises `false` for a
-// move that was not made. The bindings resolve `true`.
-const droppedReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after the move was dropped",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
-// FINDING-17. goNext(), goTo() and submit() refuse to move a completed
-// wizard; goPrevious() and goBack() move it and leave it completed.
-const backAfterCompletion = (
-	observed: Record<string, unknown>,
-): KnownIssue => ({
-	finding:
-		"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-	observed: { result: "ok", banner: null, ...observed },
-});
 
 const eligibleWithHardshipGrant: ScreenerWalkthrough = {
 	id: "eligible-with-hardship-grant",
@@ -657,7 +637,6 @@ const answerChangedWhileRulesLoad: ScreenerWalkthrough = {
 				isBusy: false,
 				loading: { isNavigating: false },
 			},
-			knownIssue: droppedReportedAsMoved,
 		},
 		{
 			// The second click asks the rule book about 1500, which is below
@@ -916,16 +895,20 @@ const leftTheStepWhileRulesLoad: ScreenerWalkthrough = {
 		},
 		{
 			// Back works while the question is open. A binding seeds
-			// `isLastStep` and `canGoNext` for the new step at once. Its
-			// `canGoPrevious` is not stated here: it keeps the value of the
-			// step before until the open question is answered (see the
-			// findings, "Observations").
+			// `isLastStep` and `canGoNext` for the new step at once, and the
+			// rest of the slice does not wait for the open question of the step
+			// it left (FINDING-18 is fixed): no Back on the first step.
 			do: "previous",
 			expect: {
 				step: "residency",
 				busy: ["next:household"],
 				isLastStep: false,
-				navigation: { isLastStep: false, canGoNext: true, isFirstStep: true },
+				navigation: {
+					isLastStep: false,
+					canGoNext: true,
+					isFirstStep: true,
+					canGoPrevious: false,
+				},
 				history: ["residency"],
 			},
 		},
@@ -974,16 +957,6 @@ const leftTheStepWhileRulesLoad: ScreenerWalkthrough = {
 			},
 		},
 	],
-};
-
-// FINDING-3. A reset supersedes the navigation that was completing the
-// wizard. The machine lets the abandoned call resolve; a binding must report
-// it as a move that was not made, and reports `true`.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
 };
 
 const resetWhileTheDecisionIsSaved: ScreenerWalkthrough = {
@@ -1036,7 +1009,6 @@ const resetWhileTheDecisionIsSaved: ScreenerWalkthrough = {
 				navigation: { isLastStep: false, canGoNext: true },
 				events: ["reset", "enter:residency"],
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 	],
 };
@@ -1466,8 +1438,8 @@ const backFromTheDecision: ScreenerWalkthrough = {
 				completed: true,
 				banner: "Wizard is already completed",
 				fixture: { decisions: [aboveNorthernLimit] },
+				navigation: { canGoPrevious: false, canGoNext: false },
 			},
-			knownIssue: backAfterCompletion({ step: "residency" }),
 		},
 	],
 };

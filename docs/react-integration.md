@@ -464,8 +464,9 @@ See `examples/react-examples` for working demos:
 `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not:
 
 - Validation failed. The messages are in `validation.validationErrors`.
-- The move was refused: another navigation or a `cancel()` is in flight, there is no step to go to, or the target is disabled.
-- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set.
+- The move was refused: another navigation or a `cancel()` is in flight, the wizard is completed (Back included), there is no step to go to, or the target is disabled.
+- A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it, or the data changed while it was being decided. Nothing is reported.
+- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set. When the `onEnter` of the target threw, the wizard is back on the step it left, and the same call tries again.
 - The wizard was destroyed, which happens when its component unmounts. Nothing runs and nothing is reported.
 
 After unmount a wizard does nothing more. A `submit()` that was waiting for a validator when the component unmounted does not go on to `onSubmit` and `onComplete`, and actions you kept (in a ref, a timer, a toast) are inert: navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.

@@ -194,8 +194,8 @@ export function ProductConfiguratorShowcase({
 		<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
 			<Card ref={container} className="gap-6 p-6">
 				{state.isCompleted ? (
-					// FINDING-17: Back still moves a completed wizard and nothing
-					// moves it forward again, so a placed order has no navigation.
+					// A completed wizard refuses every move, Back included: a
+					// placed order has no navigation.
 					<section className="space-y-4">
 						<h2
 							{...STEP_HEADING}

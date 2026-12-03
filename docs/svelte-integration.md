@@ -235,10 +235,14 @@ can pass `wizard.goNext` straight to `onclick`. They resolve `true` when the wiz
 (or submitted, or completed) and `false` when it did not:
 
 - Validation failed. The messages are in `validationErrors`.
-- The move was refused: another navigation or a `cancel()` is in flight, there is no step to
-  go to, or the target is disabled.
+- The move was refused: another navigation or a `cancel()` is in flight, the wizard is
+  completed (Back included), there is no step to go to, or the target is disabled.
+- A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it,
+  or the data changed while it was being decided. Nothing is reported.
 - Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error
-  goes to your `onError` callback, or to `console.error` when no `onError` is set.
+  goes to your `onError` callback, or to `console.error` when no `onError` is set. When the
+  `onEnter` of the target threw, the wizard is back on the step it left, and the same call
+  tries again.
 - The wizard was destroyed (see [Lifecycle](#lifecycle-autodestroy-and-destroy)). Nothing runs
   and nothing is reported.
 
@@ -473,7 +477,7 @@ contract.
 `{ canGoNext: false, canGoPrevious: false, isLastStep: true, availableSteps: [] }`. The real
 values only land after `getNextStepId()` / `getPreviousStepId()` / `getAvailableSteps()`
 resolve, one microtask later. So `<button disabled={!$wizard.canGoNext}>` flashes disabled on
-first paint. This is identical in React and Vue and is not a Svelte-specific bug.
+first paint. This is identical in React and Vue and is not a Svelte-specific bug. Every change starts a new computation and the latest wins: an answer that belongs to a step the wizard has left, or to a session a `reset()` ended, is dropped. A slow `next` resolver holds up only `canGoNext` and `isLastStep`; `canGoPrevious` and `availableSteps` land a task after they are answered. On a completed wizard `canGoNext` and `canGoPrevious` are `false`: every move is refused there.
 
 In tests, await a macrotask before asserting navigation flags:
 

@@ -72,7 +72,7 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 | `goPrevious()` | `Promise<boolean>` | Toggles `isNavigating`. |
 | `goTo(stepId, options?)` | `Promise<boolean>` | `GoToOptions`: `skipValidation`, `skipLifecycle`, `skipGuards`. |
 
-Navigation and `actions.submit()` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.
+Navigation and `actions.submit()` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: also for a move a plugin vetoed, a move a `reset()` / `cancel()` / `restore()` superseded or a change of the data dropped, a target whose `onEnter` threw (the wizard stays where it was) and Back on a completed wizard. They never reject. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.
 
 **`actions: WizardStoreActions<T>`**
 

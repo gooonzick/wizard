@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { incompleteError } from "./assessment-service";
 import { loadError } from "./chunks";
 import {
@@ -1517,16 +1517,6 @@ const resetKeepsChunks: FiftyStepsWalkthrough = {
 	],
 };
 
-// FINDING-3. The reset supersedes the navigation that was waiting for a
-// chunk. The machine lets the abandoned call resolve; a binding must report
-// a move that was not made, and reports `true`.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
 const resetWhileLoading: FiftyStepsWalkthrough = {
 	id: "reset-while-loading",
 	title:
@@ -1570,7 +1560,6 @@ const resetWhileLoading: FiftyStepsWalkthrough = {
 				statuses: { q01: "active", q02: "pristine" },
 				fixture: { loads: { q02: 1 } },
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		{ do: "fill", data: answer("q01") },
 		{

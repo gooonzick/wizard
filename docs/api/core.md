@@ -102,7 +102,7 @@ interface WizardState<T> {
   data: T;
   isValid: boolean;
   isCompleted: boolean;
-  canGoBack: boolean; // true when history stack has > 1 entry
+  canGoBack: boolean; // true when history stack has > 1 entry; false on a completed wizard
   validationErrors?: Record<string, string>;
   stepStatuses: Record<StepId, StepStatus>; // Status of every step
   progress: WizardProgress; // Computed progress snapshot
@@ -547,16 +547,19 @@ class WizardMachine<T> {
    */
   validateAll(options?: { updateStatuses?: boolean }): Promise<ValidationSummary>;
   canSubmit(): Promise<boolean>;
-  submit(): Promise<void>;
+  /** Resolves the NavigationOutcome: "done", "vetoed", "superseded" or "outdated". */
+  submit(): Promise<NavigationOutcome>;
 
-  // Navigation
-  goNext(): Promise<void>;
-  goPrevious(): Promise<void>;
+  // Navigation (each resolves the NavigationOutcome; a refusal rejects)
+  /** A target whose onEnter fails is taken back: the wizard stays, it rejects. */
+  goNext(): Promise<NavigationOutcome>;
+  /** Rejects with "Wizard is already completed" on a completed wizard. */
+  goPrevious(): Promise<NavigationOutcome>;
   /** @deprecated Use goPrevious() instead */
-  goBack(steps?: number): Promise<void>;
-  goTo(stepId: StepId, options?: GoToOptions): Promise<void>;
+  goBack(steps?: number): Promise<NavigationOutcome>;
+  goTo(stepId: StepId, options?: GoToOptions): Promise<NavigationOutcome>;
   /** @deprecated Use goTo(stepId) instead */
-  goToStep(stepId: StepId): Promise<void>;
+  goToStep(stepId: StepId): Promise<NavigationOutcome>;
   /**
    * Clears the history to the current step and resets the step statuses to
    * their initial values: "active" for the current step, "skipped" for a
@@ -653,13 +656,40 @@ See [Reset, cancel and destroy while the wizard is working](../defining-wizards.
 - **The validation of a navigation or a submit is the exception.** The verdict `goNext()`, `goTo()` or `submit()` acts on is written whenever the data is still what it validated, also when a `validate()` that was started after it answered first: a refused move always shows why it was refused. An older "invalid" of a `goNext()` therefore replaces a newer "valid" of a `validate()` about the same data (the step is marked `"error"`, the call rejects). A `validate()` that is still pending then, and was started last, writes when it answers.
 - **A superseded `validate()`** (`reset()`, `cancel()`, `restore()`, `destroy()` while it waited) resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, whatever its validator answers, and writes and reports nothing.
 - **A validator that throws** is reported to `onError` (phase `"validation"`) once, and the verdict `{ valid: false, errors: { general: "Validation error occurred" } }` is what `validate()` resolves, what the state holds and what the `WizardValidationError` of a refused `goNext()` / `goTo()` / `submit()` carries. `validate()` on a lazy step whose load fails does the same with `{ general: "Failed to load step" }`.
-- **`goNext()`, `goTo()` (without `skipValidation`) and `submit()` are decided on the data their validator was given.** When the data changes (an `updateField` / `updateData` / `setData` that changes a top-level field) after the validator was called and before the operation is committed (the step has been left, or `definition.onComplete` has been called), the operation is dropped at its next step: no `onSubmit`, no further `beforeTransition`, no `onLeave`, no `onComplete` and none of their events; the wizard stays where it is; nothing is reported; the promise resolves. The wizard notices the change when the code it was waiting for returns: a change does not interrupt a hook and does not free the wizard before that. The same call made again starts from the validator. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` are never dropped for a data change.
-- **A request that fails after the data changed** (a rejected `onSubmit` or `onLeave`, a plugin or a resolver that throws, a lazy target that fails to load) belongs to an operation that is dropped anyway: the promise resolves and `onError` hears nothing. After the commit there is no such thing: an `onEnter` of the target that fails, and a completion handler that fails, are reported whatever was written meanwhile.
+- **`goNext()`, `goTo()` (without `skipValidation`) and `submit()` are decided on the data their validator was given.** When the data changes (an `updateField` / `updateData` / `setData` that changes a top-level field) after the validator was called and before the operation is committed (the step has been left, or `definition.onComplete` has been called), the operation is dropped at its next step: no `onSubmit`, no further `beforeTransition`, no `onLeave`, no `onComplete` and none of their events; the wizard stays where it is; nothing is reported; the promise resolves `"outdated"`. The wizard notices the change when the code it was waiting for returns: a change does not interrupt a hook and does not free the wizard before that. The same call made again starts from the validator. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` are never dropped for a data change.
+- **A request that fails after the data changed** (a rejected `onSubmit` or `onLeave`, a plugin or a resolver that throws, a lazy target that fails to load) belongs to an operation that is dropped anyway: the promise resolves and `onError` hears nothing. After the commit there is no such thing: an `onEnter` of the target that fails (the move is then taken back), and a completion handler that fails, are reported whatever was written meanwhile.
 - **The patch of `onSubmit`** ([`SubmitHandler`](#submithandler)) is the operation's own write: applied only when the data is still what was validated, announced like any write, not validated again, and not a change that drops the operation. Every other write before the step has been left drops it, whoever makes it: a validator, a guard, a resolver, `beforeTransition`, `onLeave`, `onSubmit` itself through `updateField()`, or a listener of `onValidation`, `onSubmit`, `onStepLeave` or `onStateChange`.
 - **The completion boundary.** `definition.onComplete`, the plugins' `onComplete` and the `onComplete` event are handed the payload that was validated, captured before the handler is called. Once the handler has answered the wizard is completed, also when the data was written while it worked; such a write stays in `snapshot.data`.
 - **A listener that ends the session** (`reset()` / `restore()` / `cancel()` / `destroy()` from an event, a watcher, an updater or the synchronous part of a hook or a plugin) is obeyed on the line after its call: the operation commits nothing more, no further recipient is told, and a `validate()` resolves the superseded result.
 
 See [Validation and data that changes while the wizard is working](../defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
+
+### What a navigation resolves
+
+`goNext()`, `goPrevious()`, `goBack()`, `goTo()`, `goToStep()` and `submit()` resolve a `NavigationOutcome` when they do not reject:
+
+```ts
+type NavigationOutcome = "done" | "vetoed" | "superseded" | "outdated";
+```
+
+| Outcome | Meaning |
+| --- | --- |
+| `"done"` | The move was made, or the wizard completed (`submit()` on a step with a next step: the step was submitted; `goTo()` the current step: nothing to do). Also when a listener of the state change that announced it, of `onComplete` or a plugin's `afterTransition` ended the session afterwards. |
+| `"vetoed"` | A plugin's `beforeTransition` returned `false`. Nothing moved, nothing is reported. |
+| `"superseded"` | `reset()`, `cancel()`, `restore()` or `destroy()` ended the session before the move or the completion was announced. Nothing more of it is committed or reported. |
+| `"outdated"` | The data changed after the validator was called and before the operation was committed (see above). The same call made again validates the data as it is then. |
+
+When more than one applies, the first in the order `"superseded"`, `"outdated"`, `"vetoed"`, `"done"` wins. A refusal (invalid data, no step to go to, a disabled target, a busy or a completed wizard) and a failure of user code reject, as before. Code that only awaits the promise can ignore the value. The bindings resolve `true` for `"done"` and `false` for everything else.
+
+### A target that fails to enter
+
+When the `onEnter` of the step a navigation goes to throws or rejects, the move is **taken back**: the wizard is on the step it left, with the statuses, the history, the visited list and the validation state it had before the attempt, and one `onStateChange` says so. The promise rejects with the hook's error, which is reported once (phase `"transition"`); `onStepEnter` and the plugins' `afterTransition` are not called. Data written during the `onEnter` stays.
+
+The same call is a real retry. What ran on the way out of the source step has run and is not taken back: the validator, `onSubmit`, the plugins' `beforeTransition`, `onLeave` and the `onStepLeave` event. They run again on the retry, so they must be safe to run twice. A `reset()` (or a `cancel()`, `restore()`, `destroy()`) during the `onEnter` supersedes the move instead: nothing is taken back, and the error is not reported. (Until 2.0 the wizard stayed on the target step.)
+
+### A completed wizard
+
+A completed wizard refuses every move: `goNext()`, `goPrevious()`, `goBack()`, `goTo()`, `goToStep()` and `submit()` reject with `WizardNavigationError` ("Wizard is already completed") before any user code runs, and the refusal is reported through `onError`. `snapshot.canGoBack` is `false`. `reset()` starts the wizard again. (Until 2.0 Back moved a completed wizard, which then could not move forward.)
 
 ### Constructor
 

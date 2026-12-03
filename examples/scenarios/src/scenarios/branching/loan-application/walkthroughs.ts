@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import {
 	BUREAU_DOWN,
 	type ScoredApplication,
@@ -1136,16 +1136,6 @@ const doubleClickWhileScoring: LoanWalkthrough = {
 	],
 };
 
-// FINDING-3. A reset supersedes the navigation that waits for the bureau.
-// The machine lets the abandoned call resolve; a binding must report it as a
-// move that was not made, and reports `true`.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
 const resetWhileScoring: LoanWalkthrough = {
 	id: "reset-while-scoring",
 	title: "A reset while the bureau is asked drops the navigation",
@@ -1197,7 +1187,6 @@ const resetWhileScoring: LoanWalkthrough = {
 					availableSteps: ["loan", "employment", "consent", "review"],
 				},
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		// The wizard works as before.
 		{ do: "fill", data: smallLoan },

@@ -134,7 +134,7 @@ const validation = (machine: WizardMachine<Data>) => {
 	};
 };
 
-const outcomeOf = (operation: Promise<void>): Promise<string> =>
+const outcomeOf = (operation: Promise<unknown>): Promise<string> =>
 	operation.then(
 		() => "resolved",
 		(error: Error) => `rejected: ${error.name}`,
@@ -288,7 +288,7 @@ describe("the validation of an operation and a newer validate() about the same d
 	 * why it was refused.
 	 */
 	const STARTERS: Array<
-		[string, (machine: WizardMachine<Data>) => Promise<void>]
+		[string, (machine: WizardMachine<Data>) => Promise<unknown>]
 	> = [
 		["goNext()", (machine) => machine.goNext()],
 		['goTo("c")', (machine) => machine.goTo("c")],
@@ -413,7 +413,7 @@ describe("a validation that ends after the wizard has moved (FINDING-7)", () => 
 
 	const moves: Array<{
 		name: string;
-		move(machine: WizardMachine<Data>): Promise<void>;
+		move(machine: WizardMachine<Data>): Promise<unknown>;
 		landsOn: string;
 	}> = [
 		{
@@ -733,7 +733,7 @@ describe("a validator that throws (FINDING-9)", () => {
 
 	const refusals: Array<{
 		name: string;
-		start(machine: WizardMachine<Data>): Promise<void>;
+		start(machine: WizardMachine<Data>): Promise<unknown>;
 	}> = [
 		{ name: "goNext()", start: (machine) => machine.goNext() },
 		{ name: 'goTo("c")', start: (machine) => machine.goTo("c") },
@@ -889,7 +889,7 @@ describe("overlapping validations and what is reported (FINDING-10)", () => {
 
 	const refusals: Array<{
 		name: string;
-		start(machine: WizardMachine<Data>): Promise<void>;
+		start(machine: WizardMachine<Data>): Promise<unknown>;
 	}> = [
 		{ name: "goNext()", start: (machine) => machine.goNext() },
 		{ name: 'goTo("c")', start: (machine) => machine.goTo("c") },

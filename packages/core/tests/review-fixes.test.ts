@@ -101,7 +101,7 @@ describe("review fixes — core machine", () => {
 			await Promise.resolve();
 			t.m.reset();
 			t.gate.resolve({ valid: true });
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 
 			expect(t.s1Submit).not.toHaveBeenCalled();
 			expect(t.s2Submit).not.toHaveBeenCalled();
@@ -118,7 +118,7 @@ describe("review fixes — core machine", () => {
 			await Promise.resolve();
 			t.m.reset();
 			t.gate.resolve({ valid: false, errors: { name: "bad" } });
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 
 			expect(t.onError).not.toHaveBeenCalled();
 			expect(t.m.snapshot.stepStatuses.s1).toBe("active");
@@ -132,7 +132,7 @@ describe("review fixes — core machine", () => {
 			await Promise.resolve();
 			t.m.reset();
 			t.gate.resolve({ valid: false, errors: { name: "bad" } });
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 
 			expect(t.onError).not.toHaveBeenCalled();
 			expect(t.m.snapshot.currentStepId).toBe("s1");
@@ -155,7 +155,7 @@ describe("review fixes — core machine", () => {
 			await Promise.resolve();
 			m.reset();
 			guard.resolve(false);
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 			expect(onError).not.toHaveBeenCalled();
 			expect(m.snapshot.currentStepId).toBe("s1");
 		});
@@ -168,7 +168,7 @@ describe("review fixes — core machine", () => {
 			await Promise.resolve();
 			t.m.reset();
 			t.gate.resolve({ valid: true });
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 
 			expect(t.s2Submit).not.toHaveBeenCalled();
 			expect(t.onSubmit).not.toHaveBeenCalled();
@@ -205,7 +205,7 @@ describe("review fixes — core machine", () => {
 			expect(m.snapshot.isCompleted).toBe(false);
 			expect(onComplete).not.toHaveBeenCalled();
 
-			await expect(m.submit()).resolves.toBeUndefined();
+			await expect(m.submit()).resolves.toBe("done");
 			expect(m.snapshot.isCompleted).toBe(true);
 			expect(onComplete).toHaveBeenCalledTimes(1);
 			const last = onStateChange.mock.calls.at(-1)?.[0] as WizardState<D>;
@@ -241,7 +241,7 @@ describe("review fixes — core machine", () => {
 			await flush();
 			m.reset();
 			gate.resolve();
-			await expect(p).resolves.toBeUndefined();
+			await expect(p).resolves.toBe("superseded");
 			await flush();
 
 			expect(onComplete).not.toHaveBeenCalled();

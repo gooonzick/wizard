@@ -65,7 +65,7 @@ interface Scenario {
 	/** Brings the wizard to the step the operation starts on. */
 	arrange(flow: GatedFlow): Promise<void>;
 	/** Starts the operation that will wait in the gated phase. */
-	start(flow: GatedFlow): Promise<void>;
+	start(flow: GatedFlow): Promise<unknown>;
 }
 
 const SCENARIOS: Scenario[] = [
@@ -101,7 +101,7 @@ const SCENARIOS: Scenario[] = [
 	},
 ];
 
-const outcomeOf = (operation: Promise<void>): Promise<string> =>
+const outcomeOf = (operation: Promise<unknown>): Promise<string> =>
 	operation.then(
 		() => "resolved",
 		(error: Error) => `rejected: ${error.message}`,

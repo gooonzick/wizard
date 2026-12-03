@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { MESSAGES } from "./definition";
 import { blockedError, stepPath, WELCOME_PATH } from "./router";
 import {
@@ -180,16 +180,6 @@ const happyPath: SignupWalkthrough = {
 	],
 };
 
-// FINDING-17. goNext(), goTo() and submit() refuse a finished wizard
-// ("Wizard is already completed"); goPrevious() does not. It walks the
-// finished wizard back, runs the hooks of the steps and, here, takes the
-// address bar off the welcome page.
-const finishedWizardWalksBack: KnownIssue = {
-	finding:
-		"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-	observed: { result: "ok", step: "plan", "fixture.path": "/signup/plan" },
-};
-
 const finishedWizardStaysPut: SignupWalkthrough = {
 	id: "finished-wizard-stays-put",
 	title: "A finished wizard refuses every move and stays on the welcome page",
@@ -229,16 +219,17 @@ const finishedWizardStaysPut: SignupWalkthrough = {
 			},
 		},
 		{
-			// The last step of the walkthrough on purpose: what follows a move
-			// that should not have happened would depend on it.
+			// Back is refused like every other move of a finished wizard: it
+			// stays on the welcome page.
 			do: "previous",
 			refused: true,
 			expect: {
 				step: "confirm",
 				completed: true,
 				fixture: { path: WELCOME_PATH },
+				banner: "Wizard is already completed",
+				navigation: { canGoPrevious: false, canGoNext: false },
 			},
-			knownIssue: finishedWizardWalksBack,
 		},
 	],
 };
@@ -459,7 +450,7 @@ const resetAndCancel: SignupWalkthrough = {
 const blockedNavigation: SignupWalkthrough = {
 	id: "blocked-navigation",
 	title:
-		"A router that refuses leaves the wizard on the step and the address bar behind",
+		"A router that refuses keeps the wizard on its step, and the same click goes on",
 	options: { blockNavigation: { [PLAN]: 1 } },
 	steps: [
 		{ do: "fill", data: account },
@@ -469,34 +460,30 @@ const blockedNavigation: SignupWalkthrough = {
 			do: "next",
 			refused: true,
 			expect: {
-				// The step's onEnter failed after the wizard had moved: it is on
-				// the plan step, and the URL still says team.
-				step: "plan",
+				// The plan step's onEnter failed: the move is taken back. The
+				// wizard is on the team step, as the address bar says.
+				step: "team",
 				banner: blockedError(PLAN),
 				errors: [],
-				statuses: { team: "completed", plan: "active" },
-				visibleFields: ["plan"],
+				statuses: { team: "active", plan: "pristine" },
+				visibleFields: ["teamName", "teamSize"],
 				fixture: tab(TEAM, [HOME, ACCOUNT]),
-				history: ["account", "team", "plan"],
+				history: ["account", "team"],
+				visited: ["account", "team"],
+				// The team step was left before the plan step failed to enter.
 				events: ["leave:team", "error:Error"],
 			},
 		},
 		{
-			// Back agrees with the address bar again, without touching it.
-			do: "previous",
-			expect: {
-				step: "team",
-				banner: null,
-				fixture: tab(TEAM, [HOME, ACCOUNT]),
-				history: ["account", "team"],
-			},
-		},
-		{
+			// The same click again: the router lets it through this time.
 			do: "next",
 			expect: {
 				step: "plan",
 				banner: null,
+				statuses: { team: "completed", plan: "active" },
 				fixture: tab(PLAN, [HOME, ACCOUNT, TEAM]),
+				history: ["account", "team", "plan"],
+				events: ["leave:team", "enter:plan"],
 			},
 		},
 	],
@@ -504,7 +491,7 @@ const blockedNavigation: SignupWalkthrough = {
 
 const blockedThenOnwards: SignupWalkthrough = {
 	id: "blocked-then-onwards",
-	title: "Going on from a step whose URL was refused skips that URL for good",
+	title: "After a refused URL the wizard and the browser keep the same history",
 	options: { blockNavigation: { [PLAN]: 1 } },
 	steps: [
 		...toPlan.slice(0, 3),
@@ -512,29 +499,29 @@ const blockedThenOnwards: SignupWalkthrough = {
 			do: "next",
 			refused: true,
 			expect: {
-				step: "plan",
+				step: "team",
 				banner: blockedError(PLAN),
 				fixture: tab(TEAM, [HOME, ACCOUNT]),
 			},
 		},
+		{ do: "next", expect: { step: "plan", banner: null } },
 		{ do: "fill", data: { plan: "free" } },
 		{
 			do: "next",
 			expect: {
 				step: "confirm",
 				banner: null,
-				// The plan page never made it into the browser's history.
-				fixture: tab(CONFIRM, [HOME, ACCOUNT, TEAM]),
+				fixture: tab(CONFIRM, [HOME, ACCOUNT, TEAM, PLAN]),
 				history: ["account", "team", "plan", "confirm"],
 			},
 		},
 		{
-			// So the wizard's Back and the browser's Back now disagree: the
-			// wizard returns to the plan step and has to push its URL.
+			// The wizard's Back and the browser's Back agree: the plan page is
+			// in both histories.
 			do: "previous",
 			expect: {
 				step: "plan",
-				fixture: tab(PLAN, [HOME, ACCOUNT, TEAM, CONFIRM]),
+				fixture: tab(PLAN, [HOME, ACCOUNT, TEAM], [CONFIRM]),
 				history: ["account", "team", "plan"],
 			},
 		},

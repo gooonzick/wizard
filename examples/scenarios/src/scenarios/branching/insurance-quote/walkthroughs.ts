@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import {
 	type InsuranceQuoteData,
 	type InsuranceQuoteOptions,
@@ -1354,14 +1354,6 @@ const rulesUnavailable: QuoteWalkthrough = {
 	],
 };
 
-// FINDING-17. `goNext()`, `submit()` and `goTo()` refuse a finished wizard;
-// `goPrevious()` moves it.
-const backOnFinishedWizard: KnownIssue = {
-	finding:
-		"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-	observed: { result: "ok", step: "vehicle", banner: null },
-};
-
 const finishedQuote: QuoteWalkthrough = {
 	id: "finished-quote",
 	title: "A finished quote refuses every move, Back included",
@@ -1412,8 +1404,8 @@ const finishedQuote: QuoteWalkthrough = {
 				completed: true,
 				banner: "Wizard is already completed",
 				progress: 100,
+				navigation: { canGoPrevious: false, canGoNext: false },
 			},
-			knownIssue: backOnFinishedWizard,
 		},
 		{
 			// Starting over is always possible.

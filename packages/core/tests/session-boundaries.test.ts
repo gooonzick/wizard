@@ -325,7 +325,7 @@ describe("a listener ends the session under a move that is being made (FINDING-3
 	}
 
 	it("goNext(): a reset() from onStepLeave that starts a move of its own: the abandoned move does not touch the new one's history", async () => {
-		let replacement: Promise<void> | undefined;
+		let replacement: Promise<unknown> | undefined;
 		const trigger = once((machine: WizardMachine<Data>) => {
 			machine.reset();
 			// Started while the abandoned goNext() is still on the stack.
@@ -1743,25 +1743,7 @@ describe("a lazy load that fails inside validate() (FINDING-39, kept behaviour)"
 });
 
 describe("how an operation ended: one precedence (FINDING-39.10)", () => {
-	/**
-	 * The outcome is internal until the bindings are told (FINDING-2 and 3);
-	 * it is read here from the private `runOperation`, the way the bindings
-	 * reach into the machine.
-	 */
-	function outcomes(machine: WizardMachine<Data>): string[] {
-		const seen: string[] = [];
-		const target = machine as unknown as {
-			runOperation(kind: string, body: unknown): Promise<string>;
-		};
-		const original = target.runOperation.bind(machine);
-		target.runOperation = async (kind, body) => {
-			const outcome = await original(kind, body);
-			seen.push(outcome);
-			return outcome;
-		};
-		return seen;
-	}
-
+	// Read from what the public method resolves (`NavigationOutcome`).
 	it("a plugin that says no after the data changed: the move is outdated, not vetoed", async () => {
 		const built = build({
 			plugins: (machine) => [
@@ -1775,10 +1757,8 @@ describe("how an operation ended: one precedence (FINDING-39.10)", () => {
 			],
 		});
 		await tick();
-		const seen = outcomes(built.machine);
 
-		await built.machine.goNext();
-		expect(seen).toEqual(["outdated"]);
+		expect(await built.machine.goNext()).toBe("outdated");
 	});
 
 	it("a plugin that says no after a reset: the move is superseded, not vetoed", async () => {
@@ -1794,10 +1774,8 @@ describe("how an operation ended: one precedence (FINDING-39.10)", () => {
 			],
 		});
 		await tick();
-		const seen = outcomes(built.machine);
 
-		await built.machine.goNext();
-		expect(seen).toEqual(["superseded"]);
+		expect(await built.machine.goNext()).toBe("superseded");
 	});
 
 	it("a plugin that says no and nothing else happened: vetoed", async () => {
@@ -1805,13 +1783,11 @@ describe("how an operation ended: one precedence (FINDING-39.10)", () => {
 			plugins: () => [{ name: "vetoes", beforeTransition: () => false }],
 		});
 		await tick();
-		const seen = outcomes(built.machine);
 
-		await built.machine.goNext();
-		expect(seen).toEqual(["vetoed"]);
+		expect(await built.machine.goNext()).toBe("vetoed");
 	});
 
-	it("a move that was made and then reset from the state change that announced it: superseded", async () => {
+	it("a move that was made and then reset from the state change that announced it: done (it was announced)", async () => {
 		const trigger = once((machine: WizardMachine<Data>) => machine.reset());
 		const built = build({
 			listeners: {
@@ -1823,11 +1799,9 @@ describe("how an operation ended: one precedence (FINDING-39.10)", () => {
 			},
 		});
 		await tick();
-		const seen = outcomes(built.machine);
 
 		trigger.arm();
-		await built.machine.goNext();
-		expect(seen).toEqual(["superseded"]);
+		expect(await built.machine.goNext()).toBe("done");
 	});
 
 	it("after the step has been left, an edit does not make the move outdated: done", async () => {
@@ -1841,10 +1815,8 @@ describe("how an operation ended: one precedence (FINDING-39.10)", () => {
 			},
 		});
 		await tick();
-		const seen = outcomes(built.machine);
 
-		await built.machine.goNext();
-		expect(seen).toEqual(["done"]);
+		expect(await built.machine.goNext()).toBe("done");
 		expect(built.machine.snapshot.currentStepId).toBe("b");
 	});
 });

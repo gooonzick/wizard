@@ -149,7 +149,7 @@ describe.each(modes)("Appointment booking showcase ($mode)", ({ mount }) => {
 });
 
 describe("Appointment booking showcase", () => {
-	it("offers a retry when the times fail to load", async () => {
+	it("stays on the date when the times fail to load, and Continue tries again", async () => {
 		const fixture = mountBooking({ failSlotLoads: 1 });
 
 		await askForTimes();
@@ -157,13 +157,16 @@ describe("Appointment booking showcase", () => {
 		const alert = await screen.findByRole("alert");
 		expect(alert.textContent).toContain(SLOTS_ERROR);
 		await expectFocusOn(() => alert);
-		// No list that looks like "nothing is free", and nothing to continue with.
+		// The time step was not entered: the wizard is on the date step, with
+		// what was typed there, and the same button goes on.
+		expect(currentStepOf(STEPPER)).toContain("Date");
+		expect(screen.getByLabelText<HTMLInputElement>("Date").value).toBe(TUESDAY);
 		expect(screen.queryByRole("radiogroup")).toBeNull();
-		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+		expect(button("Continue").disabled).toBe(false);
 		expect(button("Back").disabled).toBe(false);
 
 		fixture.gates.hold("slots");
-		await press("Try again");
+		await press("Continue");
 
 		expect((await screen.findByRole("status")).textContent).toContain(
 			"Looking for free times…",
@@ -177,21 +180,23 @@ describe("Appointment booking showcase", () => {
 		await expectFocusOn(heading("Time"));
 	});
 
-	it("goes back from a failed load like from any other step", async () => {
+	it("goes back from the date after a failed load like from any other step", async () => {
 		mountBooking({ failSlotLoads: 1 });
 		await askForTimes();
 		await screen.findByRole("alert");
 
 		await press("Back");
 
-		await step("Date");
+		await step("Specialist");
 		expect(screen.queryByRole("alert")).toBeNull();
+		await press("Continue");
+		await step("Date");
 		expect(screen.getByLabelText<HTMLInputElement>("Date").value).toBe(TUESDAY);
 		await press("Continue");
 		await screen.findByRole("radio", { name: "09:00" });
 	});
 
-	it("says that a time was just taken and offers the times that are left", async () => {
+	it("says that a time was just taken, and Back offers the times that are left", async () => {
 		const fixture = mountBooking({ contestedSlots: ["10:30"] });
 		await askForTimes();
 
@@ -200,12 +205,14 @@ describe("Appointment booking showcase", () => {
 		const alert = await screen.findByRole("alert");
 		expect(alert.textContent).toContain(takenError("10:30"));
 		await expectFocusOn(() => alert);
-		// The wizard is on its last step with nothing reserved: no booking.
+		// Nothing was reserved, so the confirm step was not entered: the
+		// wizard is on the details step, and nothing can be booked.
+		expect(currentStepOf(STEPPER)).toContain("Your details");
 		expect(
 			screen.queryByRole("button", { name: "Book appointment" }),
 		).toBeNull();
 
-		await press("Choose another time");
+		await press("Back");
 
 		await screen.findByRole("radio", { name: "09:00" });
 		expect(times()).toEqual(["09:00", "14:00"]);
@@ -226,7 +233,7 @@ describe("Appointment booking showcase", () => {
 		expect(fixture.holds).toEqual([]);
 	});
 
-	it("offers the same retry when the times fail to load on the way back", async () => {
+	it("stays on the details when the times fail to load on the way back, and Back tries again", async () => {
 		const fixture = mountBooking();
 		await askForTimes();
 		await screen.findByRole("radio", { name: "09:00" });
@@ -240,14 +247,14 @@ describe("Appointment booking showcase", () => {
 
 		const alert = await screen.findByRole("alert");
 		expect(alert.textContent).toContain(SLOTS_ERROR);
-		expect(currentStepOf(STEPPER)).toContain("Time");
+		expect(currentStepOf(STEPPER)).toContain("Your details");
 		expect(screen.queryByRole("radiogroup")).toBeNull();
 
-		await press("Try again");
+		await press("Back");
 
 		await screen.findByRole("radio", { name: "09:00" });
 		expect(times()).toEqual(["09:00", "10:30", "14:00"]);
-		// Back from here still leads to the date, once.
+		// Back from here leads to the date, once.
 		await press("Back");
 		await step("Date");
 		await press("Back");

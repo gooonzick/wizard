@@ -1,5 +1,6 @@
 import {
 	type GoToOptions,
+	type NavigationOutcome,
 	type StepId,
 	type ValidationSummary,
 	WizardAbortError,
@@ -38,8 +39,10 @@ export interface WizardBindingActions<T extends WizardData> {
 	}) => Promise<ValidationSummary>;
 	canSubmit: () => Promise<boolean>;
 	/**
-	 * Resolves `true` when the step was submitted, `false` when it was not.
-	 * Never rejects; see {@link WizardBindingActions.goNext}.
+	 * Resolves `true` when the step was submitted (on the last step: the
+	 * wizard completed), `false` when it was not, also when a `reset()` or a
+	 * change of the data dropped it. Never rejects; see
+	 * {@link WizardBindingActions.goNext}.
 	 */
 	submit: () => Promise<boolean>;
 	reset: (data?: T) => void;
@@ -59,14 +62,23 @@ export interface WizardBindingActions<T extends WizardData> {
 	 *
 	 * - validation failed: the messages are in `validationErrors`;
 	 * - the move was refused: another navigation or a `cancel()` is in flight,
-	 *   there is no step to go to, or the target is disabled;
+	 *   the wizard is completed (Back included), there is no step to go to,
+	 *   or the target is disabled;
+	 * - a plugin vetoed it (`beforeTransition` returned `false`): nothing is
+	 *   reported;
+	 * - it was dropped: a `reset()`, `cancel()` or `restore()` superseded it,
+	 *   or the data changed while it was being decided (the user presses the
+	 *   button again). Nothing is reported;
 	 * - something threw (`onComplete`, a hook, a resolver, a lazy step load):
 	 *   the error is delivered to `onError`, or logged with `console.error`
-	 *   when no `onError` is registered;
+	 *   when no `onError` is registered. When the target's `onEnter` threw,
+	 *   the wizard is back on the step it left, and the same call retries;
 	 * - the wizard was destroyed (its component unmounted) before the call:
 	 *   nothing runs and nothing is reported.
 	 *
-	 * `WizardMachine` itself keeps throwing; this contract is for the bindings.
+	 * The answer comes from the machine's {@link NavigationOutcome}: `true`
+	 * for `"done"` only. `WizardMachine` itself keeps throwing and resolves
+	 * the outcome; this contract is for the bindings.
 	 */
 	goNext: () => Promise<boolean>;
 	goPrevious: () => Promise<boolean>;
@@ -92,8 +104,10 @@ export interface WizardBindingActions<T extends WizardData> {
  *   `manager.trackLoading()`: a busy-rejected double click does not clear the
  *   flag of the navigation still in flight.
  * - navigation and submit resolve a boolean and never reject (see
- *   `WizardBindingActions.goNext`). The machine has already delivered the
- *   underlying error to `onError` by the time its promise rejects.
+ *   `WizardBindingActions.goNext`): `true` for the machine's outcome
+ *   `"done"`, `false` for any other outcome and for a rejection. The machine
+ *   has already delivered the underlying error to `onError` by the time its
+ *   promise rejects.
  * - reset/restore are fire-and-forget; their failures (e.g. a malformed
  *   snapshot raising WizardRestoreError) go to `reportError` instead of
  *   becoming unhandled rejections. `reset(data)` passes `data` through
@@ -105,13 +119,15 @@ export function createWizardActions<T extends WizardData>(
 ): WizardBindingActions<T> {
 	const machine = manager.getMachine();
 
-	const settled = (operation: Promise<void>): Promise<boolean> =>
+	// `true` only for a move that was made: a vetoed, superseded or outdated
+	// one resolves on the machine and is reported as not made.
+	const settled = (operation: Promise<NavigationOutcome>): Promise<boolean> =>
 		operation.then(
-			() => true,
+			(outcome) => outcome === "done",
 			() => false,
 		);
 
-	const navigating = (fn: () => Promise<void>): Promise<boolean> =>
+	const navigating = (fn: () => Promise<NavigationOutcome>): Promise<boolean> =>
 		settled(manager.trackLoading("isNavigating", fn));
 
 	const goTo = (stepId: StepId, options?: GoToOptions): Promise<boolean> =>

@@ -228,7 +228,7 @@ creation and on every step change), so they are correct on first paint for synch
 The seed is conservative: a step whose `next` is an async resolver starts as "not last". The
 authoritative values land one microtask later, once `getNextStepId()` / `getPreviousStepId()` /
 `getAvailableSteps()` resolve; until then `canGoPrevious` is `false` and `availableSteps` is
-empty on the first snapshot. This is identical in React, Vue and Solid. In tests, `await` a
+empty on the first snapshot. Every change starts a new computation and the latest wins: an answer that belongs to a step the wizard has left, or to a session a `reset()` ended, is dropped. A slow `next` resolver holds up only `canGoNext` and `isLastStep`; `canGoPrevious` and `availableSteps` land a task after they are answered. On a completed wizard `canGoNext` and `canGoPrevious` are `false`: every move is refused there. This is identical in React, Vue and Solid. In tests, `await` a
 macrotask (`new Promise((r) => setTimeout(r, 0))`) before asserting `canGoPrevious` or
 `availableSteps`.
 

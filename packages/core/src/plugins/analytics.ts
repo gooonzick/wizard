@@ -63,10 +63,12 @@ export type AnalyticsPlugin<TData> = WizardPlugin<TData> & {
  * hoisted plugin). The wizards never overlap its lives (see `WizardPlugin`), so the
  * drop-off of a teardown is always that of the wizard that is torn down, never of
  * the one built after it.
- * On an `onEnter` throw the machine stays on the committed target but never fires
- * `afterTransition`; the plugin resyncs via `onError` (phase `"transition"`, whose
- * `ctx.stepId` is the committed step) and, as a deterministic backstop, self-heals in
- * `afterTransition` when `e.fromStepId` no longer matches its last-known step. When the
+ * On an `onEnter` throw the machine takes the move back and never fires
+ * `afterTransition`, so the plugin stays on the step it was on. Should it ever lose
+ * track of the machine's step, it resyncs via `onError` (phase `"transition"`, whose
+ * `ctx.stepId` is the machine's step when the error is reported) and, as a
+ * deterministic backstop, self-heals in `afterTransition` when `e.fromStepId` no
+ * longer matches its last-known step. When the
  * plugin is added mid-transition via `use()`, it absorbs the already-accounted in-flight
  * `afterTransition` instead of double-counting it. Recovery is "forward-only": missed steps
  * get no fabricated `onStepView`/`onStepComplete`.
@@ -200,11 +202,12 @@ export function createAnalyticsPlugin<TData>(
 		},
 
 		onError(_error: WizardError | Error, ctx: ErrorContext<TData>): void {
-			// FIX F4 desync recovery. On an onEnter throw the machine stays on the
-			// committed target but afterTransition never fires, leaving our currentStepId
-			// stale. For a "transition"-phase error ctx.stepId is the machine's real
-			// committed step, so re-point to it. Other phases (validation/lifecycle/submit/
-			// data) do not move the committed step, so ignore them.
+			// Desync recovery. A failed move never fires afterTransition, and the
+			// machine is where its state says when the error is reported (a target
+			// whose onEnter threw is taken back), so for a "transition"-phase error
+			// ctx.stepId is the machine's real step: re-point to it if we lost it.
+			// Other phases (validation/lifecycle/submit/data) do not move the step,
+			// so ignore them.
 			if (ctx.phase !== "transition") return;
 			if (!initialized) return;
 			if (ctx.stepId === currentStepId) return; // already in sync — nothing to do

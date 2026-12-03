@@ -1,10 +1,5 @@
 import type { StepStatus } from "@wizardkit/core";
-import type {
-	Expectation,
-	KnownIssue,
-	Walkthrough,
-	WalkthroughStep,
-} from "../../../types";
+import type { Expectation, Walkthrough, WalkthroughStep } from "../../../types";
 import { SLOTS_ERROR, takenError } from "./booking-api";
 import {
 	type BookingData,
@@ -517,29 +512,20 @@ const newDateNewTimes: BookingWalkthrough = {
 	],
 };
 
-// FINDING-21. A navigation whose target step fails in its onEnter is
-// reported as a move that was not made: the machine rejects and a binding
-// resolves false. The wizard has moved all the same. `stayed` is what a
-// refused move must leave behind, `knownIssue` what is found instead.
+// A navigation whose target step fails in its onEnter is taken back and
+// refused: the machine rejects and a binding resolves false. `stayed` is what
+// it leaves behind: the wizard on the step it came from, and the target as it
+// was.
 const refusedInOnEnter = (
 	from: string,
 	to: string,
-): { stayed: Expectation<BookingData>; knownIssue: KnownIssue } => {
+): { stayed: Expectation<BookingData> } => {
 	const statuses: Record<string, StepStatus> = {
 		[from]: "active",
 		[to]: "skipped",
 	};
 	return {
 		stayed: { step: from, statuses },
-		knownIssue: {
-			finding:
-				"FINDING-21: a navigation that fails in the onEnter of its target is refused, and the wizard is on the target step all the same",
-			observed: {
-				step: to,
-				[`statuses.${from}`]: "completed",
-				[`statuses.${to}`]: "active",
-			},
-		},
 	};
 };
 const timesFailed = refusedInOnEnter("date", "slot");
@@ -563,7 +549,6 @@ const slotLoadFails: BookingWalkthrough = {
 				isBusy: false,
 				loading: { isNavigating: false },
 			},
-			knownIssue: timesFailed.knownIssue,
 		},
 		{
 			// "Go back and try again." Written so that it holds wherever the
@@ -603,7 +588,6 @@ const timeTakenMeanwhile: BookingWalkthrough = {
 				fixture: { holds: [], appointments: [] },
 				events: ["leave:contact", "error:Error"],
 			},
-			knownIssue: reservationFailed.knownIssue,
 		},
 		{
 			// Back to the times, wherever the wizard is. The list is loaded
@@ -833,12 +817,6 @@ const cancelWhileReserving: BookingWalkthrough = {
 				data: initialBookingData,
 				statuses: { service: "active", contact: "skipped", confirm: "skipped" },
 				fixture: { holds: [], released: [HELD], appointments: [] },
-			},
-			knownIssue: {
-				finding:
-					"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-				environments: ["dom"],
-				observed: { result: "ok" },
 			},
 		},
 		// The wizard works again.

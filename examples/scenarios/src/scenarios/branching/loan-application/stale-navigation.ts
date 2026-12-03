@@ -1,33 +1,13 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import {
 	initialLoanApplicationData,
 	type LoanApplicationData,
 	type LoanApplicationOptions,
 } from "./types";
 
-// FINDING-18. `WizardStateManager` derives the navigation slice with one
-// computation at a time. While the computation of the review step waits for
-// the bureau, nothing newer is computed: after a reset the slice still shows
-// what the step before had. The bug is in `@wizardkit/state`, so the marker
-// names the bindings. The vanilla reference runner derives the slice itself,
-// starts a computation on every change and lets the latest win: it must pass.
-const staleNavigationSlice: KnownIssue = {
-	finding:
-		"FINDING-18: the navigation slice waits for a computation of a step the wizard has left",
-	runners: ["bindings"],
-	observed: {
-		// Both are what the consent step had.
-		"navigation.canGoPrevious": true,
-		"navigation.availableSteps": [
-			"loan",
-			"employment",
-			"employer",
-			"consent",
-			"review",
-		],
-	},
-};
-
+// A reset while the bureau is asked for the review step: the navigation
+// slice of the fresh first step must not wait for that answer (it did until
+// FINDING-18 was fixed: a binding computed one slice at a time).
 /** What the first step of a fresh wizard shows. */
 const freshNavigation = {
 	canGoNext: true,
@@ -67,7 +47,6 @@ export const staleNavigationAfterReset: Walkthrough<
 				busy: ["next:review"],
 				navigation: freshNavigation,
 			},
-			knownIssue: staleNavigationSlice,
 		},
 		{ do: "release", gate: "scoring" },
 		// With the answer in, every runner shows the first step as it is.

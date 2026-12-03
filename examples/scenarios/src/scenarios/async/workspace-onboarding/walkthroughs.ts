@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
+import type { Walkthrough, WalkthroughStep } from "../../../types";
 import { DISCARD_ERROR } from "./services";
 import {
 	demoOnboardingData,
@@ -34,24 +34,6 @@ const demoToFinish: OnboardingStep[] = [
 	{ do: "next", expect: { step: "finish", isLastStep: true } },
 	{ do: "fill", data: { acceptTerms: true } },
 ];
-
-// FINDING-3. A reset or a cancel supersedes the navigation that was in
-// flight. The machine lets the abandoned call resolve; a binding must report
-// it as a move that was not made, and reports `true`.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
-// FINDING-17. goNext(), goTo() and submit() refuse to move a completed
-// wizard; goPrevious() moves it.
-const completedWizardGoesBack: KnownIssue = {
-	finding:
-		"FINDING-17: goPrevious() and goBack() move a completed wizard, which every other navigation refuses",
-	observed: { result: "ok", step: "integrations", banner: null },
-};
 
 const teamWorkspace: OnboardingWalkthrough = {
 	id: "team-workspace",
@@ -605,8 +587,8 @@ const afterCompletion: OnboardingWalkthrough = {
 				step: "finish",
 				completed: true,
 				banner: "Wizard is already completed",
+				navigation: { canGoPrevious: false, canGoNext: false },
 			},
-			knownIssue: completedWizardGoesBack,
 		},
 		{
 			// The cancel handler runs for a finished wizard too. The workspace
@@ -721,7 +703,6 @@ const resetDuringSave: OnboardingWalkthrough = {
 				fixture: { draftName: "Acme Robotics" },
 				isBusy: false,
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		{
 			do: "fill",
@@ -777,7 +758,6 @@ const cancelDuringCreate: OnboardingWalkthrough = {
 				fixture: { created: ["Acme Robotics"] },
 				events: [],
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		{ do: "release", gate: "discard" },
 		{

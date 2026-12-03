@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import {
 	crmError,
 	initialReportData,
@@ -36,32 +36,6 @@ const vetoed = (move: string, why = "free plan"): string[] => [
 	`usage-meter: attempt ${move}`,
 	`paywall: veto ${move} (${why})`,
 ];
-
-// FINDING-2. A veto drops the move: `WizardMachine` resolves, and a binding
-// promises `false` for a move that was not made. The bindings resolve `true`.
-const vetoReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-2: a binding's navigation resolves true after a plugin veto",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
-// FINDING-3. The same wrong `true`, for a move that a reset superseded.
-const supersededReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after a reset superseded it",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
-
-// FINDING-3 once more, for a move that was dropped because the data changed
-// while a plugin was answering.
-const droppedReportedAsMoved: KnownIssue = {
-	finding:
-		"FINDING-3: a binding's navigation resolves true after the move was dropped",
-	environments: ["dom"],
-	observed: { result: "ok" },
-};
 
 const freePlan: PaywallWalkthrough = {
 	id: "free-plan",
@@ -190,7 +164,6 @@ const paywallBlocksNext: PaywallWalkthrough = {
 				history: ["source", "layout"],
 				events: ["submit:layout"],
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{
 			// Asking again changes nothing, and saves the draft once more.
@@ -202,7 +175,6 @@ const paywallBlocksNext: PaywallWalkthrough = {
 				statuses: { layout: "active" },
 				fixture: { draftsSaved: 2 },
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{ do: "fill", data: { plan: "pro" } },
 		{
@@ -310,7 +282,6 @@ const paywallBlocksBack: PaywallWalkthrough = {
 				history: ["source", "layout", "advanced", "delivery"],
 				events: [],
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{
 			// The step list still leads around the paid step.
@@ -331,7 +302,6 @@ const paywallBlocksBack: PaywallWalkthrough = {
 			do: "next",
 			dropped: true,
 			expect: { step: "layout", fixture: { draftsSaved: 2 } },
-			knownIssue: vetoReportedAsMoved,
 		},
 		{ do: "fill", data: { customise: false } },
 		{
@@ -413,7 +383,6 @@ const paywallBlocksGoTo: PaywallWalkthrough = {
 				},
 				history: ["source"],
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{ do: "next", expect: { step: "layout" } },
 		{ do: "fill", data: { customise: true } },
@@ -430,7 +399,6 @@ const paywallBlocksGoTo: PaywallWalkthrough = {
 				fixture: { draftsSaved: 0 },
 				history: ["source", "layout"],
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{
 			// Around the paid step: nothing to veto.
@@ -539,7 +507,6 @@ const licenceCheckDoubleClick: PaywallWalkthrough = {
 				isBusy: false,
 				loading: { isNavigating: false },
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{
 			// The wizard is free again, and the way around the paywall is open.
@@ -602,7 +569,6 @@ const downgradeDuringLicenceCheck: PaywallWalkthrough = {
 					],
 				},
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 		{ do: "fill", data: { plan: "pro" } },
 		{ do: "next", expect: { step: "advanced", banner: null } },
@@ -668,7 +634,6 @@ const untickDuringLicenceCheck: PaywallWalkthrough = {
 					],
 				},
 			},
-			knownIssue: droppedReportedAsMoved,
 		},
 		{
 			// The second click is decided on the answers as they are: the
@@ -728,7 +693,6 @@ const resetDuringLicenceCheck: PaywallWalkthrough = {
 				history: ["source"],
 				isBusy: false,
 			},
-			knownIssue: supersededReportedAsMoved,
 		},
 		{ do: "fill", data: source },
 		{ do: "next", expect: { step: "layout", banner: null } },
@@ -911,7 +875,6 @@ const reloadDestroysThePlugins: PaywallWalkthrough = {
 					],
 				},
 			},
-			knownIssue: vetoReportedAsMoved,
 		},
 	],
 };
@@ -941,7 +904,6 @@ const crmFailsOnInit: PaywallWalkthrough = {
 			do: "next",
 			dropped: true,
 			expect: { step: "layout", banner: null },
-			knownIssue: vetoReportedAsMoved,
 		},
 	],
 };

@@ -94,7 +94,7 @@ describe("createAnalyticsPlugin — integration with a real WizardMachine", () =
 		expect(analytics.getReport().completed).toBe(false);
 	});
 
-	it("recovers currentStep and timings after a step's onEnter throws once (FIX F4 desync)", async () => {
+	it("stays in sync when a step's onEnter throws once: the move is taken back, and the retry is timed from the first attempt", async () => {
 		const clock = makeClock();
 		const onStepComplete: Array<[string, number]> = [];
 		const analytics = createAnalyticsPlugin<SimpleData>({
@@ -114,23 +114,29 @@ describe("createAnalyticsPlugin — integration with a real WizardMachine", () =
 		await flush(); // onInit at step1
 
 		clock.advance(100);
-		// step1 -> step2 : machine commits to step2, onEnter throws; afterTransition skipped.
+		// step1 -> step2: onEnter throws, the move is taken back; afterTransition skipped.
 		await expect(m.goNext()).rejects.toThrow("boom");
-		await flush(); // let the fire-and-forget onError resync run
-
-		// onError resynced the plugin to the committed step2.
-		expect(analytics.getReport().currentStep).toBe("step2");
-
-		clock.advance(200);
-		await m.goNext(); // step2 -> step3 (onEnter of step3 fine)
 		await flush();
 
-		// currentStep is correct, and step2's timer was attributed to step2 (not step1).
+		// The wizard and the report are both still on step1.
+		expect(m.snapshot.currentStepId).toBe("step1");
+		expect(analytics.getReport().currentStep).toBe("step1");
+		expect(onStepComplete).toEqual([]);
+
+		clock.advance(200);
+		await m.goNext(); // the retry: step1 -> step2
+		clock.advance(50);
+		await m.goNext(); // step2 -> step3
+		await flush();
+
 		const report = analytics.getReport();
 		expect(report.currentStep).toBe("step3");
-		// step2 completed with its real dwell (~200ms) — NOT folded into step1.
-		expect(onStepComplete).toContainEqual(["step2", 200]);
-		expect(report.stepTimings.step1).toBe(100);
-		expect(report.stepTimings.step2).toBe(200);
+		// step1 is timed from its entry to the move that was made.
+		expect(onStepComplete).toEqual([
+			["step1", 300],
+			["step2", 50],
+		]);
+		expect(report.stepTimings.step1).toBe(300);
+		expect(report.stepTimings.step2).toBe(50);
 	});
 });

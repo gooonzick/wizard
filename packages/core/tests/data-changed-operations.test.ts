@@ -221,7 +221,7 @@ function createFlow(
 	};
 }
 
-const outcomeOf = (operation: Promise<void>): Promise<string> =>
+const outcomeOf = (operation: Promise<unknown>): Promise<string> =>
 	operation.then(
 		() => "resolved",
 		(error: Error) => `rejected: ${error.name}`,
@@ -259,7 +259,7 @@ interface Scenario {
 	phases: Phase[];
 	from: string;
 	arrange(flow: Flow): Promise<void>;
-	start(flow: Flow): Promise<void>;
+	start(flow: Flow): Promise<unknown>;
 	/** Where the wizard is once the operation went through. */
 	arrived(flow: Flow): boolean;
 }
@@ -419,7 +419,7 @@ describe("data that changes while an operation is deciding (FINDING-8)", () => {
 
 	const unvalidated: Array<{
 		name: string;
-		start(flow: Flow): Promise<void>;
+		start(flow: Flow): Promise<unknown>;
 		landsOn: string;
 	}> = [
 		{
