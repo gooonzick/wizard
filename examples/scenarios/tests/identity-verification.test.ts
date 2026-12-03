@@ -152,7 +152,11 @@ describe("identity-verification: the abort signal of the context", () => {
 		// signal was aborted meanwhile.
 		await expect(finish).resolves.toBeUndefined();
 		expect(machine.snapshot.isCompleted).toBe(true);
-		expect(fixture.applications).toEqual([application]);
+		// With the reference the first check answered with, which its
+		// `onSubmit` returned as a patch.
+		expect(fixture.applications).toEqual([
+			{ ...application, applicantId: "applicant-1" },
+		]);
 		expect(events.slice(-2)).toEqual(["submit:selfie", "complete"]);
 		expect(errors).toEqual([]);
 	});

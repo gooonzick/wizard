@@ -101,12 +101,39 @@ export type Validator<T> = (
 ) => SyncOrAsync<ValidationResult>;
 
 /**
- * Submit handler for step actions
+ * Submit handler of a step: runs after the step's validation and before the
+ * wizard moves on (or completes).
+ *
+ * **It may return a patch**: a plain object with the fields of the wizard
+ * data it wants to set, typically what its request produced (the id of the
+ * record it created, a token, a value the server normalised). This is the
+ * supported way for a hook to write wizard data while a move is being made:
+ *
+ * - the machine applies the patch only if the data is still what this
+ *   operation validated. If the user typed while the handler was working,
+ *   the move is dropped as always and the patch is **not** applied;
+ * - the patch is one write of the operation itself: it reaches
+ *   `onDataChange`, the field watchers and the plugins like any write, a
+ *   field that an `onDataChange` listener or a watcher derives from it
+ *   synchronously belongs to it, and it does not count as "the data changed
+ *   while the move was deciding". The `onSubmit` event, the `next`
+ *   transition, the guards, `beforeTransition`, `onLeave` and `onComplete`
+ *   are handed the data with the patch;
+ * - the step is **not validated again** for the patch: its validator has
+ *   run, on what the user entered, and the request has been sent. Return
+ *   only fields the handler is the authority for;
+ * - a handler that throws or rejects applies nothing.
+ *
+ * Anything else it returns (`undefined`, `null`, a primitive, an array, an
+ * instance of a class) is ignored. A write with `updateField()` /
+ * `updateData()` / `setData()` from inside the handler is a change of the
+ * data like the user's and drops the move.
  */
 export type SubmitHandler<T> = (
 	data: T,
 	ctx: WizardContext,
-) => SyncOrAsync<void>;
+	// biome-ignore lint/suspicious/noConfusingVoidType: a handler that returns nothing is the common case.
+) => SyncOrAsync<void | Partial<T>>;
 
 /**
  * Lifecycle hook

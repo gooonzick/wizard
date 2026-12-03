@@ -12,7 +12,7 @@ outline: [2, 3]
 
 A catalog of 24 wizards. Each one is written once, without a framework: a wizard definition, the form fields of every step and a set of walkthroughs. A walkthrough is a scripted user session with the state that is expected after every action, so the walkthroughs of a scenario read as a description of what its wizard does.
 
-The walkthroughs are run as tests. All 295 run headless on a `WizardMachine`, and 291 of them also run through a generic form renderer in each example app: React (with and without StrictMode), Vue, Svelte (runes and stores) and Solid. Those runs are in jsdom, not in a browser. The pages of this section are generated from the registry the tests read, so the steps, transitions and walkthroughs they list are the ones in the code.
+The walkthroughs are run as tests. All 298 run headless on a `WizardMachine`, and 294 of them also run through a generic form renderer in each example app: React (with and without StrictMode), Vue, Svelte (runes and stores) and Solid. Those runs are in jsdom, not in a browser. The pages of this section are generated from the registry the tests read, so the steps, transitions and walkthroughs they list are the ones in the code.
 
 ## Run the examples
 
@@ -107,9 +107,9 @@ Free times are loaded when their step is entered, and the chosen one is reserved
 
 ### [Identity verification](/examples/identity-verification)
 
-Every step is checked by a verification service in its onSubmit. What a failed check leaves behind, how the retry goes, and what an aborted session does to the wizard.
+Every step is checked by a verification service in its onSubmit, and the first check answers with a reference that onSubmit returns as a patch of the wizard data. What a failed check leaves behind, how the retry goes, and what an aborted session does to the wizard.
 
-4 steps, 10 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `StepBuilder.onSubmit`, `StepBuilder.required`, `createValidator`, `combineValidators`, `WizardMachine.validate`, `WizardMachine.validateAll`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `GoToOptions.skipValidation`, `WizardMachine.reset`, `WizardMachine.isBusy`, `loading.isSubmitting`, `WizardContext`, `WizardContext.signal`, `WizardEvents.onError`, `WizardAbortError`, `failing submit and retry`.
+4 steps, 13 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `StepBuilder.onSubmit`, `StepBuilder.required`, `createValidator`, `combineValidators`, `WizardMachine.validate`, `WizardMachine.validateAll`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `GoToOptions.skipValidation`, `WizardMachine.reset`, `WizardMachine.isBusy`, `loading.isSubmitting`, `WizardContext`, `WizardContext.signal`, `WizardEvents.onError`, `WizardAbortError`, `failing submit and retry`, `data patch from onSubmit`.
 
 ### [Payment with confirmation](/examples/payment-confirmation)
 
@@ -363,6 +363,7 @@ Every scenario names the library features it exercises, in one vocabulary: an ex
 | `async resolver` | [Loan application](/examples/loan-application), [Eligibility screener](/examples/eligibility-screener), [Payment with confirmation](/examples/payment-confirmation) |
 | `failing resolver or guard` | [Insurance quote](/examples/insurance-quote), [Payment with confirmation](/examples/payment-confirmation) |
 | `failing submit and retry` | [Identity verification](/examples/identity-verification), [Payment with confirmation](/examples/payment-confirmation) |
+| `data patch from onSubmit` | [Identity verification](/examples/identity-verification) |
 | `early exit` | [Eligibility screener](/examples/eligibility-screener) |
 | `form-level error` | [Feedback form](/examples/feedback-form), [Registration with Zod and Valibot](/examples/schema-registration) |
 | `overlapping validations` | [Registration with Zod and Valibot](/examples/schema-registration) |

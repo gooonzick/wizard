@@ -42,12 +42,22 @@ export class WizardStateManager<T extends WizardData> {
 		isSubmitting: 0,
 		isNavigating: 0,
 	};
-	// The promise of the machine's cancel() that runCancel() is waiting for, so
-	// a second runCancel() can tell that it joined that cancel.
-	private pendingCancel: Promise<void> | null = null;
-	// Bumped whenever the flags are forced off (reset/restore/cancel). A tracked
-	// operation that started in an older epoch was aborted by that force-off, so
-	// its later release is ignored instead of stealing a newer operation's count.
+	// The loading epoch of the pending cancel, until the machine session that
+	// cancel runs in has ended (see handleStateChange): the references of that
+	// session are retired there, once. While it equals `loadingEpoch` and the
+	// machine is busy, the machine is still in that cancel, and another
+	// runCancel() starts no cancel of its own.
+	private cancelEpoch: number | undefined;
+	// Bumped whenever the references are retired (reset/restore/cancel). A
+	// tracked operation that started in an older epoch was superseded with its
+	// session, so its later release is ignored instead of stealing the count of
+	// an operation of the session that followed.
+	//
+	// Ownership: a reference belongs to the session it was acquired in. The
+	// references of a session are retired ONCE, when that session ends and
+	// before any listener of the reset / restore can start the work of the next
+	// one, never again "to be safe" when the call that ended it returns: by
+	// then the next session may hold references of its own.
 	private loadingEpoch = 0;
 	// Cached raw machine snapshot (FIX 12): same reference until state changes
 	private snapshotCache: WizardState<T>;
@@ -515,10 +525,13 @@ export class WizardStateManager<T extends WizardData> {
 	 * The flag is set synchronously, before `fn` is invoked. `fn`'s result is
 	 * returned and its rejection propagates unchanged.
 	 *
-	 * runReset()/runRestore()/runCancel() force every flag off and discard all
-	 * outstanding references; operations in flight at that moment release
-	 * nothing when they later settle. `isLoadingStep` is machine-owned and is
-	 * not touched by these (the machine resets it itself).
+	 * runReset()/runRestore()/runCancel() retire the references of the session
+	 * they end, once, and force its flags off; operations in flight at that
+	 * moment release nothing when they later settle. A call tracked after that
+	 * moment (also one that a listener of the reset starts before runReset()
+	 * has returned) belongs to the new session and is counted normally.
+	 * `isLoadingStep` is machine-owned and is not touched by these (the machine
+	 * resets it itself).
 	 */
 	async trackLoading<R>(
 		flag: TrackedLoadingFlag,
@@ -615,9 +628,14 @@ export class WizardStateManager<T extends WizardData> {
 	/**
 	 * Reset the wizard to its initial state.
 	 *
-	 * Sets the loading flags + notifies "loading", calls the machine's
-	 * synchronous reset(), then clears the loading flags + notifies "loading".
-	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 * Retires the loading references of the session that ends (every flag off,
+	 * one "loading" notification) and then calls the machine's synchronous
+	 * reset(). In that order, and only once: the machine announces the reset
+	 * to its listeners before reset() returns, and a listener (`onReset`,
+	 * `onStateChange`) may start the first move of the new session right
+	 * there. That move's reference is the new session's and is still held when
+	 * this method returns. (`isLoadingStep` is machine-owned and is not touched
+	 * by this.)
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
 	 * machine's onStateChange auto-routing (handleStateChange), so this method
@@ -625,11 +643,7 @@ export class WizardStateManager<T extends WizardData> {
 	 */
 	async runReset(data?: T): Promise<void> {
 		this.forceLoadingOff();
-		try {
-			this.machine.reset(data);
-		} finally {
-			this.forceLoadingOff();
-		}
+		this.machine.reset(data);
 	}
 
 	/**
@@ -639,16 +653,31 @@ export class WizardStateManager<T extends WizardData> {
 	 * the cancel holds a counted reference on the flag, like a navigation does
 	 * through trackLoading(), so a navigation that is refused meanwhile (the
 	 * machine is busy while it cancels), or a validate() that settles, cannot
-	 * turn the flag off under it. When the cancel has ended (it always resets,
-	 * then rejects if a cancel handler threw) every loading flag is forced off.
-	 * Rejections from the machine propagate to the caller.
-	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 * turn the flag off under it. Rejections from the machine propagate to the
+	 * caller. (`isLoadingStep` is machine-owned and is not touched by this.)
+	 *
+	 * Who owns what:
+	 *
+	 * - when the cancel starts, the machine supersedes whatever was in flight:
+	 *   those references are retired and their flags (`isValidating`,
+	 *   `isSubmitting`) go off at once;
+	 * - the cancel ends with a reset. The references of the session it ran in
+	 *   (its own, and those of a validate() that was started while it was
+	 *   pending) are retired **at that reset**, before the listeners of the
+	 *   reset are told (see handleStateChange). A move that `onReset` starts
+	 *   therefore keeps its `isNavigating` when the cancel has settled;
+	 * - when the cancel has settled and nothing retired its session (the
+	 *   manager is not wired to the machine's `onStateChange`, or the machine
+	 *   was destroyed), it releases **its own reference and nothing else**.
 	 *
 	 * A second runCancel() while one is pending joins it, as the machine's
 	 * cancel() does: it resolves or rejects with the first and changes no flag.
+	 * One that a cancel handler makes while it is being called is acknowledged
+	 * by the machine and resolves at once; it changes no flag either (the
+	 * handler must not call it after an `await`: see `WizardMachine.cancel`).
 	 *
 	 * A runReset() / runRestore() during a pending cancel supersedes it in the
-	 * machine and forces the flags off; the superseded cancel then leaves the
+	 * machine and retires its references; the superseded cancel then leaves the
 	 * flags alone when its handler answers, so it cannot clear the flag of an
 	 * operation the new session has started meanwhile.
 	 *
@@ -656,35 +685,51 @@ export class WizardStateManager<T extends WizardData> {
 	 * machine's onStateChange auto-routing.
 	 */
 	async runCancel(): Promise<void> {
-		let cancelling: Promise<void> | undefined;
-		if (this.pendingCancel) {
-			// The machine hands back the promise of its pending cancel when this
-			// call joins it. Anything else is a new cancel: the pending one was
-			// superseded (a reset or a restore) and has nothing left to do.
-			cancelling = this.machine.cancel();
-			if (cancelling === this.pendingCancel) {
-				return cancelling;
-			}
+		// A cancel of this manager still owns the machine: this call joins it,
+		// or it comes from one of that cancel's own handlers and the machine
+		// acknowledges it. Either way no cancel starts here, and the flags and
+		// the references stay the pending cancel's. (A pending cancel that was
+		// superseded has been retired: its epoch is no longer the current one.)
+		if (
+			this.cancelEpoch !== undefined &&
+			this.cancelEpoch === this.loadingEpoch &&
+			this.machine.isBusy
+		) {
+			return this.machine.cancel();
 		}
 		// machine.cancel() supersedes any in-flight transition immediately, so
-		// release their references now: one settling while the cancel handlers
-		// run must not clear the isNavigating flag cancel() is holding.
+		// retire their references now: one settling while the cancel handlers
+		// run must not clear the isNavigating flag cancel() is holding. Their
+		// flags go off with them; isNavigating is the cancel's from here on.
 		this.discardLoadingRefs();
 		const epoch = this.loadingEpoch;
 		this.loadingCounts.isNavigating += 1;
-		this.setLoadingState({ isNavigating: true });
-		cancelling ??= this.machine.cancel();
-		this.pendingCancel = cancelling;
+		this.setLoadingState({
+			isValidating: false,
+			isSubmitting: false,
+			isNavigating: true,
+		});
+		// Set before the machine is called: a cancel without a handler resets
+		// (and announces that) inside the call, and a handler may call back.
+		this.cancelEpoch = epoch;
 		try {
-			await cancelling;
+			await this.machine.cancel();
 		} finally {
-			if (this.pendingCancel === cancelling) {
-				this.pendingCancel = null;
+			if (this.cancelEpoch === epoch) {
+				this.cancelEpoch = undefined;
 			}
-			// A newer epoch means a reset, a restore or a later cancel forced the
-			// flags off meanwhile and owns them now.
+			// A newer epoch means that the session of this cancel was retired:
+			// at its own reset, or by a reset, a restore or a later cancel that
+			// superseded it. Whatever holds a reference now is not this cancel's.
+			// Otherwise only the cancel's own reference is given back.
 			if (epoch === this.loadingEpoch) {
-				this.forceLoadingOff();
+				this.loadingCounts.isNavigating = Math.max(
+					0,
+					this.loadingCounts.isNavigating - 1,
+				);
+				if (this.loadingCounts.isNavigating === 0) {
+					this.setLoadingFlag("isNavigating", false);
+				}
 			}
 		}
 	}
@@ -692,20 +737,47 @@ export class WizardStateManager<T extends WizardData> {
 	/**
 	 * Restore the wizard from a serialized state.
 	 *
-	 * Sets the loading flags + notifies "loading", calls the machine's
-	 * synchronous restore(), then clears the loading flags + notifies "loading".
+	 * Like runReset(): the loading references of the session that ends are
+	 * retired once (every flag off, one "loading" notification), before the
+	 * machine's synchronous restore() announces the restored state, so that
+	 * work a listener starts from that announcement keeps its flag.
 	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 *
+	 * A payload the machine refuses (it throws `WizardRestoreError`) ended no
+	 * session: the references are put back as they were, the work in flight
+	 * keeps its flags, and the error propagates.
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
 	 * machine's onStateChange auto-routing (restore emits sync + async-validate
 	 * onStateChange).
 	 */
 	async runRestore(serializedState: WizardSerializedState<T>): Promise<void> {
+		const before = {
+			epoch: this.loadingEpoch,
+			counts: { ...this.loadingCounts },
+			cancelEpoch: this.cancelEpoch,
+			isValidating: this.loadingCache.isValidating,
+			isSubmitting: this.loadingCache.isSubmitting,
+			isNavigating: this.loadingCache.isNavigating,
+		};
 		this.forceLoadingOff();
+		const epoch = this.loadingEpoch;
 		try {
 			this.machine.restore(serializedState);
-		} finally {
-			this.forceLoadingOff();
+		} catch (error) {
+			// The machine validates the payload before it ends anything, and no
+			// user code has run: nothing can have been tracked meanwhile.
+			if (!this.machine.isDestroyed && this.loadingEpoch === epoch) {
+				this.loadingEpoch = before.epoch;
+				this.loadingCounts = before.counts;
+				this.cancelEpoch = before.cancelEpoch;
+				this.setLoadingState({
+					isValidating: before.isValidating,
+					isSubmitting: before.isSubmitting,
+					isNavigating: before.isNavigating,
+				});
+			}
+			throw error;
 		}
 	}
 
@@ -744,6 +816,20 @@ export class WizardStateManager<T extends WizardData> {
 		// Keep lastState current for callers that still pass oldState themselves.
 		this.lastState = newState;
 		if (this.destroyed) return;
+		// A cancel holds the machine (`isBusy`) from its first line to the reset
+		// it ends with, so the first state change of a pending cancel that finds
+		// the machine free IS the end of the cancel's session: its own reset, or
+		// a reset / restore that superseded it. The references of that session
+		// are retired here, before this change is routed to anybody: a listener
+		// of the reset that starts the next move acquires its reference after
+		// this line, in the new epoch.
+		if (this.cancelEpoch !== undefined && !this.machine.isBusy) {
+			const epoch = this.cancelEpoch;
+			this.cancelEpoch = undefined;
+			if (epoch === this.loadingEpoch) {
+				this.forceLoadingOff();
+			}
+		}
 		const affected: SubscriptionChannel[] = [];
 
 		// Data changes affect state, navigation, and validation

@@ -249,13 +249,14 @@ if (await wizard.goNext()) {
 ```
 
 **While Next or Finish is working.** A navigation or a submit is decided on the data its
-validator was given. If the data changes before the step has been left or the wizard
-completed (the user keeps typing during a slow check), the wizard drops the move: nothing
+validator was given. If the data changes before the step has been left or the
+completion handler has been called (the user keeps typing during a slow check), the wizard drops the move: nothing
 further runs (`onSubmit`, `onLeave` and `onComplete` are never handed data that was not
 validated), nothing is reported, and the wizard stays on its step until the button is
 pressed again. Disable the inputs of a step while `isNavigating` or `isSubmitting` is on,
 so that a keystroke does not cost the user the click. A hook must not write wizard data
-while its step is being left, for the same reason.
+while its step is being left, for the same reason; an `onSubmit` that has something to store
+(the id of what it created) returns it as a patch, which the wizard applies itself.
 
 **The validation state.** `isValid` and `validationErrors` show the verdict of the latest
 validation of the step the wizard is on: an answer that arrives after a newer validation

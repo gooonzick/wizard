@@ -37,6 +37,16 @@ export class SessionExpiredError extends Error {
 	}
 }
 
+/** The application names an applicant the service has no file for. */
+export class UnknownApplicantError extends Error {
+	constructor() {
+		super(
+			"The application names no applicant the service knows. Submit your personal details again.",
+		);
+		this.name = "UnknownApplicantError";
+	}
+}
+
 /** The application names data that no check has seen. */
 export class UnverifiedDataError extends Error {
 	constructor(stage: Stage) {
@@ -72,12 +82,16 @@ export interface VerificationClient {
 	/**
 	 * Has the service check the data of one step. Gives up with a
 	 * `SessionExpiredError` as soon as `signal` is aborted.
+	 *
+	 * The check of the personal details opens the applicant's file and
+	 * resolves the reference of that file, a new one for every check that is
+	 * accepted. Every other check resolves nothing.
 	 */
 	check: (
 		stage: Stage,
 		data: VerificationData,
 		signal: AbortSignal,
-	) => Promise<void>;
+	) => Promise<string | undefined>;
 	/**
 	 * Files the application. Once it is on its way it cannot be called back,
 	 * so it takes no signal.
@@ -112,6 +126,8 @@ export interface VerificationFixture extends ScenarioFixture {
 	/** What the service last checked and accepted, by stage. */
 	verified: Partial<Record<Stage, string>>;
 	outagesLeft: Partial<Record<Stage, number>>;
+	/** The reference of every applicant's file the service opened, in order. */
+	applicants: string[];
 	/** Every application that was filed. */
 	applications: VerificationData[];
 }
@@ -124,10 +140,12 @@ export function createVerificationFixture(
 		checks: [],
 		verified: {},
 		outagesLeft: { ...options.outages },
+		applicants: [],
 		applications: [],
 		observe: () => ({
 			checks: fixture.checks,
 			verified: fixture.verified,
+			applicants: fixture.applicants,
 			applications: fixture.applications,
 			waiting: fixture.gates.waiting(),
 		}),
@@ -187,6 +205,14 @@ export function createVerificationClient(
 				throw new DocumentRejectedError();
 			}
 			fixture.verified[stage] = summarize(stage, data);
+			if (stage !== "personal") {
+				return undefined;
+			}
+			// A file per accepted check of the personal details: the service
+			// does not know that two requests come from the same wizard.
+			const applicantId = `applicant-${fixture.applicants.length + 1}`;
+			fixture.applicants.push(applicantId);
+			return applicantId;
 		},
 		async submit(data) {
 			await gates.pass("submit");
@@ -197,6 +223,11 @@ export function createVerificationClient(
 				if (fixture.verified[stage] !== summarize(stage, data)) {
 					throw new UnverifiedDataError(stage);
 				}
+			}
+			// The latest file is the applicant's: an older reference belongs
+			// to a check that was made again.
+			if (data.applicantId !== fixture.applicants.at(-1)) {
+				throw new UnknownApplicantError();
 			}
 			fixture.applications.push({ ...data });
 		},

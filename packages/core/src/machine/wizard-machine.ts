@@ -29,10 +29,12 @@ import type {
 	WizardStepDefinition,
 } from "../types/step";
 import {
+	asDataPatch,
 	getComposedHookParts,
 	type LifecycleFn,
 	type LifecycleKey,
 	loadStepDefinition,
+	mergeDataPatches,
 } from "./lazy-steps";
 import { resolveStepInDirection } from "./step-resolver";
 import { evaluateGuard } from "./transitions";
@@ -97,7 +99,18 @@ export interface WizardEvents<T> {
 	 * its data changed. Not fired by `validateAll()`.
 	 */
 	onValidation?: (result: ValidationResult) => void;
+	/**
+	 * Fired after the `onSubmit` of a step has answered, with the data as it is
+	 * then: when `onSubmit` returned a patch, the data with the patch.
+	 */
 	onSubmit?: (stepId: StepId, data: T) => void;
+	/**
+	 * Fired when the wizard has completed, after the state change that says so
+	 * and after every plugin's `onComplete`. `data` is the payload that was
+	 * validated and handed to `definition.onComplete` (a copy captured before
+	 * that handler was called), not whatever the wizard's data holds by then.
+	 * The last recipient of a completion: the place to reset or tear down.
+	 */
 	onComplete?: (data: T) => void;
 	/** Fired by `cancel()` before the machine is reset. May be async. */
 	onCancel?: (data: T) => void | Promise<void>;
@@ -220,10 +233,34 @@ function isPromiseLike<V>(value: V | Promise<V>): value is Promise<V> {
  *
  * An operation that validates (`goNext`, `goTo` without `skipValidation`,
  * `submit`) carries a third thing, `validation`: the **data revision** its
- * validator was given (`WizardMachine.dataRevision`). Until the operation has
- * left the step or completed the wizard, a change of the data makes it
- * *outdated* (`droppedAs(op)`): it stops at its next step like a superseded
- * one, so no user code runs on data this operation did not validate.
+ * validator was given (`WizardMachine.dataRevision`). Until the operation is
+ * **committed**, a change of the data makes it *outdated* (`droppedAs(op)`):
+ * it stops at its next step like a superseded one, so no user code runs on
+ * data this operation did not validate.
+ *
+ * **Committed** (`committed`) is the fourth thing, and it is not the same as
+ * owning the session. It is the point of no return of what the operation
+ * does: the step has been left (`"move"`, set by `navigateToStep` together
+ * with the history, the statuses and the current step), or the validated
+ * payload is being handed to `definition.onComplete` (`"completion"`, set by
+ * `complete`). The two notions answer different questions:
+ *
+ * - *before* the commit both an ended session and a changed data revision
+ *   drop the operation, and a request of it that fails then is dropped with
+ *   it, quietly (`runOperation`);
+ * - *after* the commit a later edit of the data changes nothing: the move
+ *   was made, the completion handler was called. A failure from here on is
+ *   a genuine one and is reported whatever was typed meanwhile. Only the end
+ *   of the session still stops the operation: no further event, no plugin,
+ *   no report.
+ *
+ * **Where an operation checks.** Not only after an `await`: after *every
+ * call into user code*. A listener, a watcher, an updater or the synchronous
+ * part of a hook can reset, restore, cancel or destroy the wizard, or write
+ * its data, before it returns, and the machine then resumes on the very next
+ * line. So each call of an event, a hook, a plugin or a guard is followed by
+ * `droppedAs(op)` (before the commit) or `isSuperseded(op)` (after it) before
+ * anything is written, announced to the next recipient or asked.
  */
 interface Operation {
 	readonly kind: "navigation" | "submit" | "cancel";
@@ -231,12 +268,28 @@ interface Operation {
 	readonly generation: number;
 	/** What the operation's own validation left for it (`runValidation`). */
 	validation?: OperationValidation;
+	/**
+	 * The point of no return, once the operation has passed it (see above):
+	 * `"move"` when the step has been left, `"completion"` when the payload
+	 * was handed to `definition.onComplete`.
+	 */
+	committed?: "move" | "completion";
+	/**
+	 * The `WizardValidationError` this operation raised for its own invalid
+	 * step (`settleValidation`). It was reported where it arose and is the
+	 * operation's own decision: `runOperation` rethrows it as it is.
+	 */
+	refusal?: WizardValidationError;
 }
 
 /** The record one operation keeps of its validation. */
 interface OperationValidation {
-	/** `WizardMachine.dataRevision` when the validator was called. */
-	readonly dataRevision: number;
+	/**
+	 * The data revision the operation was decided on: `dataRevision` when
+	 * the validator was called, moved on by a write the operation makes
+	 * itself (the patch its `onSubmit` returned, `applyOperationPatch`).
+	 */
+	dataRevision: number;
 	/**
 	 * The failure was reported where it arose (the validator threw, or the
 	 * step failed to load): the operation must not report it a second time.
@@ -249,27 +302,50 @@ interface OperationValidation {
 interface CancelOperation extends Operation {
 	readonly kind: "cancel";
 	readonly promise: Promise<void>;
+	/**
+	 * True exactly while one of its handlers is being *called* (the
+	 * synchronous part of the call, up to the handler's first `await`): a
+	 * `cancel()` made then comes from the handler itself and must not be
+	 * handed the promise that waits for that handler.
+	 */
+	inHandler: boolean;
 }
 
 /**
  * How a navigation or a submit ended when it did not throw. Internal: the
- * public methods resolve `void` for all three.
+ * public methods resolve `void` for all four.
  * - `done`: it ran to its end (the wizard moved or completed, or was already
- *   on the step it was sent to);
+ *   on the step it was sent to), in the session it started in;
  * - `vetoed`: a plugin's `beforeTransition` returned `false`;
  * - `superseded`: the session ended (`reset()` / `cancel()` / `restore()`) or
- *   the machine was destroyed while the operation was waiting, and it was
- *   dropped at its next step;
+ *   the machine was destroyed before the operation had returned, whether it
+ *   was waiting for user code or being called back by it;
  * - `outdated`: the data changed after the operation's validator was called
- *   and before the operation had left the step or completed the wizard, and
- *   it was dropped at its next step. The session goes on: the same call made
- *   again validates the data as it is then.
+ *   and before the operation was committed, and it was dropped at its next
+ *   step. The session goes on: the same call made again validates the data
+ *   as it is then.
+ *
+ * **One precedence**, wherever more than one applies: `superseded` first
+ * (nothing of a session that is over counts), then `outdated` (the plugins
+ * were asked about data the wizard no longer holds, so what they said is
+ * void), then `vetoed`, then `done`. A plugin that says no after it changed
+ * the data did not veto: the move was outdated before it answered.
  */
 type OperationOutcome = "done" | "vetoed" | "superseded" | "outdated";
 
 /** What `validate()` resolves when no verdict can be given. */
 function validationUnavailable(): ValidationResult {
 	return { valid: false, errors: { general: "Validation error occurred" } };
+}
+
+/** What `validateAll()` resolves when no summary can be given. */
+function validationSummaryUnavailable(): ValidationSummary {
+	return {
+		valid: false,
+		steps: [],
+		firstInvalidStepId: null,
+		invalidStepIds: [],
+	};
 }
 
 export class WizardMachine<T extends WizardData> {
@@ -339,6 +415,13 @@ export class WizardMachine<T extends WizardData> {
 		keyof T,
 		Set<(newValue: T[keyof T], oldValue: T[keyof T]) => void>
 	>();
+	/**
+	 * "Stop" for the questions that are asked outside an operation
+	 * (`getNextStepId()` and its kin): they are about one data object and
+	 * finish across a reset, and ask nothing further once the machine is
+	 * destroyed.
+	 */
+	private readonly destroyed = (): boolean => this.isDestroyed;
 	/**
 	 * True when at least one step has a function (sync or async) `enabled`
 	 * guard. Wizards without one never pay for the async guard refresh (no
@@ -586,6 +669,11 @@ export class WizardMachine<T extends WizardData> {
 					return;
 				}
 				this.events.onStepEnter?.(initialStepId, this.state.data);
+				// The listener may have ended this session: nothing more of its
+				// entry is asked or announced.
+				if (this.generation !== gen) {
+					return;
+				}
 				this.debug(`Entered initial step: ${initialStepId}`);
 			}
 			// Recompute "skipped" for function `enabled` guards against the initial
@@ -602,7 +690,7 @@ export class WizardMachine<T extends WizardData> {
 			// FIX 7: emit a state change after the awaited onEnter so async onEnter
 			// side effects reach subscribers (harmless when there are none yet).
 			this.notifyStateChange();
-			if (guardRefresh?.failure) {
+			if (guardRefresh?.failure && this.generation === gen) {
 				this.handleError(guardRefresh.failure.error, "transition");
 			}
 		} catch (error) {
@@ -717,14 +805,25 @@ export class WizardMachine<T extends WizardData> {
 	 *   **`preloadStep()`** resolves without loading;
 	 * - **`updateData` / `updateField` / `setData` / `reset` / `restore` /
 	 *   `setStepStatus` / `clearHistory`** do nothing and do not throw (an
-	 *   `updateData` updater is not called). `watchField` still returns an
-	 *   unsubscribe function; the watcher is never called;
-	 * - **reads** keep answering with the state the wizard was destroyed in:
-	 *   `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`,
-	 *   `history`, `getNextStepId()`, `getPreviousStepId()`,
-	 *   `getAvailableSteps()`, `canNavigateToStep()`. `isBusy` is `false`. (A
-	 *   read may evaluate a guard or a transition resolver of the definition,
-	 *   as it does on a live machine: those are pure by contract);
+	 *   `updateData` updater is not called, and a write whose updater
+	 *   destroyed the machine is not made). The field watchers are dropped:
+	 *   `watchField` registers nothing and returns an unsubscribe function
+	 *   that does nothing;
+	 * - **the frozen state** keeps answering, with the state the wizard was
+	 *   destroyed in and without calling any code of the application:
+	 *   `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`,
+	 *   `visited`, `history`. `isBusy` is `false`. A lazy step whose load
+	 *   answers later is not installed: `currentStep` stays the object it
+	 *   was. `snapshot.progress.isLastStep` is what the wizard last found out
+	 *   for that step and data, and `false` when it was never asked (nobody
+	 *   had read the snapshot since the last change): a destroyed machine
+	 *   does not call the transition and the guard to find out;
+	 * - **the questions that are answered by calling the application's
+	 *   guards and transition resolvers** are answered "none" without calling
+	 *   them: `getNextStepId()` and `getPreviousStepId()` resolve `null`,
+	 *   `getAvailableSteps()` resolves `[]`, `canNavigateToStep()` resolves
+	 *   `false`. One of them that is in flight when the machine is destroyed
+	 *   asks no further guard and resolves the same;
 	 * - `use()` throws `WizardConfigurationError`, as before.
 	 */
 	async destroy(): Promise<void> {
@@ -732,6 +831,9 @@ export class WizardMachine<T extends WizardData> {
 			// End the session before the plugins are torn down: a plugin's
 			// destroy() that calls back finds a machine that is already inert.
 			this.supersedeOperations();
+			// A machine that is kept (in a closure, a ref) does not keep the
+			// listeners of the application alive.
+			this.fieldWatchers.clear();
 		}
 		await this.pluginHost.destroyAll();
 	}
@@ -818,6 +920,7 @@ export class WizardMachine<T extends WizardData> {
 		// Supersede in-flight transitions / initial-step entry (mirrors reset())
 		// and drop their lock.
 		this.supersedeOperations();
+		const gen = this.generation;
 
 		// WIZ-013: loads of the superseded generation no longer drive the flag.
 		this.loadingStep = false;
@@ -847,6 +950,11 @@ export class WizardMachine<T extends WizardData> {
 		};
 
 		this.notifyStateChange();
+		// A listener that reset, restored again or destroyed from that state
+		// change took the wizard over: this restore validates nothing.
+		if (this.generation !== gen) {
+			return;
+		}
 
 		// FIX 11: re-validate the restored current step so a stale isValid:true on
 		// actually-invalid data is corrected (fire-and-forget; emits onStateChange).
@@ -864,30 +972,34 @@ export class WizardMachine<T extends WizardData> {
 	 * so the committed `state.data` always has a new reference whenever the
 	 * updater ran — reference-based subscribers (e.g. `newState.data !==
 	 * oldState.data`) always observe the change.
+	 *
+	 * An updater that ends the session before it returns (it calls `reset()`,
+	 * `restore()`, `cancel()` or `destroy()`) writes nothing: what it returns
+	 * was computed from the data of a session that is over.
 	 */
 	updateData(updater: (data: T) => T): void {
 		if (this.isDestroyed) {
 			return;
 		}
+		const gen = this.generation;
 		// WIZ-010: shallow-copy the current top-level keys BEFORE running the
 		// updater. This survives an in-place-mutating updater (which would leave
 		// prevRef === newData) so the shallow diff is still correct.
 		const prevRef = this.state.data;
 		const prevSnapshot = { ...prevRef };
 		const returned = updater(prevRef);
+		// The updater is user code: it may have ended the session.
+		if (this.generation !== gen) {
+			return;
+		}
 		// In-place updater: commit a fresh reference so identity-based change
 		// detection downstream still fires.
 		const newData = returned === prevRef ? { ...returned } : returned;
-		const newStatuses = this.recalculateSkippedStatuses();
-		const changedFields = this.diffChangedFields(prevSnapshot, newData);
-		this.markDataChanged(changedFields);
-		this.state = {
-			...this.state,
-			data: newData,
-			stepStatuses: newStatuses,
-		};
-		this.notifyStateChange();
-		this.emitDataChange(prevSnapshot, newData, changedFields);
+		this.writeData(
+			prevSnapshot,
+			newData,
+			this.diffChangedFields(prevSnapshot, newData),
+		);
 	}
 
 	/**
@@ -905,17 +1017,7 @@ export class WizardMachine<T extends WizardData> {
 		if (Object.is(prev[field], value)) {
 			return; // no-op: identical value
 		}
-		const prevSnapshot = { ...prev };
-		const nextData = { ...prev, [field]: value };
-		const newStatuses = this.recalculateSkippedStatuses();
-		this.markDataChanged([field]);
-		this.state = {
-			...this.state,
-			data: nextData,
-			stepStatuses: newStatuses,
-		};
-		this.notifyStateChange();
-		this.emitDataChange(prevSnapshot, nextData, [field]);
+		this.writeData({ ...prev }, { ...prev, [field]: value }, [field]);
 	}
 
 	/**
@@ -926,7 +1028,6 @@ export class WizardMachine<T extends WizardData> {
 			return;
 		}
 		const prevSnapshot = { ...this.state.data };
-		const newStatuses = this.recalculateSkippedStatuses();
 		// FIX M-d: clone the caller's input (matching the constructor/reset/
 		// serialize contract) so a later external mutation of `data` cannot
 		// silently mutate `state.data` while bypassing notifyStateChange.
@@ -935,15 +1036,37 @@ export class WizardMachine<T extends WizardData> {
 		// committed as a shallow copy so the committed data always gets a new
 		// reference (see updateData).
 		const cloned = this.cloneData(data);
-		const changedFields = this.diffChangedFields(prevSnapshot, cloned);
+		this.writeData(
+			prevSnapshot,
+			cloned,
+			this.diffChangedFields(prevSnapshot, cloned),
+		);
+	}
+
+	/**
+	 * The one place where the wizard data is written (`updateField`,
+	 * `updateData`, `setData`, and the patch an `onSubmit` returned): records
+	 * the change for the operations in flight, commits `next`, announces the
+	 * state and then tells the data subscribers.
+	 *
+	 * The state listener is user code, and so is every data subscriber: one
+	 * of them that ends the session (reset / restore / cancel / destroy) is
+	 * the last one that hears of this write. A change of the data of a
+	 * session that is over is not delivered into the one that follows.
+	 */
+	private writeData(prev: T, next: T, changedFields: (keyof T)[]): void {
+		const gen = this.generation;
 		this.markDataChanged(changedFields);
 		this.state = {
 			...this.state,
-			data: cloned,
-			stepStatuses: newStatuses,
+			data: next,
+			stepStatuses: this.recalculateSkippedStatuses(),
 		};
 		this.notifyStateChange();
-		this.emitDataChange(prevSnapshot, cloned, changedFields);
+		if (this.generation !== gen) {
+			return;
+		}
+		this.emitDataChange(prev, next, changedFields, gen);
 	}
 
 	/**
@@ -952,11 +1075,18 @@ export class WizardMachine<T extends WizardData> {
 	 * setData — NOT on reset(), restore(), or navigation. Returns an unsubscribe
 	 * function. A throwing callback is isolated: it is routed to onError (phase
 	 * "data") and does not prevent other watchers/plugins or corrupt the update.
+	 *
+	 * `destroy()` drops every watcher. On a destroyed machine nothing is
+	 * registered (the callback is not kept) and the returned function does
+	 * nothing.
 	 */
 	watchField<K extends keyof T>(
 		field: K,
 		callback: (newValue: T[K], oldValue: T[K]) => void,
 	): () => void {
+		if (this.isDestroyed) {
+			return () => {};
+		}
 		let set = this.fieldWatchers.get(field);
 		if (!set) {
 			set = new Set();
@@ -1003,17 +1133,28 @@ export class WizardMachine<T extends WizardData> {
 	 * kinds are ISOLATED: a throw is routed to onError (phase "data") and never
 	 * prevents the others or corrupts the update.
 	 * Order: (1) events.onDataChange, (2) field watchers, (3) plugin onDataChange.
+	 *
+	 * `gen` is the session the write was made in. Every recipient is user
+	 * code and may end it: the recipients after that one are not told.
 	 */
-	private emitDataChange(prev: T, next: T, changedFields: (keyof T)[]): void {
+	private emitDataChange(
+		prev: T,
+		next: T,
+		changedFields: (keyof T)[],
+		gen: number,
+	): void {
 		if (changedFields.length === 0) return;
+		const over = () => this.generation !== gen;
 
 		// (1) machine-level config callback — isolated for the new event.
 		if (this.events.onDataChange) {
 			try {
 				this.events.onDataChange(prev, next, changedFields);
 			} catch (err) {
+				if (over()) return;
 				this.handleError(err, "data");
 			}
+			if (over()) return;
 		}
 
 		// (2) field watchers — isolated per callback; snapshot the set so a
@@ -1025,8 +1166,10 @@ export class WizardMachine<T extends WizardData> {
 				try {
 					cb(next[field], prev[field]);
 				} catch (err) {
+					if (over()) return;
 					this.handleError(err, "data");
 				}
+				if (over()) return;
 			}
 		}
 
@@ -1036,6 +1179,7 @@ export class WizardMachine<T extends WizardData> {
 			prev as never,
 			next as never,
 			changedFields as never,
+			over,
 		);
 	}
 
@@ -1063,7 +1207,24 @@ export class WizardMachine<T extends WizardData> {
 	 *   call resolves `{ valid: false, errors: { general: "Validation error
 	 *   occurred" } }`, whatever its validator answers (a caller that goes on
 	 *   after `(await validate()).valid` must not go on with a wizard that was
-	 *   reset), nothing is written and nothing is reported.
+	 *   reset), nothing is written and nothing is reported. The same when a
+	 *   listener ends the session while the verdict is being announced (from
+	 *   `onValidation`, or from the `onStateChange` that carries it): the
+	 *   verdict was written, the wizard it was written to is gone, and the
+	 *   call resolves that result.
+	 *
+	 * **The one exception: the validation of a navigation or a `submit()`.**
+	 * "Latest" decides between the standalone `validate()` calls. The
+	 * validation that `goNext()` / `goTo()` / `submit()` runs for itself
+	 * writes its verdict whenever the data is still what it validated, also
+	 * when a `validate()` that was started after it has answered first: the
+	 * operation is about to act on that verdict, and a move that is refused
+	 * with nothing in `validationErrors` to say why would be worse than a
+	 * verdict that is one request older. So an older "invalid" of a `goNext()`
+	 * replaces a newer "valid" of a `validate()` about the same data (the
+	 * step is marked `"error"`, the call rejects). A `validate()` that is
+	 * still pending then, and was started last, writes when it answers. When
+	 * the data changed, the operation is dropped and writes nothing.
 	 *
 	 * The verdict follows the validation, not the data: an answer about a
 	 * value that was changed while the validator worked is written like any
@@ -1117,11 +1278,19 @@ export class WizardMachine<T extends WizardData> {
 	 *   what its validator was given. The operation holds the lock, so the
 	 *   step cannot have changed, and the verdict it is about to act on (move
 	 *   or refuse) is what the state must show, also when a `validate()`
-	 *   started after it. When the data changed, the caller drops the
-	 *   operation (`droppedAs`) and the state keeps what it had.
+	 *   started after it and answered first: the refusing operation owns the
+	 *   verdict that explains its refusal (the documented exception to "the
+	 *   latest validation writes", see `validate()`). When the data changed,
+	 *   the caller drops the operation (`droppedAs`) and the state keeps what
+	 *   it had.
 	 *
 	 * A validator that throws is reported here, once, in both cases (unless
 	 * superseded), and yields the failed verdict.
+	 *
+	 * Every call into user code on the way is a place where the session can
+	 * end: after the load, after the validator, after `onValidation`, after
+	 * the report of a listener that threw and after the state change, the run
+	 * looks again, and a superseded run returns the documented result.
 	 */
 	private async runValidation(op?: Operation): Promise<ValidationResult> {
 		const run = ++this.validationRun;
@@ -1156,6 +1325,11 @@ export class WizardMachine<T extends WizardData> {
 			if (prepared.status === "failed") {
 				// Reported by prepareSteps.
 				result = { valid: false, errors: { general: "Failed to load step" } };
+			}
+			// The helper checked before it returned; this run resumes a tick
+			// later. No validator is started for a session that is over.
+			if (superseded()) {
+				return validationUnavailable();
 			}
 		}
 
@@ -1224,10 +1398,24 @@ export class WizardMachine<T extends WizardData> {
 			this.events.onValidation?.(result);
 		} catch (error) {
 			// A listener that throws must not turn a verdict into a failure, nor
-			// keep the state change from being announced.
+			// keep the state change from being announced. (Not reported when
+			// the listener ended the session before it threw.)
+			if (superseded()) {
+				return validationUnavailable();
+			}
 			this.handleError(error, "validation");
 		}
+		// The listener, or the error listener that heard of its failure, may
+		// have reset, restored or destroyed the wizard: the verdict belongs to
+		// a session that is over. It is not announced into the one that
+		// follows, and the caller is told that there is none.
+		if (superseded()) {
+			return validationUnavailable();
+		}
 		this.notifyStateChange();
+		if (superseded()) {
+			return validationUnavailable();
+		}
 
 		return result;
 	}
@@ -1263,10 +1451,18 @@ export class WizardMachine<T extends WizardData> {
 		// "error" status. This write is non-navigational (pre-navigation) and
 		// therefore outside the veto invariant.
 		this.notifyStateChange();
+		// The listener that was shown the mark may have ended the session: the
+		// refusal is then reported to nobody.
+		if (this.isSuperseded(op)) {
+			return "superseded";
+		}
 		const err = new WizardValidationError(result.errors || {});
+		// The operation's own decision: whatever the report below leads to
+		// (a listener that writes the data), it is rethrown as it is.
+		op.refusal = err;
 		// Report the validation failure exactly once, with phase "validation"
 		// (unless the validator threw and that was reported). runOperation
-		// skips WizardValidationError so it is not reported again.
+		// does not report an operation's own refusal a second time.
 		if (!op.validation?.reported) {
 			this.handleError(err, "validation");
 		}
@@ -1313,26 +1509,28 @@ export class WizardMachine<T extends WizardData> {
 	 * current step (so bindings pick up the new `currentStep` definition); with
 	 * a status write, that write's single emission covers it.
 	 *
-	 * On a destroyed machine no validator runs and the call resolves a summary
-	 * that says so: `{ valid: false, steps: [], firstInvalidStepId: null,
-	 * invalidStepIds: [] }`.
+	 * **No summary.** On a destroyed machine no validator runs and the call
+	 * resolves a summary that says so: `{ valid: false, steps: [],
+	 * firstInvalidStepId: null, invalidStepIds: [] }`. A run that is in flight
+	 * when the session ends (`reset()`, `cancel()`, `restore()` or
+	 * `destroy()`, also from the listener that is shown the marks) resolves
+	 * the same and **stops**: it asks no further guard, starts no further
+	 * load, calls no further validator and writes no status. A caller that
+	 * goes on after `(await validateAll()).valid` must not go on with a
+	 * wizard that was reset, exactly as with `validate()`.
 	 */
 	async validateAll(options?: {
 		updateStatuses?: boolean;
 	}): Promise<ValidationSummary> {
 		if (this.isDestroyed) {
-			return {
-				valid: false,
-				steps: [],
-				firstInvalidStepId: null,
-				invalidStepIds: [],
-			};
+			return validationSummaryUnavailable();
 		}
 		this.checkAborted();
 		const { updateStatuses = false } = options ?? {};
-		// A reset()/cancel()/restore() or destroy() during any await below
-		// supersedes the optional status write (the summary is still returned).
+		// A reset()/cancel()/restore() or destroy() ends the run: it is asked
+		// after every call of user code below, before the next one.
 		const gen = this.generation;
+		const over = () => this.generation !== gen;
 
 		const steps: StepValidationSummary[] = [];
 		const invalidStepIds: StepId[] = [];
@@ -1358,7 +1556,15 @@ export class WizardMachine<T extends WizardData> {
 		if (hasUnloaded) {
 			enabledIds = new Set();
 			for (const [stepId, step] of entries) {
-				if (await evaluateGuard(step.enabled, this.state.data, this.context)) {
+				const enabled = await evaluateGuard(
+					step.enabled,
+					this.state.data,
+					this.context,
+				);
+				if (over()) {
+					return validationSummaryUnavailable();
+				}
+				if (enabled) {
 					enabledIds.add(stepId);
 				}
 			}
@@ -1369,6 +1575,9 @@ export class WizardMachine<T extends WizardData> {
 				const settled = await Promise.allSettled(
 					toLoad.map((id) => this.loadStep(id)),
 				);
+				if (over()) {
+					return validationSummaryUnavailable();
+				}
 				for (const [index, result] of settled.entries()) {
 					if (result.status === "rejected") {
 						loadErrors.set(toLoad[index], toErrorResult(result.reason));
@@ -1385,6 +1594,9 @@ export class WizardMachine<T extends WizardData> {
 			const enabled = enabledIds
 				? enabledIds.has(stepId)
 				: await evaluateGuard(step.enabled, this.state.data, this.context);
+			if (over()) {
+				return validationSummaryUnavailable();
+			}
 			if (!enabled) {
 				continue;
 			}
@@ -1400,6 +1612,9 @@ export class WizardMachine<T extends WizardData> {
 					// plugins — validateAll is fully isolated from the plugin system.
 					result = toErrorResult(error);
 				}
+				if (over()) {
+					return validationSummaryUnavailable();
+				}
 			}
 
 			steps.push({ stepId, valid: result.valid, errors: result.errors });
@@ -1413,14 +1628,11 @@ export class WizardMachine<T extends WizardData> {
 		// state write: every invalid step is marked, and a mark an earlier run
 		// put on a step that this run found valid, or did not validate because
 		// its guard says no, is taken off again.
-		const superseded = this.generation !== gen || this.isDestroyed;
-		const cleared =
-			updateStatuses && !superseded
-				? this.clearedErrorMarks(validatedIds, invalidStepIds)
-				: undefined;
+		const cleared = updateStatuses
+			? this.clearedErrorMarks(validatedIds, invalidStepIds)
+			: undefined;
 		if (
 			updateStatuses &&
-			!superseded &&
 			(invalidStepIds.length > 0 || cleared !== undefined)
 		) {
 			const nextStatuses = { ...this.state.stepStatuses, ...cleared };
@@ -1436,11 +1648,14 @@ export class WizardMachine<T extends WizardData> {
 			this.notifyStateChange(); // exactly one emit
 		} else if (
 			loadedCurrentStepId !== undefined &&
-			this.generation === gen &&
 			this.shouldNotifyBackgroundLoad(loadedCurrentStepId)
 		) {
 			// WIZ-013: the current step's definition was replaced by the load.
 			this.notifyStateChange();
+		}
+		// The listener that was shown the marks may have ended the session.
+		if (over()) {
+			return validationSummaryUnavailable();
 		}
 
 		return {
@@ -1500,12 +1715,16 @@ export class WizardMachine<T extends WizardData> {
 	 * resolves to `false` (unreported); the next call retries. Validating the
 	 * step counts as using it, so a pending initial-step entry is replayed.
 	 *
-	 * Resolves `false` on a destroyed machine, without validating.
+	 * Resolves `false` on a destroyed machine, without validating, and when
+	 * the session ends while it works (`reset()`, `cancel()`, `restore()`,
+	 * `destroy()`): the transition is then not asked.
 	 */
 	async canSubmit(): Promise<boolean> {
 		if (this.isDestroyed || this.state.isCompleted) {
 			return false;
 		}
+		const gen = this.generation;
+		const over = () => this.generation !== gen;
 		const currentStepId = this.state.currentStepId;
 		if (this.needsLoad(currentStepId)) {
 			try {
@@ -1513,12 +1732,18 @@ export class WizardMachine<T extends WizardData> {
 			} catch {
 				return false;
 			}
-			if (this.isDestroyed) {
+			if (over()) {
 				return false;
 			}
 		}
 		const validation = await this.validate();
-		const nextStep = await this.resolveNextStep();
+		if (over()) {
+			return false;
+		}
+		const nextStep = await this.resolveNextStep(over);
+		if (over()) {
+			return false;
+		}
 		return validation.valid && !nextStep;
 	}
 
@@ -1531,9 +1756,18 @@ export class WizardMachine<T extends WizardData> {
 	 * `snapshot.progress.isLastStep` finds out without waiting is kept per
 	 * step and data; this is not.) Rejects with what a transition or a guard
 	 * threw; nothing is reported through `onError`.
+	 *
+	 * The question is about one data object, the one the wizard holds when it
+	 * is asked: a `reset()` or a `restore()` meanwhile lets it finish (ask
+	 * again for the new session). On a destroyed machine it resolves `null`
+	 * without calling a transition or a guard, and a call that is in flight
+	 * when the machine is destroyed asks nothing further and resolves `null`.
 	 */
 	async getNextStepId(): Promise<StepId | null> {
-		return this.resolveNextStep();
+		if (this.isDestroyed) {
+			return null;
+		}
+		return this.resolveNextStep(this.destroyed);
 	}
 
 	/**
@@ -1544,13 +1778,19 @@ export class WizardMachine<T extends WizardData> {
 	 * `enabled` guard currently evaluates to true, or `null` when none of them is
 	 * enabled. Only when the history holds just the current step does it fall
 	 * back to resolving the step's `previous` transition.
+	 *
+	 * Resolves `null` on a destroyed machine, without calling a guard or a
+	 * transition (see {@link WizardMachine.getNextStepId}).
 	 */
 	async getPreviousStepId(): Promise<StepId | null> {
+		if (this.isDestroyed) {
+			return null;
+		}
 		if (this.stepHistory.length > 1) {
-			const target = await this.resolveHistoryPreviousTarget();
+			const target = await this.resolveHistoryPreviousTarget(this.destroyed);
 			return target ? target.stepId : null;
 		}
-		return this.resolvePreviousStep();
+		return this.resolvePreviousStep(this.destroyed);
 	}
 
 	/**
@@ -1571,10 +1811,24 @@ export class WizardMachine<T extends WizardData> {
 	 * **Data that changes while it works.** The submit is decided on the data
 	 * its validator was given. A change of the data (`updateField` /
 	 * `updateData` / `setData` that changes a field) after the validator was
-	 * called and before the wizard is completed drops the submit at its next
-	 * step, see {@link WizardMachine.goNext}: `onSubmit` and `onComplete` are
-	 * never handed data that was not validated, and a change during
-	 * `onComplete` leaves the wizard not completed. The promise resolves.
+	 * called and before `definition.onComplete` is called drops the submit at
+	 * its next step, see {@link WizardMachine.goNext}: `onSubmit` and
+	 * `onComplete` are never handed data that was not validated. The promise
+	 * resolves. What `onSubmit` returns as a patch is the operation's own
+	 * write and drops nothing (see `SubmitHandler`).
+	 *
+	 * **The completion boundary.** Calling `definition.onComplete` is the point
+	 * of no return. The payload it is handed is captured before the call (the
+	 * validated data, with the patch of `onSubmit`); every plugin's
+	 * `onComplete` and the `onComplete` event are handed that same payload.
+	 * Once the handler has answered, the wizard **is completed**, whatever
+	 * was written to the data while it worked: a completion is not taken back
+	 * for a keystroke, because the handler would then run a second time for
+	 * the next submit. Such a write stays in `snapshot.data` (the data is the
+	 * application's; the payload is the record of what was completed). A
+	 * handler that throws leaves the wizard open and is reported, also when
+	 * the data changed meanwhile. `reset()` / `restore()` / `cancel()` /
+	 * `destroy()` during the handler still supersede the completion.
 	 *
 	 * Errors other than a validation failure and a reported load failure are
 	 * reported with phase `"submit"`.
@@ -1616,18 +1870,20 @@ export class WizardMachine<T extends WizardData> {
 			const step = this.currentStep;
 			// Execute step's submit handler
 			if (step.onSubmit) {
-				await this.runLifecycleHook(step, "onSubmit", () => this.isDropped(op));
+				const returned = await this.runLifecycleHook(step, "onSubmit", () =>
+					this.isDropped(op),
+				);
 				// FIX F5: a reset()/cancel() during onSubmit supersedes this submit;
 				// a data change during it leaves nothing validated to go on with.
-				const dropped = this.droppedAs(op);
-				if (dropped) {
-					return dropped;
+				// Otherwise the patch it returned is applied and announced.
+				const stopped = this.settleSubmit(op, step.id, returned);
+				if (stopped) {
+					return stopped;
 				}
-				this.events.onSubmit?.(step.id, this.state.data);
 			}
 
 			// Check if this is the last step
-			const nextStepId = await this.resolveNextStep();
+			const nextStepId = await this.resolveNextStep(() => this.isDropped(op));
 			// FIX F5: the same after resolveNextStep, which may have awaited.
 			const dropped = this.droppedAs(op);
 			if (dropped) {
@@ -1653,8 +1909,10 @@ export class WizardMachine<T extends WizardData> {
 	 * the validator was given. When the data changes (an `updateField` /
 	 * `updateData` / `setData` that changes at least one top-level field, the
 	 * changes `onDataChange` reports) after the validator was called and
-	 * before the step has been left or the wizard completed, the move is
-	 * **dropped** at its next step:
+	 * before the step has been left (or, on the last step, before
+	 * `definition.onComplete` has been called), the move is **dropped** at its
+	 * next step, that is, when the code it is waiting for returns (a change
+	 * does not interrupt a hook, and the wizard is busy until then):
 	 *
 	 * - nothing further runs: no `onSubmit`, no further `beforeTransition`, no
 	 *   `onLeave`, no `onComplete`, and none of their events. No user code is
@@ -1664,19 +1922,40 @@ export class WizardMachine<T extends WizardData> {
 	 *   invalid one does not mark the step. An exception of the validator is
 	 *   still reported;
 	 * - the promise **resolves**, as for a move that a `reset()` superseded,
-	 *   and `onError` hears nothing. The wizard is free at once;
+	 *   and `onError` hears nothing;
 	 * - what had run by then has run (the validator, `onSubmit`, a plugin that
 	 *   said yes, `onLeave`), and runs again when the call is made again. The
 	 *   machine does not retry on its own.
 	 *
-	 * A write of the data from inside one of those hooks counts like any
-	 * other. A write made by an `onDataChange` listener in response to an
-	 * earlier write (a dependent field) happens inside that write, so it is
-	 * over before a validator that is called afterwards sees the data. Once
-	 * the step has been left (during the `onEnter` of the target) a change is
-	 * one of the new step and drops nothing. An application that does not want
-	 * a keystroke to cost the user the click disables its inputs while the
-	 * navigation is pending.
+	 * **Who may write.** The machine cannot tell a hook's write from the
+	 * user's typing, so before the step has been left a write counts whoever
+	 * made it: from the validator, a guard, a transition resolver, a
+	 * `beforeTransition` plugin, `onLeave`, or a listener of `onValidation`,
+	 * `onSubmit`, `onStepLeave` or `onStateChange`. Keep those free of
+	 * writes. The one hook that may change the data of the move it belongs to
+	 * is `onSubmit`, **by returning a patch** (see `SubmitHandler`): the
+	 * machine applies it as the operation's own write, after it has made sure
+	 * that the data is still what was validated, and resolves the transition
+	 * against the result. A field that an `onDataChange` listener or a field
+	 * watcher derives synchronously, from that patch or from any earlier
+	 * write, happens inside the write it responds to and drops nothing either.
+	 *
+	 * Once the step has been left (during the `onEnter` of the target) a
+	 * change is one of the new step and drops nothing: the move was made, and
+	 * an `onEnter` that fails then is reported whatever was typed meanwhile.
+	 * An application that does not want a keystroke to cost the user the
+	 * click disables its inputs while the navigation is pending.
+	 *
+	 * **A request that fails after the data changed** (a rejected `onSubmit`
+	 * or `onLeave`, a plugin or a resolver that throws, a lazy target that
+	 * fails to load) belongs to a move that is dropped anyway: the promise
+	 * resolves and `onError` hears nothing, as for an invalid verdict about
+	 * data that is gone.
+	 *
+	 * **A listener that ends the session** (`reset()`, `restore()`, `cancel()`
+	 * or `destroy()` from inside an event, a watcher or the synchronous part of
+	 * a hook) is obeyed at once: the move stops on the line after that call.
+	 * Nothing of it is committed, and no further event of it is delivered.
 	 */
 	async goNext(): Promise<void> {
 		await this.runOperation("navigation", async (op) => {
@@ -1718,21 +1997,23 @@ export class WizardMachine<T extends WizardData> {
 			// finding.
 			const currentStep = this.currentStep;
 			if (currentStep.onSubmit) {
-				await this.runLifecycleHook(currentStep, "onSubmit", () =>
-					this.isDropped(op),
+				const returned = await this.runLifecycleHook(
+					currentStep,
+					"onSubmit",
+					() => this.isDropped(op),
 				);
 				// FIX 2: a reset()/cancel() during onSubmit supersedes this
 				// transition; a data change during it leaves nothing validated to
-				// go on with.
-				const dropped = this.droppedAs(op);
-				if (dropped) {
-					return dropped;
+				// go on with. Otherwise the patch it returned is applied and
+				// announced.
+				const stopped = this.settleSubmit(op, currentStep.id, returned);
+				if (stopped) {
+					return stopped;
 				}
-				this.events.onSubmit?.(currentStep.id, this.state.data);
 			}
 
 			// Resolve next step
-			const nextStepId = await this.resolveNextStep();
+			const nextStepId = await this.resolveNextStep(() => this.isDropped(op));
 			// FIX 2: the same after resolveNextStep, which may have awaited: the
 			// resolver decided on data the wizard no longer holds.
 			const dropped = this.droppedAs(op);
@@ -1766,7 +2047,9 @@ export class WizardMachine<T extends WizardData> {
 			if (this.stepHistory.length > 1) {
 				// Compute the target without mutating the stack. navigateToStep pops
 				// only after beforeTransition passes.
-				const target = await this.resolveHistoryPreviousTarget();
+				const target = await this.resolveHistoryPreviousTarget(() =>
+					this.isSuperseded(op),
+				);
 				// A reset()/cancel()/restore() during guard evaluation supersedes this.
 				if (this.isSuperseded(op)) {
 					return "superseded";
@@ -1804,7 +2087,9 @@ export class WizardMachine<T extends WizardData> {
 			// veto (see the veto-safety invariant), so no invariant is violated.
 			// The alternative — popping — has no correct target when history has
 			// only one entry, so the push-based behavior is intentionally kept.
-			const previousStepId = await this.resolvePreviousStep();
+			const previousStepId = await this.resolvePreviousStep(() =>
+				this.isSuperseded(op),
+			);
 			// A reset()/cancel()/restore() during the resolver supersedes this.
 			if (this.isSuperseded(op)) {
 				return "superseded";
@@ -1984,9 +2269,14 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Checks if a specific step can be navigated to
+	 * Checks if a specific step can be navigated to: asks its `enabled` guard
+	 * about the current data. Resolves `false` for an unknown step, and on a
+	 * destroyed machine without asking the guard.
 	 */
 	async canNavigateToStep(stepId: StepId): Promise<boolean> {
+		if (this.isDestroyed) {
+			return false;
+		}
 		const step = this.definition.steps[stepId];
 		if (!step) {
 			return false;
@@ -1996,17 +2286,27 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Gets all available steps
+	 * Gets all available steps: the steps whose `enabled` guard says yes,
+	 * every guard asked about the one data object the wizard holds when the
+	 * call is made (a write or a `reset()` meanwhile does not mix two data
+	 * objects into one answer; ask again for the new data).
+	 *
+	 * Resolves `[]` on a destroyed machine without asking a guard, and a call
+	 * that is in flight when the machine is destroyed asks no further guard
+	 * and resolves `[]`.
 	 */
 	async getAvailableSteps(): Promise<StepId[]> {
+		if (this.isDestroyed) {
+			return [];
+		}
 		const available: StepId[] = [];
+		const data = this.state.data;
 
 		for (const [stepId, step] of Object.entries(this.definition.steps)) {
-			const isEnabled = await evaluateGuard(
-				step.enabled,
-				this.state.data,
-				this.context,
-			);
+			const isEnabled = await evaluateGuard(step.enabled, data, this.context);
+			if (this.isDestroyed) {
+				return [];
+			}
 			if (isEnabled) {
 				available.push(stepId);
 			}
@@ -2049,9 +2349,16 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * Resolves the next step ID (with infinite loop protection)
+	 * Resolves the next step ID (with infinite loop protection), about the
+	 * data the wizard holds when the call is made.
+	 *
+	 * `shouldStop` is asked after every transition and guard on the way: once
+	 * it says yes, no further user code is called and the result is `null`.
+	 * The caller checks the same thing before it uses the result.
 	 */
-	private async resolveNextStep(): Promise<StepId | null> {
+	private async resolveNextStep(
+		shouldStop?: () => boolean,
+	): Promise<StepId | null> {
 		return resolveStepInDirection(
 			this.currentStep,
 			this.definition.steps,
@@ -2061,14 +2368,18 @@ export class WizardMachine<T extends WizardData> {
 				direction: "next",
 				getTransition: (step) => step.next,
 				getNextTransition: (step) => step.next,
+				shouldStop,
 			},
 		);
 	}
 
 	/**
-	 * Resolves the previous step ID (with infinite loop protection)
+	 * Resolves the previous step ID (with infinite loop protection). See
+	 * `resolveNextStep` for `shouldStop`.
 	 */
-	private async resolvePreviousStep(): Promise<StepId | null> {
+	private async resolvePreviousStep(
+		shouldStop?: () => boolean,
+	): Promise<StepId | null> {
 		return resolveStepInDirection(
 			this.currentStep,
 			this.definition.steps,
@@ -2078,6 +2389,7 @@ export class WizardMachine<T extends WizardData> {
 				direction: "previous",
 				getTransition: (step) => step.previous,
 				getNextTransition: (step) => step.previous,
+				shouldStop,
 			},
 		);
 	}
@@ -2090,13 +2402,21 @@ export class WizardMachine<T extends WizardData> {
 	 * entries must be popped to land on it. Returns `null` when no earlier entry
 	 * is enabled (or the history holds only the current step). Does NOT mutate
 	 * the history.
+	 *
+	 * Every guard is asked about the one data object the wizard holds when
+	 * the walk starts. `shouldStop` is asked after every guard: once it says
+	 * yes no earlier entry is asked and the result is `null` (the caller
+	 * checks the same thing before it uses the result).
 	 */
-	private async resolveHistoryPreviousTarget(): Promise<{
+	private async resolveHistoryPreviousTarget(
+		shouldStop?: () => boolean,
+	): Promise<{
 		stepId: StepId;
 		pop: number;
 	} | null> {
 		// Snapshot so a concurrent history change cannot shift indices mid-walk.
 		const history = [...this.stepHistory];
+		const data = this.state.data;
 		const lastIndex = history.length - 1;
 		for (let i = lastIndex - 1; i >= 0; i--) {
 			const stepId = history[i];
@@ -2104,11 +2424,10 @@ export class WizardMachine<T extends WizardData> {
 			if (!step) {
 				continue;
 			}
-			const isEnabled = await evaluateGuard(
-				step.enabled,
-				this.state.data,
-				this.context,
-			);
+			const isEnabled = await evaluateGuard(step.enabled, data, this.context);
+			if (shouldStop?.()) {
+				return null;
+			}
 			if (isEnabled) {
 				return { stepId, pop: lastIndex - i };
 			}
@@ -2126,6 +2445,23 @@ export class WizardMachine<T extends WizardData> {
 	 * state was already committed before `onEnter`) and emits one `onStateChange`;
 	 * `onStepEnter` and `afterTransition` do not fire; the error is reported once
 	 * (phase `transition`).
+	 *
+	 * The method has two halves, divided by **the commit** (`op.committed =
+	 * "move"`, in one synchronous block with the history, the statuses of the
+	 * two steps, the current step and the visited list; no user code runs
+	 * inside it):
+	 *
+	 * - before it, every call into user code (a load, the plugins, `onLeave`,
+	 *   the `onStepLeave` event) is followed by `droppedAs(op)`: a session
+	 *   that ended or data that changed means that nothing is committed;
+	 * - after it, the move was made. Data that changes is the new step's and
+	 *   stops nothing; only the end of the session does (`isSuperseded(op)`,
+	 *   after `onEnter`, the `onStepEnter` event, the guards, the state change
+	 *   and each plugin's `afterTransition`).
+	 *
+	 * Whoever needs to undo a move (a failed `onEnter`) has the commit to go
+	 * by: the committed state may be taken back only while the operation
+	 * still owns it, that is, while `!isSuperseded(op)`.
 	 */
 	private async navigateToStep(
 		op: Operation,
@@ -2162,21 +2498,23 @@ export class WizardMachine<T extends WizardData> {
 		// replayed (opt-out) and its onLeave / onStepLeave are skipped below;
 		// the commit drops the pending marker.
 		if (!skipLifecycle) {
+			// "Stale" here is "dropped": a load that fails after the data
+			// changed is not reported, it belongs to a move that is not made.
 			const prep = this.prepareSteps(
 				[stepId],
 				this.isLeavingUnenteredInitialStep() ? [] : [this.state.currentStepId],
-				() => this.isSuperseded(op),
+				() => this.isDropped(op),
 				false,
 			);
 			if (isPromiseLike(prep)) {
 				const prepared = await prep;
 				if (prepared.status === "stale") {
-					return "superseded";
+					return this.droppedAs(op) ?? "superseded";
 				}
 				if (prepared.status === "failed") {
 					throw prepared.error;
 				}
-				// The data may have changed while the chunk was on its way.
+				// The report of an optional load that failed is user code.
 				const dropped = this.droppedAs(op);
 				if (dropped) {
 					return dropped;
@@ -2204,19 +2542,18 @@ export class WizardMachine<T extends WizardData> {
 		const proceed = await this.pluginHost.dispatchBeforeTransition(event, () =>
 			this.isDropped(op),
 		);
-		// A plugin may have awaited while reset()/cancel() interrupted.
-		if (this.isSuperseded(op)) {
-			return "superseded";
+		// A plugin may have awaited while reset()/cancel() interrupted, or
+		// while the data changed: `event.data` is what the plugins were asked
+		// about, and the wizard no longer holds it. Checked BEFORE the veto
+		// (see `OperationOutcome`): what a plugin said about data that is gone,
+		// or to a session that is over, does not count, also when it said no.
+		const droppedAfterPlugins = this.droppedAs(op);
+		if (droppedAfterPlugins) {
+			return droppedAfterPlugins;
 		}
 		if (!proceed) {
 			// Veto: silent cancel. No leave/enter, no state write, no afterTransition.
 			return "vetoed";
-		}
-		// ... or while the data changed: `event.data` is what the plugins were
-		// asked about, and the wizard no longer holds it.
-		const droppedAfterPlugins = this.droppedAs(op);
-		if (droppedAfterPlugins) {
-			return droppedAfterPlugins;
 		}
 
 		if (!skipLifecycle) {
@@ -2255,12 +2592,21 @@ export class WizardMachine<T extends WizardData> {
 					return dropped;
 				}
 				this.events.onStepLeave?.(fromStepId, this.state.data);
+				// The last call into user code before the commit, and a listener:
+				// it can reset, restore, cancel or destroy the wizard, or write
+				// its data, and returns straight into the lines below.
+				const droppedByListener = this.droppedAs(op);
+				if (droppedByListener) {
+					return droppedByListener;
+				}
 			}
 		}
 
 		// The commit: from here on the step has been left. The validation state
 		// is reset for the step the wizard arrives on, so a validation of the
 		// step it leaves that is still in flight is overtaken (`validationRun`).
+		// No user code runs between here and the state write below.
+		op.committed = "move";
 		this.validationRun++;
 
 		// Update history stack (commit AFTER the veto/stale checks above).
@@ -2335,6 +2681,10 @@ export class WizardMachine<T extends WizardData> {
 				return "superseded";
 			}
 			this.events.onStepEnter?.(stepId, this.state.data);
+			// ... and so does one from the listener of that event.
+			if (this.isSuperseded(op)) {
+				return "superseded";
+			}
 		}
 
 		// Recompute "skipped" for function `enabled` guards against the data the
@@ -2368,7 +2718,8 @@ export class WizardMachine<T extends WizardData> {
 		if (guardRefresh?.failure && !this.isSuperseded(op)) {
 			this.handleError(guardRefresh.failure.error, "transition");
 		}
-		// The move was committed and announced before afterTransition ran.
+		// The move was committed and announced before afterTransition ran. (A
+		// session that ended since then makes it "superseded": `runOperation`.)
 		return "done";
 	}
 
@@ -2377,8 +2728,13 @@ export class WizardMachine<T extends WizardData> {
 	 * `evaluateGuard`; static booleans as they are) about the current data and
 	 * context. Writes nothing and never throws: a guard that throws or rejects
 	 * is one of the answers.
+	 *
+	 * The guards are called one after the other before any of them is waited
+	 * for. `isStale` is asked before each call: a guard that ends the session
+	 * is the last one called (the others are entered as "yes" in answers the
+	 * caller, who checks the same thing, throws away).
 	 */
-	private async askGuards(): Promise<GuardAnswers> {
+	private async askGuards(isStale?: () => boolean): Promise<GuardAnswers> {
 		const data = this.state.data;
 		const steps = this.definition.steps;
 		const stepIds = Object.keys(steps).filter(
@@ -2386,7 +2742,9 @@ export class WizardMachine<T extends WizardData> {
 		);
 		const results = await Promise.allSettled(
 			stepIds.map((stepId) =>
-				evaluateGuard(steps[stepId].enabled, data, this.context),
+				isStale?.()
+					? true
+					: evaluateGuard(steps[stepId].enabled, data, this.context),
 			),
 		);
 		return { stepIds, results };
@@ -2452,7 +2810,7 @@ export class WizardMachine<T extends WizardData> {
 		isStale: () => boolean,
 	): Promise<GuardRefresh | undefined> {
 		const seq = ++this.guardRefreshSeq;
-		const answers = await this.askGuards();
+		const answers = await this.askGuards(isStale);
 		if (isStale() || seq !== this.guardRefreshSeq) {
 			return undefined;
 		}
@@ -2514,8 +2872,10 @@ export class WizardMachine<T extends WizardData> {
 			canGoBack: false,
 			stepStatuses: statuses,
 		};
+		const gen = this.generation;
 		this.notifyStateChange();
-		if (this.hasFunctionGuards) {
+		// Not for a session the listener of that state change has ended.
+		if (this.hasFunctionGuards && this.generation === gen) {
 			void this.refreshGuardsInPlace();
 		}
 	}
@@ -2537,7 +2897,7 @@ export class WizardMachine<T extends WizardData> {
 		if (refresh.written) {
 			this.notifyStateChange();
 		}
-		if (refresh.failure) {
+		if (refresh.failure && this.generation === gen) {
 			this.handleError(refresh.failure.error, "transition");
 		}
 	}
@@ -2565,6 +2925,12 @@ export class WizardMachine<T extends WizardData> {
 	 * its remaining handler nor resets a second time, so what is entered after
 	 * this `reset()` stays.
 	 *
+	 * A listener of this reset that ends the session it began (`reset()`,
+	 * `restore()` or `destroy()` from its `onStateChange`, from `onReset` or
+	 * from a plugin's `onReset`) takes over: nothing more of this reset is
+	 * announced, and the first step is entered by the session that replaced
+	 * it, once. A listener that only starts a navigation does not end it.
+	 *
 	 * Does nothing on a destroyed machine.
 	 *
 	 * @param data Optional override that replaces the stored initial-data
@@ -2577,6 +2943,9 @@ export class WizardMachine<T extends WizardData> {
 		// FIX 2: supersede any in-flight operation so its resuming awaits become
 		// no-ops and cannot corrupt the freshly-reset state, and drop its lock.
 		this.supersedeOperations();
+		// The session this reset begins. Each announcement below is user code.
+		const gen = this.generation;
+		const over = () => this.generation !== gen;
 
 		if (data !== undefined) {
 			this.initialData = this.cloneData(data);
@@ -2599,10 +2968,19 @@ export class WizardMachine<T extends WizardData> {
 		};
 
 		this.notifyStateChange();
+		if (over()) {
+			return;
+		}
 		this.events.onReset?.();
+		if (over()) {
+			return;
+		}
 		// WIZ-007: dispatch plugin onReset (isolated). Fires for reset() and, via
 		// cancel()'s implicit reset(), for cancel() too. Do NOT dispatch in cancel().
-		void this.pluginHost.dispatchReset();
+		void this.pluginHost.dispatchReset(over);
+		if (over()) {
+			return;
+		}
 		this.debug(`Wizard reset to initial step: ${initialStepId}`);
 
 		// Re-fire onEnter for the initial step (fire-and-forget, mirrors constructor).
@@ -2626,6 +3004,15 @@ export class WizardMachine<T extends WizardData> {
 	 *   and `validate()` still runs; both are discarded by the reset;
 	 * - a second `cancel()` while one is pending **joins** it: it returns the
 	 *   same promise and no handler runs twice;
+	 * - a `cancel()` that a cancel handler makes **while it is being called**
+	 *   (before its first `await`) is acknowledged and does nothing: it
+	 *   resolves at once. It cannot join, because the promise it would be
+	 *   handed is the one that waits for this very handler, so `onCancel: ()
+	 *   => machine.cancel()` would never end. The machine can recognise that
+	 *   only while the handler is on the stack: a handler that awaits
+	 *   something first and then awaits `machine.cancel()` joins its own
+	 *   cancel and waits for itself. Do not call `cancel()` from a cancel
+	 *   handler after an `await`;
 	 * - a `reset()` or a `restore()` while it is pending **supersedes** it: the
 	 *   remaining handler is not called, the cancel does not reset again (what
 	 *   is entered after the reset stays), a handler that fails later is not
@@ -2642,7 +3029,9 @@ export class WizardMachine<T extends WizardData> {
 		}
 		const pending = this.activeOperation;
 		if (pending?.kind === "cancel") {
-			return (pending as CancelOperation).promise;
+			const cancelling = pending as CancelOperation;
+			// Its own handler is calling: there is nothing to join but itself.
+			return cancelling.inHandler ? Promise.resolve() : cancelling.promise;
 		}
 
 		// FIX 2: supersede any in-flight operation immediately, before awaiting
@@ -2661,6 +3050,7 @@ export class WizardMachine<T extends WizardData> {
 			promise: new Promise<void>((resolve, reject) => {
 				settle = { resolve, reject };
 			}),
+			inHandler: false,
 		};
 		this.activeOperation = op;
 		this.runCancel(op).then(settle.resolve, settle.reject);
@@ -2669,13 +3059,24 @@ export class WizardMachine<T extends WizardData> {
 
 	private async runCancel(op: CancelOperation): Promise<void> {
 		let failure: { error: unknown } | undefined;
+		// `inHandler` is on for the call itself, not for what it returns: see
+		// `cancel()`.
+		const call = (handler: () => void | Promise<void>) => {
+			op.inHandler = true;
+			try {
+				return handler();
+			} finally {
+				op.inHandler = false;
+			}
+		};
 		try {
-			if (this.definition.onCancel) {
-				await this.definition.onCancel(this.state.data, this.context);
+			const definitionCancel = this.definition.onCancel;
+			if (definitionCancel) {
+				await call(() => definitionCancel(this.state.data, this.context));
 			}
 			const eventCancel = this.events.onCancel;
 			if (eventCancel && !this.isSuperseded(op)) {
-				await eventCancel(this.state.data);
+				await call(() => eventCancel(this.state.data));
 			}
 		} catch (error) {
 			failure = { error };
@@ -2695,8 +3096,13 @@ export class WizardMachine<T extends WizardData> {
 		this.reset();
 		this.debug("Wizard cancelled");
 
-		// FIX 1: surface any handler error after the reset has run.
+		// FIX 1: surface any handler error after the reset has run. Not when a
+		// listener of that reset destroyed the machine: a destroyed machine
+		// reports nothing, and what was in flight resolves.
 		if (failure) {
+			if (this.isDestroyed) {
+				return;
+			}
 			this.handleError(failure.error, "lifecycle");
 			throw failure.error;
 		}
@@ -2712,31 +3118,47 @@ export class WizardMachine<T extends WizardData> {
 	 * between that handler and the commit, and a change of the data while the
 	 * guards answer drops the operation before the handler has run.
 	 *
-	 * `definition.onComplete` runs next (it observes `isCompleted === false`);
-	 * `isCompleted` is committed only after it resolves. A throw propagates with
-	 * `isCompleted` still false and the statuses untouched (the caller reports
-	 * it), so the user can retry `submit()` / `goNext()`. A
-	 * reset()/cancel()/restore() or a destroy() during an awaited guard or the
-	 * awaited hook supersedes the completion, and a change of the data during
-	 * either makes the operation outdated (`droppedAs`): either way no state
-	 * write, no `onComplete` event and no plugin `onComplete`, so neither is
-	 * handed data that this operation did not validate.
+	 * **The boundary.** Then the operation is committed (`op.committed =
+	 * "completion"`): the data it validated (with the patch of its `onSubmit`)
+	 * is captured as the **payload**, a shallow copy, so that an updater that
+	 * changes the data in place cannot reach it, and `definition.onComplete`
+	 * is called with it (it observes `isCompleted === false`). Up to here a
+	 * change of the data drops the operation like any other; from here on it
+	 * does not: the handler is where an application places the order, and a
+	 * completion that a keystroke could take back would leave the wizard open
+	 * with the order placed, to be placed again by the next submit.
 	 *
-	 * Once committed, the order is:
+	 * - the handler throws: the error propagates with `isCompleted` still
+	 *   false and the statuses untouched, and the caller reports it, whatever
+	 *   was typed meanwhile (`runOperation`). The user can retry;
+	 * - a reset()/cancel()/restore() or a destroy() while the handler works
+	 *   supersedes the completion: no state write, no `onComplete` event, no
+	 *   plugin `onComplete`;
+	 * - otherwise **the wizard is completed**. A write that was made to the
+	 *   data while the handler worked stays in `state.data`: the data is the
+	 *   application's, it can be written on a completed wizard as well, and
+	 *   the machine does not take a write back (that would be a write of its
+	 *   own, with its own `onDataChange`). What was completed is the payload.
+	 *
+	 * Once the handler has answered, the order is:
 	 * 1. ONE state write: `isCompleted: true`, the current (final) step marked
 	 *    "completed", and the answers of the guards (a step whose guard says no
 	 *    is "skipped", a "skipped" step whose guard says yes is "pristine");
 	 * 2. `notifyStateChange()`. `progress.percentage` is 100 from here on,
 	 *    whatever the statuses say (see `computeProgress`);
-	 * 3. every plugin's `onComplete`, invoked synchronously in registration
-	 *    order (async plugin work is not awaited);
-	 * 4. `events.onComplete`;
+	 * 3. every plugin's `onComplete`, with the payload, invoked synchronously
+	 *    in registration order (async plugin work is not awaited);
+	 * 4. `events.onComplete`, with the payload;
 	 * 5. a guard that threw or rejected is reported (phase "transition"). It
 	 *    never fails the completion and leaves its step's status as it was.
 	 * Plugins therefore learn about completion before user code can tear the
-	 * wizard down (e.g. an app that unmounts / `destroy()`s inside
-	 * `events.onComplete`), so analytics never reports a completed wizard as a
-	 * drop-off.
+	 * wizard down from `events.onComplete` (e.g. an app that unmounts /
+	 * `destroy()`s there), so analytics never reports a completed wizard as a
+	 * drop-off. Each of 2 to 4 is a call into user code, and the session is
+	 * checked after each: a listener that resets or destroys in the state
+	 * change that announces the completion is the last one told of it, and
+	 * the events of a completion are never delivered into the session that
+	 * follows. End the session from `events.onComplete`, the last recipient.
 	 */
 	private async complete(op: Operation): Promise<OperationOutcome> {
 		if (this.state.isCompleted) {
@@ -2745,22 +3167,22 @@ export class WizardMachine<T extends WizardData> {
 
 		let guardAnswers: GuardAnswers | undefined;
 		if (this.hasFunctionGuards) {
-			guardAnswers = await this.askGuards();
+			guardAnswers = await this.askGuards(() => this.isDropped(op));
 			const dropped = this.droppedAs(op);
 			if (dropped) {
 				return dropped;
 			}
 		}
 
+		// The boundary: what this operation validated is what is completed.
+		const payload = { ...this.state.data };
+		op.committed = "completion";
 		if (this.definition.onComplete) {
-			await this.definition.onComplete(this.state.data, this.context);
+			await this.definition.onComplete(payload, this.context);
 		}
-		// Superseded, or the data changed while the handler worked: the
-		// completion is not committed, and no plugin and no `onComplete` event
-		// is handed data that this operation did not validate.
-		const dropped = this.droppedAs(op);
-		if (dropped) {
-			return dropped;
+		// Only the end of the session takes the completion back now.
+		if (this.isSuperseded(op)) {
+			return "superseded";
 		}
 
 		let stepStatuses = this.state.stepStatuses;
@@ -2783,12 +3205,20 @@ export class WizardMachine<T extends WizardData> {
 		};
 		this.debug("Wizard completed");
 		this.notifyStateChange();
+		if (this.isSuperseded(op)) {
+			return "superseded";
+		}
 
 		// WIZ-007: plugin onComplete (isolated) is invoked synchronously for every
 		// plugin BEFORE events.onComplete, so a teardown inside events.onComplete
 		// (destroy() → destroyAll) cannot pre-empt it.
-		void this.pluginHost.dispatchComplete(this.state.data as never);
-		this.events.onComplete?.(this.state.data);
+		void this.pluginHost.dispatchComplete(payload as never, () =>
+			this.isSuperseded(op),
+		);
+		if (this.isSuperseded(op)) {
+			return "superseded";
+		}
+		this.events.onComplete?.(payload);
 		// Not after a teardown or a reset inside `onComplete`: the report would
 		// be made against a session that is over.
 		if (guardFailure && !this.isSuperseded(op)) {
@@ -2848,24 +3278,99 @@ export class WizardMachine<T extends WizardData> {
 	 * - `"outdated"`: it validated, and the data has changed since its
 	 *   validator was called. What it would do next (`onSubmit`, a plugin's
 	 *   `beforeTransition`, `onLeave`, leaving the step, `onComplete`,
-	 *   completing the wizard) would be done with data nobody validated.
+	 *   calling the completion handler) would be done with data nobody
+	 *   validated.
 	 *
-	 * An operation asks this after every `await` up to the point where it has
-	 * left the step or completed the wizard, and returns the answer as its
-	 * outcome. An operation that validates nothing (`goPrevious`, `goBack`,
-	 * `goTo` with `skipValidation`) is never outdated.
+	 * An operation asks this after every `await` **and after every other
+	 * call into user code** (an event, a plugin), and returns the answer as
+	 * its outcome. The order of the two checks is the precedence of the
+	 * outcomes: superseded first.
+	 *
+	 * `"outdated"` exists only up to the commit (`op.committed`): once the
+	 * step has been left, or the payload was handed to the completion
+	 * handler, a change of the data is no reason to stop, and this is
+	 * `isSuperseded(op)`. An operation that validates nothing (`goPrevious`,
+	 * `goBack`, `goTo` with `skipValidation`) is never outdated.
 	 */
 	private droppedAs(op: Operation): "superseded" | "outdated" | undefined {
 		if (this.isSuperseded(op)) {
 			return "superseded";
 		}
 		if (
+			op.committed === undefined &&
 			op.validation !== undefined &&
 			op.validation.dataRevision !== this.dataRevision
 		) {
 			return "outdated";
 		}
 		return undefined;
+	}
+
+	/**
+	 * What an operation does when the `onSubmit` of its step has answered
+	 * (`returned` is what the hook resolved):
+	 *
+	 * 1. superseded, or the data changed while the hook worked: the operation
+	 *    is over, and a patch the hook returned is **not** applied;
+	 * 2. a patch (`asDataPatch`) is applied as the operation's own write
+	 *    (`applyOperationPatch`);
+	 * 3. the `onSubmit` event is fired, with the data as it is then;
+	 * 4. each of the two is user code: the operation looks again after it.
+	 *
+	 * Returns the outcome when the operation is over, `undefined` to go on.
+	 */
+	private settleSubmit(
+		op: Operation,
+		stepId: StepId,
+		returned: unknown,
+	): OperationOutcome | undefined {
+		const dropped = this.droppedAs(op);
+		if (dropped) {
+			return dropped;
+		}
+		const patch = asDataPatch<T>(returned);
+		if (patch) {
+			this.applyOperationPatch(op, patch);
+			const droppedByPatch = this.droppedAs(op);
+			if (droppedByPatch) {
+				return droppedByPatch;
+			}
+		}
+		this.events.onSubmit?.(stepId, this.state.data);
+		return this.droppedAs(op);
+	}
+
+	/**
+	 * Writes the patch an `onSubmit` returned, as a write **of the
+	 * operation**: announced like any other (`writeData`: `onStateChange`,
+	 * `onDataChange`, the field watchers, the plugins), and then the data
+	 * revision the operation is decided on is moved to the result, so that
+	 * this write does not make it outdated. What the listeners of the
+	 * announcement wrote synchronously in response (a dependent field) is
+	 * inside that window and belongs to it; a write that comes later does
+	 * not.
+	 *
+	 * The patched data is not validated again. The validator of the step
+	 * judged what the user entered, before the request was sent; the patch is
+	 * what the request produced, and a verdict against it could only refuse a
+	 * move whose side effect has already happened (and repeat that side
+	 * effect on the retry). The steps that follow validate what they use.
+	 *
+	 * A patch that changes no field is no write.
+	 */
+	private applyOperationPatch(op: Operation, patch: Partial<T>): void {
+		const prev = this.state.data;
+		const next = { ...prev, ...patch };
+		const changedFields = (Object.keys(patch) as (keyof T)[]).filter(
+			(key) => !Object.is(prev[key], next[key]),
+		);
+		if (changedFields.length === 0) {
+			return;
+		}
+		this.writeData({ ...prev }, next, changedFields);
+		if (op.validation && !this.isSuperseded(op)) {
+			op.validation.dataRevision = this.dataRevision;
+		}
 	}
 
 	/** `droppedAs(op)` as a yes or no, for the code that only has to stop. */
@@ -2897,8 +3402,9 @@ export class WizardMachine<T extends WizardData> {
 
 	/**
 	 * WIZ-013: starts or joins the load of one step. A success is cached for
-	 * the machine's lifetime (it survives reset/cancel/restore); a failure is
-	 * evicted so the next request retries. Never touches state.
+	 * the machine's lifetime (it survives reset/cancel/restore; one that
+	 * arrives after destroy() is not installed); a failure is evicted so the
+	 * next request retries. Never touches state.
 	 */
 	private loadStep(stepId: StepId): Promise<WizardStepDefinition<T>> {
 		const loaded = this.loadedSteps.get(stepId);
@@ -2913,7 +3419,12 @@ export class WizardMachine<T extends WizardData> {
 			stepId,
 			this.definition.steps[stepId],
 		).then((merged) => {
-			this.loadedSteps.set(stepId, merged);
+			// A destroyed machine keeps the state it was destroyed in: the
+			// implementation is not installed, so `currentStep` stays the
+			// object it was. (Across a reset it is kept: the chunk is there.)
+			if (!this.isDestroyed) {
+				this.loadedSteps.set(stepId, merged);
+			}
 			return merged;
 		});
 		this.stepLoads.set(stepId, pending);
@@ -3096,6 +3607,11 @@ export class WizardMachine<T extends WizardData> {
 						? result.reason
 						: new WizardStepLoadError(stepId, { cause: result.reason });
 				this.reportLoadError(error);
+				// The report is user code: a session it ended hears of no
+				// further failure.
+				if (isStale()) {
+					return { status: "stale" };
+				}
 				if (required.has(stepId)) {
 					failure ??= error;
 				}
@@ -3236,6 +3752,10 @@ export class WizardMachine<T extends WizardData> {
 	 * part: when `isStale()` is true after a part, the remaining part does not
 	 * run (the caller's own staleness check then stops the operation). A throw
 	 * from any part propagates unchanged.
+	 *
+	 * Returns what the hook returned. Only the caller of `onSubmit` looks at
+	 * it (`settleSubmit`): the patches the parts of a composed `onSubmit`
+	 * returned come back as one, the fields of the loaded part last.
 	 */
 	private runLifecycleHook(
 		step: WizardStepDefinition<T>,
@@ -3253,14 +3773,19 @@ export class WizardMachine<T extends WizardData> {
 	private async runComposedHookParts(
 		parts: readonly LifecycleFn<T>[],
 		isStale: () => boolean,
-	): Promise<void> {
+	): Promise<Partial<T> | undefined> {
 		const data = this.state.data;
+		let patch: Partial<T> | undefined;
 		for (const [index, part] of parts.entries()) {
 			if (index > 0 && isStale()) {
-				return;
+				return undefined;
 			}
-			await part(data, this.context);
+			patch = mergeDataPatches(
+				patch,
+				asDataPatch<T>(await part(data, this.context)),
+			);
 		}
+		return patch;
 	}
 
 	/**
@@ -3559,6 +4084,13 @@ export class WizardMachine<T extends WizardData> {
 		if (known && known.stepId === stepId && known.data === data) {
 			return known.resolution;
 		}
+		// A destroyed machine calls no code of the application. What it found
+		// out before stays (above); what it never asked it does not know.
+		if (this.isDestroyed) {
+			const resolution: SyncResolution = { kind: "unknown" };
+			this.forwardPeek = { stepId, data, resolution };
+			return resolution;
+		}
 
 		let reported = false;
 		const report = (error: unknown): void => {
@@ -3580,6 +4112,7 @@ export class WizardMachine<T extends WizardData> {
 		// way, from a task of its own: the promise this method derives with
 		// `then()` always fulfils, whatever `onError` does.
 		const later = (error: unknown): void => queueMicrotask(() => report(error));
+		const gen = this.generation;
 		const resolution = this.resolveNextStepSync(this.currentStep, data, {
 			threw: later,
 			pending: (promise) => {
@@ -3591,7 +4124,11 @@ export class WizardMachine<T extends WizardData> {
 				}
 			},
 		});
-		this.forwardPeek = { stepId, data, resolution };
+		// A transition or a guard that ended the session while it was asked
+		// (it must not, but it is user code) answered for a state that is gone.
+		if (this.generation === gen) {
+			this.forwardPeek = { stepId, data, resolution };
+		}
 		return resolution;
 	}
 
@@ -3608,7 +4145,9 @@ export class WizardMachine<T extends WizardData> {
 	 * callback that threw is handed to `found.threw`, and a promise that a
 	 * callback returned, which this resolution cannot wait for, to
 	 * `found.pending`; the resolution stops at the first of either, so it
-	 * hands over at most one.
+	 * hands over at most one. It also stops, with `unknown`, when a callback
+	 * ended the session: no further callback is asked about a state that is
+	 * gone.
 	 */
 	private resolveNextStepSync(
 		currentStep: WizardStepDefinition<T>,
@@ -3619,6 +4158,8 @@ export class WizardMachine<T extends WizardData> {
 		},
 	): SyncResolution {
 		const ctx = this.context;
+		const gen = this.generation;
+		const over = () => this.generation !== gen;
 		const isPromise = (v: unknown): v is PromiseLike<unknown> =>
 			typeof (v as { then?: unknown })?.then === "function";
 
@@ -3642,6 +4183,9 @@ export class WizardMachine<T extends WizardData> {
 						}
 						if (isPromise(canProceed)) {
 							found.pending(canProceed);
+							return { kind: "unknown" };
+						}
+						if (over()) {
 							return { kind: "unknown" };
 						}
 						if (canProceed) {
@@ -3699,6 +4243,9 @@ export class WizardMachine<T extends WizardData> {
 		let res = resolveTransitionSync(currentStep.next);
 
 		while (res.kind === "resolved") {
+			if (over()) {
+				return { kind: "unknown" };
+			}
 			const stepId = res.stepId;
 			if (visited.has(stepId)) {
 				// Cycle: cannot determine the terminal state synchronously.
@@ -3713,6 +4260,9 @@ export class WizardMachine<T extends WizardData> {
 			}
 
 			const isEnabled = evaluateGuardSync(step.enabled);
+			if (over()) {
+				return { kind: "unknown" };
+			}
 			if (isEnabled === "unknown" || isEnabled) {
 				// Unknown (async) guard is optimistically treated as enabled so a
 				// step with an async guard does not spuriously flag isLastStep.
@@ -3772,15 +4322,22 @@ export class WizardMachine<T extends WizardData> {
 		stepId?: StepId,
 	): void {
 		const err = error instanceof Error ? error : new Error(String(error));
-		this.events.onError?.(err);
-		// WIZ-007: build the ErrorContext and dispatch to plugins (isolated; a
-		// throw inside a plugin's onError is swallowed by the host — no recursion).
+		// The context is that of the report: captured before the listener is
+		// called, which may reset, restore or destroy the wizard. The plugins
+		// of a session that ended there are not told of the error at all.
+		const gen = this.generation;
 		const ctx: ErrorContext<T> = {
 			stepId: stepId ?? this.state.currentStepId,
 			phase,
 			data: this.state.data as never,
 		};
-		void this.pluginHost.dispatchError(err, ctx);
+		this.events.onError?.(err);
+		if (this.generation !== gen) {
+			return;
+		}
+		// WIZ-007: dispatch to plugins (isolated; a throw inside a plugin's
+		// onError is swallowed by the host — no recursion).
+		void this.pluginHost.dispatchError(err, ctx, () => this.generation !== gen);
 	}
 
 	/**
@@ -3792,14 +4349,28 @@ export class WizardMachine<T extends WizardData> {
 	 * (`WizardNavigationError`, reason `"busy"`).
 	 *
 	 * `body` gets the operation and must check `droppedAs(op)` after every
-	 * `await` up to its commit (`isSuperseded(op)` after it), and return what
-	 * that says. An error it throws is reported once (phase `"submit"` for a
-	 * submit, `"transition"` otherwise) and rethrown, with two exceptions that
-	 * were reported where they arose: a `WizardValidationError` and a reported
-	 * `WizardStepLoadError`. An error of an operation that was superseded
-	 * meanwhile is not reported at all and the operation resolves as
-	 * `"superseded"`: the request that failed belongs to a session that is
-	 * over, and `onError` would deliver it against the state of the new one.
+	 * `await` and after every other call into user code, and return what that
+	 * says (`droppedAs` is `isSuperseded` once the operation is committed).
+	 * Whatever it returns, an operation whose session has ended by the time it
+	 * returns is `"superseded"`.
+	 *
+	 * An error it throws is reported once (phase `"submit"` for a submit,
+	 * `"transition"` otherwise) and rethrown, with these exceptions:
+	 *
+	 * - the operation was **superseded** meanwhile: not reported, and it
+	 *   resolves as `"superseded"`. The request that failed belongs to a
+	 *   session that is over, and `onError` would deliver it against the
+	 *   state of the new one;
+	 * - the operation is **outdated** (its data changed, and it is not
+	 *   committed): not reported, and it resolves as `"outdated"`. The request
+	 *   that failed was made for a move that is dropped anyway, exactly like
+	 *   an invalid verdict about data that is gone. After the commit there is
+	 *   no "outdated": a target whose `onEnter` fails, or a completion handler
+	 *   that fails, is a genuine failure whatever was typed meanwhile;
+	 * - the operation's **own refusal** (`op.refusal`, the
+	 *   `WizardValidationError` of its invalid step) and a reported
+	 *   `WizardStepLoadError` were reported where they arose and are only
+	 *   rethrown.
 	 *
 	 * The lock is released only if this operation still holds it.
 	 */
@@ -3814,10 +4385,18 @@ export class WizardMachine<T extends WizardData> {
 		const op: Operation = { kind, generation: this.generation };
 		this.activeOperation = op;
 		try {
-			return await body(op);
+			const outcome = await body(op);
+			return this.isSuperseded(op) ? "superseded" : outcome;
 		} catch (error) {
 			if (this.isSuperseded(op)) {
 				return "superseded";
+			}
+			if (error === op.refusal) {
+				throw error;
+			}
+			const dropped = this.droppedAs(op);
+			if (dropped) {
+				return dropped;
 			}
 			if (
 				!(error instanceof WizardValidationError) &&

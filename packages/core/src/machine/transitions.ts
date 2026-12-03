@@ -2,12 +2,19 @@ import type { StepId, WizardContext } from "../types/base";
 import type { StepGuard, StepTransition } from "../types/transitions";
 
 /**
- * Resolves a transition to determine the next step ID
+ * Resolves a transition to determine the next step ID.
+ *
+ * `shouldStop` is optional and for callers that may lose interest while a
+ * branch of a conditional transition is answering (the wizard was reset or
+ * destroyed meanwhile): it is asked after every branch, and once it says yes
+ * no further branch is asked and the result is `null`. The caller that
+ * passes it must check the same thing before it uses the result.
  */
 export async function resolveTransition<T>(
 	transition: StepTransition<T> | undefined,
 	data: T,
 	ctx: WizardContext,
+	shouldStop?: () => boolean,
 ): Promise<StepId | null> {
 	if (!transition) {
 		return null;
@@ -20,6 +27,9 @@ export async function resolveTransition<T>(
 		case "conditional":
 			for (const branch of transition.branches) {
 				const canProceed = await branch.when(data, ctx);
+				if (shouldStop?.()) {
+					return null;
+				}
 				if (canProceed) {
 					return branch.to;
 				}

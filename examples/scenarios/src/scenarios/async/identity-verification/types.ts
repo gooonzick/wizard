@@ -14,6 +14,12 @@ export type VerificationData = {
 	// selfie
 	selfieTaken: boolean;
 	consent: boolean;
+	/**
+	 * Not typed by anybody: the reference the service files the applicant
+	 * under. The check of the personal details answers with it, and the
+	 * `onSubmit` of that step returns it as a patch of the wizard data.
+	 */
+	applicantId: string;
 };
 
 export const initialVerificationData: VerificationData = {
@@ -26,6 +32,7 @@ export const initialVerificationData: VerificationData = {
 	expiryDate: "",
 	selfieTaken: false,
 	consent: false,
+	applicantId: "",
 };
 
 /** What the verification service is asked: one check per step, then the application. */

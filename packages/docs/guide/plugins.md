@@ -247,6 +247,10 @@ A.onComplete → B.onComplete   (all invoked synchronously, no await in between)
 events.onComplete             (safe to destroy()/unmount here)
 ```
 
+Every recipient of a completion gets the same data: the payload that was validated, captured before `definition.onComplete` was called, also when the wizard's data was written while that handler worked.
+
+**A recipient that ends the session is the last one told.** Each of these calls is a call into user code, and the wizard looks again after each. A listener that resets, restores or destroys the wizard in the `onStateChange` above keeps every plugin's `onComplete` and `events.onComplete` from firing; a plugin that does so in its `onComplete` keeps the plugins after it and `events.onComplete` from firing. The same holds for `onDataChange` (config callback, then field watchers, then plugins), `onReset` and `onError`: what belongs to a session that is over is not delivered into the one that follows. A plugin must not write wizard data from `beforeTransition`: the write drops the move it was asked about.
+
 ### The `skipLifecycle` Rule
 
 `before/afterTransition` fire on **all** navigation calls — including `goTo` with `skipLifecycle: true`. The `skipLifecycle` flag controls only step-level lifecycle hooks (`onEnter` / `onLeave`), not plugin hooks. Plugins always observe every navigation event.

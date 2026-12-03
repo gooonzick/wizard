@@ -18,6 +18,10 @@ import { tick } from "./operation-fixtures";
  * - no user code runs with data nobody validated: not `onSubmit`, not
  *   `onLeave`, not a `beforeTransition` plugin, not `onComplete`, and no event
  *   of those;
+ * - the last point at which a change drops a completion is the call of
+ *   `definition.onComplete`: once the handler has been called, the wizard is
+ *   completed when it answers (FINDING-39, decision A; see
+ *   `completion-boundary.test.ts`);
  * - the wizard stays where it is, is free at once, and nobody is told: the
  *   promise resolves, as for a superseded operation, and `onError` hears
  *   nothing;
@@ -286,7 +290,7 @@ const SCENARIOS: Scenario[] = [
 	},
 	{
 		name: "goNext() on the last step",
-		phases: ["validate", "onSubmit", "onComplete"],
+		phases: ["validate", "onSubmit"],
 		from: "c",
 		arrange: goToLastStep,
 		start: (flow) => flow.machine.goNext(),
@@ -294,7 +298,7 @@ const SCENARIOS: Scenario[] = [
 	},
 	{
 		name: "submit() on the last step",
-		phases: ["validate", "onSubmit", "onComplete"],
+		phases: ["validate", "onSubmit"],
 		from: "c",
 		arrange: goToLastStep,
 		start: (flow) => flow.machine.submit(),
@@ -498,7 +502,7 @@ describe("data that changes while an operation is deciding (FINDING-8)", () => {
 		expect(flow.machine.snapshot.stepStatuses.a).toBe("active");
 	});
 
-	it("a hook that fails after the data changed is still an error of this session: reported and rejected", async () => {
+	it("a hook that fails after the data changed fails for a move that is dropped anyway: nobody is told (FINDING-39.4)", async () => {
 		const flow = createFlow("onSubmit");
 		await tick();
 		const held = flow.hold();
@@ -507,13 +511,15 @@ describe("data that changes while an operation is deciding (FINDING-8)", () => {
 
 		flow.machine.updateField("name", "typed meanwhile");
 		held.fail(new Error("The request failed"));
-		expect(await pending).toBe("rejected: Error");
-		expect(flow.events.onError).toHaveBeenCalledTimes(1);
+		// Like an invalid verdict about data that is gone: dropped quietly.
+		expect(await pending).toBe("resolved");
+		expect(flow.events.onError).not.toHaveBeenCalled();
+		expect(flow.pluginOnError).not.toHaveBeenCalled();
 		expect(flow.machine.snapshot.currentStepId).toBe("a");
 		expect(flow.machine.isBusy).toBe(false);
 	});
 
-	it("a plugin that vetoes after the data changed has vetoed: the move is not made either way", async () => {
+	it("a plugin that says no after the data changed: the move was outdated before it was vetoed, and is not made either way", async () => {
 		let answer!: (allow: boolean) => void;
 		const asked: string[] = [];
 		const machine = new WizardMachine<Data>(
@@ -662,7 +668,7 @@ describe("data that changes while an operation is deciding (FINDING-8)", () => {
 		expect(flow.machine.snapshot.currentStepId).toBe("c");
 	});
 
-	it("submit(): a change during onComplete leaves the wizard open, and the second submit completes it", async () => {
+	it("submit(): a change during onComplete does not take the completion back, and the handler runs once (FINDING-39, decision A)", async () => {
 		const flow = createFlow("onComplete");
 		await tick();
 		await goToLastStep(flow);
@@ -673,21 +679,24 @@ describe("data that changes while an operation is deciding (FINDING-8)", () => {
 		flow.machine.updateField("name", "typed meanwhile");
 		held.release();
 		expect(await pending).toBe("resolved");
-		expect(flow.machine.snapshot.isCompleted).toBe(false);
-		expect(flow.events.onComplete).not.toHaveBeenCalled();
-
-		await flow.machine.submit();
+		// The handler was called: the wizard is completed when it answers.
 		expect(flow.machine.snapshot.isCompleted).toBe(true);
-		// The handler has run twice: once per attempt, each with the data that
-		// attempt validated.
+		expect(flow.events.onComplete).toHaveBeenCalledTimes(1);
+		// Everybody is handed the payload that was validated.
 		expect(flow.calls.filter((call) => call.startsWith("onComplete"))).toEqual([
 			"onComplete=ada",
-			"onComplete=typed meanwhile",
 		]);
-		expect(flow.events.onComplete).toHaveBeenCalledTimes(1);
 		expect(flow.events.onComplete).toHaveBeenCalledWith(
-			expect.objectContaining({ name: "typed meanwhile" }),
+			expect.objectContaining({ name: "ada" }),
 		);
+
+		// No second attempt: a completed wizard refuses the submit.
+		expect(await outcomeOf(flow.machine.submit())).toBe(
+			"rejected: WizardNavigationError",
+		);
+		expect(flow.calls.filter((call) => call.startsWith("onComplete"))).toEqual([
+			"onComplete=ada",
+		]);
 	});
 
 	it("a standalone validate() is not an operation: its answer is written although the data moved on", async () => {

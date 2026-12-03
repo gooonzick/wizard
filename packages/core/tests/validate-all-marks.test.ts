@@ -508,8 +508,14 @@ describe("what ends a mark of validateAll", () => {
 		release?.();
 		const summary = await second;
 
-		// The summary is still returned; the statuses belong to the new session.
-		expect(summary.steps.length).toBeGreaterThan(0);
+		// The run ended with the session: there is no summary (FINDING-39.3),
+		// and the statuses belong to the new session.
+		expect(summary).toEqual({
+			valid: false,
+			steps: [],
+			firstInvalidStepId: null,
+			invalidStepIds: [],
+		});
 		expect(states).toEqual([]);
 		expect(machine.snapshot.stepStatuses.model).toBe("active");
 	});

@@ -29,6 +29,8 @@ The findings are fixed in groups, by root cause (see "Proposed fix order"). Each
 
 - **Group 3, 2026-12-03: speculative promise handling, progress and step statuses.** FINDING-5, FINDING-15, FINDING-16, FINDING-19 and FINDING-32, by decisions 8 and 11 (groups 3 and 7 of the fix order, which share the code). In `packages/core/src/machine/wizard-machine.ts`: the peek at the way forward that `progress.isLastStep` needs (`peekNextStep()`) is kept per step and data object, keeps an eye on a promise it cannot wait for, and reports a failure once for the state it was found in (5); the guard refresh is split into asking (`askGuards()`) and applying (`mergeGuardAnswers()`), so that a completion can ask before `onComplete` and apply in its one state write (15) and `clearHistory()` can ask again (19); `percentage` is 100 on a completed wizard (16); and `validateAll({ updateStatuses: true })` remembers what each of its marks replaced (`errorMarks`) and takes off the marks that no longer hold (32). In `packages/core/src/machine/transitions.ts` the guard combinators are as synchronous as their parts, which settles the observation on combinators. No marker of another finding changed. The fix found FINDING-38.
 
+- **Review follow-up for groups 1 and 2, 2026-12-03: every call into user code is a session boundary.** FINDING-39, which an independent review of those two fixes found: the operation model protected a new session from an old promise, and not from code that resumes right after a synchronous call into user code (an event, a watcher, an updater, the first part of a hook). In `packages/core/src/machine/wizard-machine.ts` every such call is now followed by a look at the session (and, before the commit, at the data revision) before anything is written, announced or asked; the operation carries an explicit `committed`; the loops take a stop predicate; a destroyed machine runs no code of the application at all. In `packages/state/src/manager.ts` the loading references of a session are retired once. Three decisions came with it, and they revise what groups 1 and 2 had decided or documented: a completion is not taken back once its handler has been called (A), `onSubmit` may return a patch of the data (B), and the validation of an operation publishes the verdict it acts on (C, documentation). No marker of another finding changed. The fix found FINDING-40.
+
 ## Revision of the closing pass
 
 An independent reviewer audited this log and the harness on 2026-12-02. Their conclusions were checked against the code and the reproductions before anything was changed; where a re-run added to an entry or disagreed with it, the entry says so in a paragraph that starts with "**Revised.**".
@@ -56,6 +58,7 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 21 | core, state, bindings | Defect or docs (decisions 2 and 20) | all | **High.** A move that fails in the `onEnter` of its target is reported as not made, and the wizard has moved: the user can finish from a half-entered step, and `onLeave` runs for a step that never finished entering. | verified | `appointment-booking / times-fail-to-load`, `time-taken-meanwhile` |
 | 5 (fixed) | core | Defect | all | **High.** An `async` resolver or guard that rejects is an unhandled rejection whenever the snapshot is read after a change: a Node process exits, an error tracker fills up. Everything built with `andGuards` / `orGuards` / `notGuard` is affected. | verified, resolver and guard, with the trigger corrected | **Fixed.** Tests: `packages/core/tests/speculative-evaluation.test.ts`, `packages/core/tests/transitions.test.ts` (the combinators), `packages/state/tests/speculative-evaluation.test.ts`. The two pins are plain assertions (no unhandled rejection, and the exact list of reports) |
 | 35 (fixed) | core | Defect (decision 6) | all | **High.** After a reset, a cancel or a restore superseded a navigation, the wizard refuses every move as "busy" with no flag on and nothing in `onError`, until the abandoned call returns, and for good if it never does. | verified | **Fixed.** Tests: `packages/core/tests/superseded-operations.test.ts`. The five steps and the dedicated test assert a free machine now |
+| 39 (fixed) | core, state | Defect | all | **High.** A callback of the application that resets, cancels or destroys the wizard while the wizard is calling it is half obeyed: the move it interrupted still arrives on the next step (on a destroyed wizard, or into the history of the session after it), `onComplete` fires with the data of the reset wizard, the validators of `validateAll()` go on after `destroy()`, a `cancel()` returned from its own handler never ends, and a move the first listener of a reset starts shows no loading flag. | verified by the reviewer and again by the script in the entry, all ten sub-items (one of the two forms of sub-item 9 did not reproduce) | **Fixed.** Tests: `packages/core/tests/session-boundaries.test.ts`, `completion-boundary.test.ts`, `onsubmit-patch.test.ts`, `validation-coherence.test.ts`; `packages/state/tests/loading-ownership.test.ts`, `session-boundaries.test.ts`. Never had a marker: found by review, not by a scenario |
 | 17 | core, bindings | Defect (decision 1) | all | **High.** Back on a finished wizard walks it backwards, runs the hooks of its steps again (a draft is saved, the URL changes) and leaves the user on a step whose Next can never work. | verified (six independent reports) | 7 walkthroughs, see the entry |
 | 3 | state, bindings | Defect (decision 12) | bindings | **Medium.** After a reset or a cancel during Next or Finish, and since the fix of FINDING-8 after a change of the data during it, the application is told `true` for a move that was dropped: `if (await submit())` takes an abandoned submit for a completed one. | verified | 29 steps in 26 walkthroughs (four of them since the fix of FINDING-22, six since the fix of FINDING-8), see the entry; 1 pin in `react-examples/tests/scenario-runner.test.tsx` |
 | 2 | state, bindings | Defect or docs (decision 12) | bindings | **Medium.** `if (await goNext())` takes a vetoed move for a move that was made. | verified | `paywall-step` (10 steps in 7 walkthroughs), probe `plugin-veto` |
@@ -79,6 +82,7 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 13 | core | Contract gap (decisions 3 and 17) | all | **Medium.** Of two broken rules of one field the user is shown the last; issues of a nested object collapse into one key. | verified; the expected message is the author's choice | `schema-registration / *-schema-messages`, encoding option (a); plain tests in `scenarios/tests/schema-registration.test.ts` |
 | 25 (fixed) | core, docs | Defect or docs (decision 10) | machine only | **Medium.** `if ((await machine.validate()).valid)` goes on with a wizard that was reset meanwhile, against the guide. | verified | **Fixed.** Tests: `packages/core/tests/validation-coherence.test.ts`. The pin is three plain tests (reset, cancel, restore) |
 | 38 | core, bindings | Contract gap | all | **Medium.** `validateAll()` rejects when one `enabled` guard throws or rejects, where a validator that throws is counted as an invalid step: a review page that calls it without a `catch` gets an unhandled rejection and no summary, and nothing reaches `onError`. No text says what a failing guard does to it. | verified by the script in the entry; found by the fix of group 3, not fixed there | nothing |
+| 40 | core | Defect | all | **Medium.** A field that an `updateData` updater writes itself is committed, announced, and then overwritten by what the updater returns, without a notification: the data holds one value and every listener and watcher was last told another. | verified by the script in the entry; found by the review follow-up for groups 1 and 2, not fixed there (it is the re-entrant write of FINDING-30, group 6) | nothing |
 | 19 (fixed) | core | Defect | machine only (no binding exposes `clearHistory()`) | **Low.** After `clearHistory()` the progress counts steps that a guard has closed, until the next navigation. | verified (two independent reports) | **Fixed.** Tests: `packages/core/tests/clear-history.test.ts`. The two pins are plain tests, each with a second one for the guards being asked again |
 | 11 | docs | Docs | Valibot users | **Low.** The documented `mapIssueToField` puts every issue under `"[object Object]"`; `formatMessage` is documented nowhere. | verified | nothing |
 | 31 | core | Defect or docs | all | **Low.** An error tracker registered as a plugin never learns that a teardown failed. | verified | 1 pin in `scenarios/tests/paywall-step.test.ts` |
@@ -91,9 +95,9 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 
 **Kinds.** *Defect*: the behaviour contradicts what the library documents, or cannot be defended. *Defect or docs*: the code and a text contradict each other, and the decision named says which of them gives way. *Contract gap*: nothing documents the behaviour, the entry's "expected" is its author's choice, and a decision has to come before a fix. *Docs*, *Types and docs*: the code is right and a text, an example or a type is not.
 
-**Numbers.** 38 findings: 9 High, 22 Medium, 7 Low. By kind: 20 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). Eight open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 37 and 38 were found by a fix and are recorded with their reproductions only.
+**Numbers.** 40 findings: 10 High, 23 Medium, 7 Low. By kind: 22 defects, 8 defect-or-docs, 6 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. After group 2: 70 steps carry a marker (67 in the catalog, 3 in the probes), for 15 findings (6, 7, 8, 9 and 10 have none left; 14 steps lost theirs, the two steps of FINDING-8 and four steps that asserted it as it was carry the marker of FINDING-3), and there are 14 pins, for 9 findings (the pin of 25 is a plain test). After group 3: 61 steps carry a marker (58 in the catalog, 3 in the probes), for 12 findings (15, 16 and 32 have none left: nine steps lost theirs), and there are 10 pins, for 7 findings (3, 26, 27, 29, 30, 31, 36; the two pins of 5 and the two of 19 are plain tests). After the review follow-up (FINDING-39): the same 61 steps and 10 pins; 39 never had a marker, and its fix changed none (the dropped step of `identity-verification / double-click-during-a-check` keeps the marker of FINDING-3 and asserts more: the patch of the dropped move is not applied). Nine open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 37, 38 and 40 were found by a fix and are recorded with their reproductions only.
 
-**Status.** 22 are open; 16 are fixed (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
+**Status.** 23 are open; 17 are fixed (34, 23, 35, 22, 24: group 1 of the fix order; 8, 6, 7, 10, 25, 9: group 2; 5, 15, 16, 19, 32: groups 3 and 7; 39: the review follow-up for groups 1 and 2; see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
 
 ## Decisions needed
 
@@ -229,6 +233,8 @@ Moved here from "Decisions needed" when their fix was made, with the numbers the
 
 **Reviewer's recommendation (not a decision):** (a), in this form: capture a revision of the data when the operation starts, and drop the operation before its next irreversible effect (`onSubmit`, `onLeave`, `onComplete`) if the data has changed since. Do not retry automatically: a retry could replay work that was already paid for (a validator that charges, an `onSubmit` that reserves). Note what the entry now records: today even "the move is decided on the data it started with" is not what happens, because `onSubmit` and `onComplete` receive the later data.
 
+**Revised (2026-12-03, review follow-up, FINDING-39).** Two parts of this decision were changed by the maintainer after the review of the fix. *The completion:* a change during `onComplete` no longer drops anything. Calling the completion handler is the point of no return: the validated payload is captured before the call and handed to the handler, the plugins and the `onComplete` event, and when the handler has answered the wizard is completed, whatever was typed meanwhile (decision A in the entry of FINDING-39). The drop had left a wizard open whose handler had run, to run it again on the next submit. *A hook's own write:* `onSubmit` may return a patch of the data, which the machine applies as the operation's own write once it has made sure that the validated data still holds (decision B there); a write with `updateField()` from any hook still drops the operation. And one correction of the wording: the operation is dropped "at its next step" means when the code it is waiting for returns. A change of the data frees nothing by itself; the texts that said "the wizard is free at once" for this case were wrong and are corrected. A request of a dropped operation that *fails* is dropped with it (FINDING-39.4).
+
 ### 5. The validation slice after a validator threw (FINDING-9)
 
 **Decided (2026-12-03, fixed in group 2).** (a): the state holds what `validate()` resolves, `isValid: false` and `{ general: "Validation error occurred" }`, and the exception still goes to `onError`. `onValidation` fires for that verdict as for any other. The same was done for the other validation that cannot be made, `validate()` on a lazy step whose load fails (`{ general: "Failed to load step" }`): it was the same disagreement between the result and the state, on the path the code called "mirroring the thrown-validator path". In the catalog the four schema steps lost their markers; `flight-check-in / lookup-timeout` and the dedicated test of that scenario are rewritten (`isValid: false`, the general error, and a second attempt that clears it), and so is one step of `fifty-steps / skip-lifecycle-jump`, which asserted the failed load as it was.
@@ -318,7 +324,8 @@ The reviewer's order, grouped by root cause, so that one change to the core does
 3. **Done (2026-12-03): speculative promise handling**: 5. `resolveNextStepSync()` and `evaluateGuardSync()` drop the promise of a resolver or a guard they only wanted to peek at. *Note:* the two pins on bare machines are the only tests that can see the fix; no walkthrough changes, because the harness handles those promises itself. *Done with group 7, in one change:* the peek is kept per step and data and reports what it finds once; see the entry of FINDING-5 for the rule and for what was not done (the awaited resolution is not memoised, and a binding's navigation slice still asks, and reports, on its own).
 4. **Plugin ownership across teardown and remount**: 29, 31, 36. `PluginHost.destroyAll()` empties its list first and then awaits one `destroy()` after the other. *Note:* 36 belongs to this group by its cause (a teardown that overlaps the next start, which a binding cannot await) and not by its fix: calling every `destroy()` synchronously repairs 29 and leaves 36, because the persistence plugin's own flush is asynchronous even over a synchronous adapter (`plugin.flush()` writes a microtask later). 36 needs a change in `plugins/persistence.ts` as well. Decision 18 first.
 5. **Navigation outcome and availability**: 2, 3, 21, 17, 18 (24 was fixed with group 1). The bindings need the outcome of a navigation from the core (decision 12), not the mere fact that a promise fulfilled; 21 and 17 are about what the core commits and refuses; 18 and 24 are the slices of `WizardStateManager`. *Note:* what the loading slice should show during a cancel (24) followed from whether a cancel owns the session, which was group 1 (23): it does, and 24 was fixed there. *Note for this group:* the machine has an internal outcome for every navigation and submit since group 1 (`OperationOutcome`: `"done"`, `"vetoed"`, `"superseded"`), returned by `runOperation()` and dropped by the public methods; decision 12 can surface it.
-6. **Persistence and observer semantics**: 26, 28, 30, then 27 after decision 9. Decisions 14, 19 and 21 first.
+   *Note from the review follow-up (FINDING-39):* commit status and session ownership are two things, and an operation carries both now. `op.committed` is set at the point of no return (`"move"`: in `navigateToStep()`, in one block with the history, the statuses, the current step and the visited list; `"completion"`: in `complete()`, right before the handler is called); `isSuperseded(op)` says whether the session is still the operation's. Before the commit an outdated revision drops the move; after it a later edit must not erase the move, while a new session still stops every further delivery. A failed `onEnter` (21) may take the committed state back only while the same operation still owns it. `runOperation()` returns one outcome by one precedence: superseded, outdated, vetoed, done.
+6. **Persistence and observer semantics**: 26, 28, 30 (and 40, the same re-entrant write at the call site of an `updateData` updater), then 27 after decision 9. Decisions 14, 19 and 21 first.
 7. **Done (2026-12-03): status and progress derivation**: 15, 19, 16, then 32 after decision 11. One function recalculates the skipped statuses and one computes the progress; 15 and 19 are two callers that do not ask the guards again (completion, `clearHistory()`).
 8. **Examples, types and small validator behaviour**: 20 first (a documented quick start that cannot finish), then 11, 33, 1, 14, and 12, 13 and 4 once decisions 3, 17 and 16 have given them a contract.
 
@@ -862,6 +869,8 @@ Next to each: the same run through `trackWork()` leaves none, and for the guard 
 
 **Status: fixed** (2026-12-03, group 2). The validation state has an owner: `validationRun` in `packages/core/src/machine/wizard-machine.ts`, the number of the latest `runValidation()`. A standalone `validate()` writes its answer (and fires `onValidation`) only while its run is still the latest; otherwise it resolves what its validator answered and writes nothing. The validation of a navigation or a submit writes whenever the data is still what its validator was given (see FINDING-8): the operation holds the lock, the step cannot have changed, and the verdict it acts on is what the state must show, also when a `validate()` started after it. An overtaken validation whose validator throws is still reported. Tests: `packages/core/tests/validation-coherence.test.ts`, "a validation overtaken by a newer one of the same step" (two and three validations out of order, a late "valid" after a refusal, a late exception, a move that validated later), and `packages/state/tests/validation-coherence.test.ts` for the validation slice of a binding. In the catalog the four markers are gone (`schema-registration / *-stale-answer-overwrites-newer`, `*-stale-pass-hides-an-error`); the second walkthrough also asserts that the late "valid" leaves no banner.
 
+**Revised (2026-12-03, review follow-up, FINDING-39, decision C).** "The latest validation writes" decides between `validate()` calls. The validation of a navigation or a submit is the documented exception: it publishes the verdict it acts on whenever the data is still what it validated, also when a `validate()` started after it answered first, so that a refused move always shows why. The implementation was this already; the API reference, the guides and the changesets had promised "and by no other" and are corrected. Tests: `packages/core/tests/validation-coherence.test.ts`, "the validation of an operation and a newer validate() about the same data".
+
 **Reported as:** FINDING-A1, variations 1 and 2 (author A, `schema-registration`). Variation 3 of that report is FINDING-7.
 
 **What I did.** A step whose validator asks a service whether a username is free, one gate per name.
@@ -1184,6 +1193,8 @@ The second direction (a late *valid* answer that wipes the errors and the `"erro
 ## FINDING-8: navigation and `submit()` go on with data that was never validated
 
 **Status: fixed** (2026-12-03, group 2, decision 4). An operation that validates (`goNext`, `goTo` without `skipValidation`, `submit`) remembers the revision of the data its validator was given: `dataRevision` in `packages/core/src/machine/wizard-machine.ts`, bumped by every `updateField` / `updateData` / `setData` that changes a top-level field (what `onDataChange` reports), and kept as `op.validation.dataRevision` on the `Operation` of group 1. After every `await` up to the commit the operation asks `droppedAs(op)`, which answers `"superseded"` as before or, new, `"outdated"`; it then stops with that as its internal outcome. Every await was decided the same way, because each of them is followed by user code with side effects or by the commit: a change during the validator (the verdict is not written, an invalid one does not mark the step or get reported, an exception is reported), during `onSubmit`, an async resolver, the guard of `goTo()`, the load of a lazy target, a plugin's `beforeTransition` (the plugins after it are not asked; a veto stays a veto), the replay of a pending initial entry, `onLeave`, and `onComplete` (the wizard is not completed, no `onComplete` event, no plugin `onComplete`). A change during the `onEnter` of the target comes after the commit and drops nothing. `goPrevious`, `goBack` and `goTo` with `skipValidation` validate nothing and are never outdated. The revision is taken at the call of the validator, so a change during the load of a lazy current step is simply what the validator sees, and a dependent field written by an `onDataChange` listener (synchronously, inside the write before it) is part of the data. No automatic retry. Tests: `packages/core/tests/data-changed-operations.test.ts` (every phase of `goNext()`, `goTo()`, `goNext()` and `submit()` on the last step; what is not dropped; an invalid and a throwing validator; a veto; dependent fields; no-op writes; a hook that writes; a change during `onComplete`), `packages/state/tests/validation-coherence.test.ts` (through the actions of a binding). In the catalog: see decision 4 under "Decisions taken". What a binding resolves for a dropped move is FINDING-3.
+
+**Revised (2026-12-03, review follow-up, FINDING-39, decisions A and B).** A change during `onComplete` no longer drops the completion: the payload is captured before the handler is called, and once the handler has answered the wizard is completed. `onSubmit` may return a patch of the data, which is the operation's own write and drops nothing. A request of a dropped operation that fails is dropped with it instead of being reported. And the drop happens when the code the operation is waiting for returns: a change does not free a wizard that is waiting for a hook, as some texts of this fix had said. See the entry of FINDING-39.
 
 **Reported as:** FINDING-A2 (author A, `schema-registration`), as a defect. Authors E, C and G met the same behaviour, did not call it a defect and wrote it down as an observation, with walkthroughs that assert it **as it is**. Kind: behaviour or docs; see "Decisions needed", where this is the clearest case of the catalog encoding two answers.
 
@@ -2656,6 +2667,8 @@ Before a step could carry several markers this was two walkthroughs that differe
 
 **Status: fixed** (2026-12-03, group 1, decision 7). `cancel()` is an operation that owns the wizard: it supersedes what is in flight, takes the lock, and holds it until it has reset. Navigation and `submit()` are refused as busy meanwhile (message "The wizard is being cancelled", reason `"busy"`, not reported, like every busy refusal). A second `cancel()` returns the promise of the first. A `reset()`, a `restore()` or a `destroy()` during a pending cancel supersedes it: the handler that has not started is not called, the cancel does not reset, a late failure of its handler is not reported, and its promise resolves. Point 3 of this entry was decided as a defect, not as the documented order. Tests: `packages/core/tests/cancel-lock.test.ts`. In the catalog: `finish-while-cancelling` and `cancel-twice` lost their markers and assert more; `reset-while-cancelling` is rewritten ("A reset calls off a cancel that is under way"); `cancel-discards-draft`, `flight-check-in / cancel-during-seat-check` and `cancel-outruns-seat-check` assert the lock of the cancel.
 
+**Revised (2026-12-03, review follow-up, FINDING-39.6).** A `cancel()` made by one of the cancel's own handlers while it is being called does not join: it would be handed the promise that waits for that handler, and `onCancel: () => machine.cancel()` never ended. It resolves at once and does nothing. A join from anywhere else is unchanged.
+
 **Reported as:** FINDING-E2 (author E, `workspace-onboarding`). Point 3 follows the documented order and may be intended; the author says so.
 
 **Found in:** scenario 13, walkthroughs `finish-while-cancelling` and `cancel-twice` (one marked step each, both environments), and `reset-while-cancelling` (no marker, see below).
@@ -2771,6 +2784,8 @@ reset, typed, then the cancel finished: name = ""
 
 **Status: fixed** (2026-12-03, group 1, with FINDING-23). `WizardStateManager.runCancel()` holds a counted reference on `isNavigating` for as long as the machine's `cancel()` is pending, recognises a second call that joined the pending cancel (the machine hands back the same promise) and changes no flag for it, and leaves the flags alone when a reset or a restore superseded the cancel meanwhile (it used to force every flag off when its handler answered, also the flag of a navigation the new session had started). Tests: `packages/state/tests/cancel-loading.test.ts`. In the catalog the marker of `workspace-onboarding / busy-while-cancelling` is gone and the walkthrough asserts more (the refused Next is not validated, a `validate` during the cancel leaves the flag on); `reset-while-cancelling` covers the superseded cancel in every runner. The vanilla reference runner got the same two rules in its own code.
 
+**Revised (2026-12-03, review follow-up, FINDING-39.5).** The end of `runCancel()` no longer forces every flag off: that took the flag of a move the cancel's own reset had started (through `onReset`). The references of the cancel's session are retired at the reset it ends with, and the end of the cancel gives back only its own. When a cancel starts, `isValidating` and `isSubmitting` of the work it supersedes go off at once. Tests: `packages/state/tests/loading-ownership.test.ts`.
+
 **Reported as:** FINDING-E3 (author E, `workspace-onboarding`).
 
 **What I did.** Called a binding's `cancel()` with a cancel handler that takes a moment, then `goNext()` on a step that fails validation.
@@ -2837,6 +2852,8 @@ cancel done: false
 ## FINDING-25: a superseded `validate()` resolves the validator's answer
 
 **Status: fixed** (2026-12-03, group 2, decision 10). `runValidation()` returns `{ valid: false, errors: { general: "Validation error occurred" } }` (a new object per call) whenever its session is over: after the load of a lazy step, after the validator answered and after it threw, for `reset()`, `cancel()`, `restore()` and `destroy()`. Nothing is written and nothing is reported, as before. Tests: `packages/core/tests/validation-coherence.test.ts`, "a validation superseded by reset(), cancel(), restore() or destroy()" (each of the four, with a validator that answers valid, invalid and with an exception). The pin is gone: `examples/scenarios/tests/flight-check-in.test.ts` has three plain tests in its place.
+
+**Revised (2026-12-03, review follow-up, FINDING-39).** The same holds when the session ends from inside the announcement of the verdict (an `onValidation` or `onStateChange` listener that resets or destroys), and `validateAll()` follows: a run that is superseded stops and resolves `{ valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }`.
 
 **Reported as:** FINDING-E6 (author E, `flight-check-in`), as "docs or behaviour".
 
@@ -3694,6 +3711,8 @@ Output (the file was `tests/url-synced-context.dev.test.ts`, deleted afterwards)
 
 **Status: fixed** (2026-12-03, group 1, decision 13). `destroy()` ends the session (it bumps the generation and drops the lock) before it tears the plugins down, so every continuation of an operation in flight finds itself superseded and stops: no further hook, no `onComplete`, no event, and its promise resolves. Calls made afterwards are refused at the door: `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit` and `cancel` reject with the new `WizardDestroyedError` (not reported to `onError`); `validate()` and `validateAll()` run no validator and answer "not valid"; `updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus` and `clearHistory` do nothing; `canSubmit()` resolves `false`, `preloadStep()` resolves without loading; reads keep answering. Through a binding, navigation and `submit` of a retained action resolve `false`, and `cancel` rejects (also a `cancel()` in the cleanup of an effect, which runs after the wizard was destroyed: the migration guide says where to call it instead). Tests: `packages/core/tests/destroy-terminal.test.ts` (every method, every awaited part of an operation in flight, the analytics reproduction of this entry), `packages/state/tests/destroyed-actions.test.ts`, and `tests/destroyed.test.*` in `packages/react` (hook and provider, plain and StrictMode), `packages/vue` (composable and provider), `packages/svelte` (stores and runes, through a component that is unmounted) and `packages/solid` (a disposed owner): Vue, Svelte and Solid are tried now. In the catalog the five pins are plain assertions, the host of `examples/scenarios/tests/nested-wizard.test.ts` lost its `machine !== inner` guard, and `examples/scenarios/tests/paywall-step.test.ts`, "asks and tells no plugin anything after destroy()", which walked a destroyed machine past the paywall, asserts the refusal.
 
+**Revised (2026-12-03, review follow-up, FINDING-39).** "Reads keep answering" was too wide: `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()` and `canNavigateToStep()` are answered by calling the application's guards and resolvers, and a destroyed machine no longer does that (`null`, `null`, `[]`, `false`); the snapshot asks none either. `destroy()` drops the field watchers, an updater that destroys writes nothing, a lazy load that answers afterwards is not installed, and a `destroy()` from inside a listener stops the operation that called the listener (it used to commit its move on the destroyed machine). The migration wording about `cancel()` in the cleanup of an effect is qualified: what decides is whether the owner has destroyed the wizard by the time the cleanup runs.
+
 **Reported as:** FINDING-H6 (author H, `nested-wizard`). The author marks one part as open to debate: whether a submit whose request is already on its way should still complete.
 
 **Found in:** scenario 24 (`nested-wizard`), the dedicated tests. `examples/scenarios/tests/nested-wizard.test.ts` ("a destroyed inner machine still finishes what it was doing: the host must ignore it") and `examples/react-examples/tests/nested-wizard.test.tsx` ("an inner wizard that is unmounted while it submits still writes its traveller") pin down what happens today.
@@ -4170,6 +4189,342 @@ A navigation that needs the guard rejects (c), a refresh of the statuses reports
 **Pinned by.** Nothing: recorded with its reproduction for the group that takes it. `packages/core/tests/speculative-evaluation.test.ts` avoids `validateAll()` in the cases with a failing guard for this reason.
 
 **Verified.** Run on 2026-12-03 against the packages built with the fix of group 3: the output above is what it printed.
+
+---
+
+## FINDING-39: an operation that calls user code goes on as if nothing could have happened meanwhile
+
+**Status: fixed** (2026-12-03, review follow-up for groups 1 and 2). One rule in `packages/core/src/machine/wizard-machine.ts`: *every call into user code is a possible session boundary*. An operation looks at where it stands (`droppedAs(op)` before its commit, `isSuperseded(op)` after it) after every call of an event, a watcher, an updater, a hook and a plugin, not only after an `await`, before it writes, tells the next recipient or asks the next question. The operation has an explicit notion of **committed** (`op.committed`: `"move"` once the step has been left, `"completion"` once the payload has been handed to `definition.onComplete`), which is not the same as owning the session: before the commit a changed data revision drops the operation and its late failures with it; after it only the end of the session stops anything. The loops (`validateAll()`, conditional transitions, the walk over disabled steps and over the history, `getAvailableSteps()`, the guards of a refresh) take a stop predicate. In `packages/state/src/manager.ts` the loading references of a session are retired once, when that session ends. Three decisions of the maintainer came with it (A, B, C below). What changed per sub-item, and the tests, are at the end of this entry.
+
+**Found in:** an independent review of the fixes of groups 1 and 2 (at commit `be014c5`), 2026-12-03. Kind: defect (sub-items 1 to 8 and 10), suspected and confirmed in one of two forms (9). Severity: High for 1, 2 and 6, Medium for the rest. The reviewer kept the operation model of group 1 and found the class of call sites it did not cover.
+
+**What the model covered, and what it did not.** Groups 1 and 2 gave every navigation, submit and cancel a session (`generation`), a lock of its own and, where it validates, a data revision. An operation checked these **after every `await`**: an old *promise* that settles late can neither write into a new session nor hold its lock. What was not covered is the other way into user code. The machine also *calls* user code: `events.onStepLeave`, `onSubmit`, `onValidation`, `onStateChange`, `onComplete`, `onReset`, `onError`, `onDataChange`, the field watchers, an `updateData` updater, and the first, synchronous part of every hook and plugin. Such a callback can call `reset()`, `restore()`, `cancel()`, `destroy()` or write the data, and then returns straight into the next line of the operation, with no `await` in between and so with no check. The existing tests all had the shape "hold a promise, act from outside, release"; none acted from inside a callback while the outer call was still on the stack.
+
+**What I did, and what happened (before the fix).** Every sub-item was reproduced by the reviewer with scripts against the public API and again by me, with the script below, against the packages built from the branch at `9db82e2` (all three commits); what it printed is under "Reproduction".
+
+1. **A listener changes the session under an operation that then commits anyway.** `goNext()` validates step `a`; the `onStepLeave` listener calls `reset()`, `destroy()` or `updateField()`. In all three cases the move committed `b`: after `destroy()` the wizard was on `b` with `isDestroyed === true`, after `updateField()` it had left the step with data nobody validated. A listener that reset and started a move of its own (`goTo("c")`) got its history rewritten by the abandoned move: `["a", "b", "c"]`, with `a` marked `"completed"` and `b` `"visited"`, for a session that had gone from `a` to `c`.
+2. **Events delivered to, or after, a session that is over.** An `onStateChange` listener that resets when it sees `isCompleted`: `events.onComplete` then fired with the data of the *reset* session, and inside it `snapshot.isCompleted` was `false`. An `onValidation` listener that destroys the machine: the enclosing `validate()` still resolved `{ valid: true }`.
+3. **Loops that keep calling user code after a destroy.** `validateAll()` with the first validator paused, `destroy()`, release: the second step's validator ran after the destroy and the summary said `valid: true`. A conditional transition whose first branch is pending when the machine is destroyed: when it answered `false`, the second branch was asked.
+4. **A failure of an outdated operation is still reported.** `onSubmit` pending, a field changes, the hook rejects: `goNext()` rejected and `onError` received the error, although a move whose data changed is documented to be dropped quietly. The load of a lazy target that failed after the data changed was reported the same way (the report was made before the data was looked at).
+5. **`@wizardkit/state`: who owns a loading reference.** `runReset()` forced the flags off before *and after* `machine.reset()`. An `onReset` listener that started the first move of the new session through `trackLoading()` lost its reference to the second force-off: `machine.isBusy === true`, `isNavigating === false`. The end of `runCancel()` had the same problem when the cancel's own reset started new work.
+6. **`cancel()` from inside its own handler hangs.** `definition.onCancel = () => machine.cancel()` was handed the promise that waits for that very handler: the cancel never settled and `isBusy` stayed `true`.
+7. **Writes and watchers around destroy.** `updateData(() => { void machine.destroy(); return { x: 42 }; })` committed `42` after the teardown and fired `onDataChange` and the field watcher. `watchField()` after `destroy()` still stored its callback, and `destroy()` did not clear the watcher map (a machine that is kept kept the listeners alive).
+8. **A lazy load that answers after destroy changes a terminal read.** Destroy with the lazy first step still loading, keep `machine.currentStep`, let the load resolve: `machine.currentStep` was another object.
+9. **A check inside a helper does not cover the caller** (suspected). Confirmed for a callback that starts the next phase directly: an `onSubmit` *event* listener that destroys the machine was followed by `resolveNextStep()`, which called the transition resolver of a destroyed machine. Not reproduced for `runValidation()` trusting `prepareSteps()`: between the last check of the helper and the resumption of its caller no user code runs and no microtask of user code can get in (the helper's last synchronous section is a check and a `return`). The caller checks again now all the same.
+10. **Outcome precedence.** A plugin that returns `false` after the validated data changed was classified `"vetoed"`: the veto was looked at before the revision.
+
+**What I expected.** What the documentation of groups 1 and 2 says, without the exception "unless your own callback did it": after `reset()` nothing of the old session is committed or announced; after `destroy()` no user code runs and no state changes; a move whose data changed is dropped quietly, with everything that belongs to it.
+
+**Reproduction.** Against the built packages, from `packages/state`, as `node finding39.mjs`:
+
+```js
+import { WizardMachine } from "@wizardkit/core";
+import { createWizardActions, WizardStateManager } from "@wizardkit/state";
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const defer = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const abc = (extra = {}) => ({
+  id: "w", initialStepId: "a",
+  steps: {
+    a: { id: "a", next: { type: "static", to: "b" }, ...(extra.a ?? {}) },
+    b: { id: "b", next: { type: "static", to: "c" }, previous: { type: "static", to: "a" }, ...(extra.b ?? {}) },
+    c: { id: "c", previous: { type: "static", to: "b" }, ...(extra.c ?? {}) },
+  },
+  ...(extra.def ?? {}),
+});
+const out = (label, value) => console.log(label.padEnd(64), JSON.stringify(value));
+
+// 1. listener changes the session under an operation
+for (const action of ["reset", "destroy", "updateField"]) {
+  let m;
+  const errors = [];
+  m = new WizardMachine(abc({ a: { validate: () => ({ valid: true }) } }), {}, { x: 0 }, {
+    onStepLeave: () => { if (action === "reset") m.reset(); if (action === "destroy") void m.destroy(); if (action === "updateField") m.updateField("x", 1); },
+    onError: (e) => errors.push(e.message),
+  });
+  await tick();
+  await m.goNext().catch((e) => errors.push("rejected:" + e.message));
+  await tick();
+  out(`1 onStepLeave -> ${action}: step, destroyed, history`, [m.snapshot.currentStepId, m.isDestroyed, m.history, m.snapshot.stepStatuses, errors]);
+}
+// 1b. reset listener starts a new operation whose history the abandoned move modifies
+{
+  let m; let once = true; let inner;
+  m = new WizardMachine(abc(), {}, { x: 0 }, {
+    onStepLeave: () => { if (once) { once = false; m.reset(); inner = m.goTo("c", { skipValidation: true }); } },
+  });
+  await tick();
+  await m.goNext(); await inner; await tick();
+  out("1b reset + new goTo(c) inside onStepLeave: step, history", [m.snapshot.currentStepId, m.history, m.snapshot.stepStatuses]);
+}
+// 2a. onStateChange sees isCompleted, resets; old onComplete fires with reset data
+{
+  let m; const seen = [];
+  m = new WizardMachine({ id: "w", initialStepId: "a", steps: { a: { id: "a" } } }, {}, { x: 0 }, {
+    onStateChange: (s) => { if (s.isCompleted) m.reset(); },
+    onComplete: (d) => seen.push({ data: d, completedInside: m.snapshot.isCompleted }),
+  });
+  await tick();
+  m.updateField("x", 5);
+  await m.submit(); await tick();
+  out("2a onStateChange resets on completion: onComplete calls", seen);
+}
+// 2b. onValidation destroys; validate() resolves valid:true
+{
+  let m;
+  m = new WizardMachine(abc({ a: { validate: () => ({ valid: true }) } }), {}, { x: 0 }, { onValidation: () => { void m.destroy(); } });
+  await tick();
+  out("2b onValidation destroys: validate() result", await m.validate());
+}
+// 3a. validateAll continues after destroy
+{
+  const gate = defer(); const calls = [];
+  const m = new WizardMachine(abc({ a: { validate: async () => { calls.push("a"); await gate.promise; return { valid: true }; } }, b: { validate: () => { calls.push("b"); return { valid: true }; } } }), {}, { x: 0 }, {});
+  await tick();
+  const p = m.validateAll(); await tick();
+  await m.destroy(); gate.resolve();
+  out("3a validateAll across destroy: result, validators called", [await p, calls]);
+}
+// 3b. conditional transition: branch two's guard runs after destroy
+{
+  const gate = defer(); const calls = [];
+  const m = new WizardMachine(abc({ a: { next: { type: "conditional", branches: [
+    { when: async () => { calls.push("one"); await gate.promise; return false; }, to: "b" },
+    { when: () => { calls.push("two"); return true; }, to: "c" } ] } } }), {}, { x: 0 }, {});
+  await tick(); calls.length = 0;
+  const p = m.goNext(); await tick();
+  await m.destroy(); gate.resolve(); await p.catch((e) => console.log("rej", e.message)); await tick();
+  out("3b conditional across destroy: guards called", calls);
+}
+// 4a. outdated operation's rejection still reported
+{
+  const gate = defer(); const errors = [];
+  const m = new WizardMachine(abc({ a: { validate: () => ({ valid: true }), onSubmit: () => gate.promise } }), {}, { x: 0 }, { onError: (e) => errors.push(e.message) });
+  await tick();
+  const p = m.goNext().then(() => "resolved", (e) => "rejected:" + e.message); await tick();
+  m.updateField("x", 1); gate.reject(new Error("old request"));
+  out("4a outdated onSubmit rejects: goNext, onError", [await p, errors]);
+}
+// 4b. lazy-target failed load reported though data changed
+{
+  const gate = defer(); const errors = [];
+  const m = new WizardMachine(abc({ a: { validate: () => ({ valid: true }) }, b: { load: () => gate.promise } }), {}, { x: 0 }, { onError: (e) => errors.push(e.message) });
+  await tick();
+  const p = m.goNext().then(() => "resolved", (e) => "rejected:" + e.message); await tick();
+  m.updateField("x", 1); gate.reject(new Error("chunk gone"));
+  out("4b outdated lazy target load fails: goNext, onError", [await p, errors]);
+}
+// 5. state: runReset frees machine; onReset starts new gated goNext via trackLoading
+{
+  const gate = defer(); let manager; let actions; let started = false; let inner;
+  const m = new WizardMachine(abc({ a: { onSubmit: () => gate.promise } }), {}, { x: 0 }, {
+    onStateChange: (s) => manager?.handleMachineStateChange(s),
+    onReset: () => { if (!started) { started = true; inner = actions.goNext(); } },
+  });
+  manager = new WizardStateManager(m, "a"); actions = createWizardActions(manager, () => {});
+  await tick();
+  await manager.runReset();
+  out("5 after runReset with goNext started in onReset: isBusy, isNavigating", [m.isBusy, manager.getLoadingSnapshot().isNavigating]);
+  gate.resolve(); await inner;
+}
+// 5b. cancel's cleanup: onReset (from cancel's reset) starts new work
+{
+  const gate = defer(); let manager; let actions; let started = false; let inner;
+  const m = new WizardMachine(abc({ a: { onSubmit: () => gate.promise } }), {}, { x: 0 }, {
+    onStateChange: (s) => manager?.handleMachineStateChange(s),
+    onReset: () => { if (!started) { started = true; inner = actions.goNext(); } },
+  });
+  manager = new WizardStateManager(m, "a"); actions = createWizardActions(manager, () => {});
+  await tick();
+  await manager.runCancel();
+  out("5b after runCancel with goNext started in onReset: isBusy, isNavigating", [m.isBusy, manager.getLoadingSnapshot().isNavigating]);
+  gate.resolve(); await inner;
+}
+// 6. cancel from inside its own handler hangs
+{
+  let m;
+  m = new WizardMachine(abc({ def: { onCancel: () => m.cancel() } }), {}, { x: 0 }, {});
+  await tick();
+  const r = await Promise.race([m.cancel().then(() => "settled", (e) => "rejected:" + e.message), new Promise((r) => setTimeout(() => r("HANGS"), 50))]);
+  out("6 cancel() returned from definition.onCancel: outcome, isBusy", [r, m.isBusy]);
+}
+// 7a. updater destroys
+{
+  let m; const seen = [];
+  m = new WizardMachine(abc(), {}, { x: 0 }, { onDataChange: (p, n) => seen.push(["onDataChange", n.x]) });
+  m.watchField("x", (v) => seen.push(["watch", v]));
+  await tick();
+  m.updateData(() => { void m.destroy(); return { x: 42 }; });
+  out("7a updater destroys: data.x, notifications", [m.snapshot.data.x, seen]);
+}
+// 8. lazy load settling after destroy changes currentStep
+{
+  const gate = defer();
+  const m = new WizardMachine(abc({ a: { load: () => gate.promise } }), {}, { x: 0 }, {});
+  await tick();
+  await m.destroy(); const before = m.currentStep;
+  gate.resolve({ validate: () => ({ valid: true }) }); await tick();
+  out("8 currentStep identical after late load", before === m.currentStep);
+}
+// 9. a callback that starts the next phase directly
+{
+  // events.onSubmit listener resets, then resolveNextStep is called for the old op
+  const calls = []; let m; let once = true;
+  m = new WizardMachine(abc({ a: { onSubmit: () => {}, next: { type: "resolver", resolve: () => { calls.push("resolver"); return "b"; } } } }), {}, { x: 0 }, {
+    onSubmit: () => { if (once) { once = false; calls.length = 0; void m.destroy(); } },
+  });
+  await tick();
+  await m.goNext().catch(() => {}); await tick();
+  out("9 destroy in events.onSubmit: resolver called afterwards, step", [calls, m.snapshot.currentStepId]);
+}
+// 10. veto after the data changed -> classified vetoed (internal outcome; observe via private runOperation)
+{
+  let m;
+  m = new WizardMachine(abc({ a: { validate: () => ({ valid: true }) } }), {}, { x: 0 }, {}, [{ name: "p", beforeTransition: () => { m.updateField("x", 1); return false; } }]);
+  await tick();
+  const orig = m["runOperation"].bind(m); let outcome;
+  m["runOperation"] = async (k, b) => { outcome = await orig(k, b); return outcome; };
+  await m.goNext();
+  out("10 veto after data change: internal outcome", outcome);
+}
+```
+
+Before the fix (`9db82e2`):
+
+```
+1 onStepLeave -> reset: step, destroyed, history                 ["b",false,["a","b"],{"a":"completed","b":"active","c":"pristine"},[]]
+1 onStepLeave -> destroy: step, destroyed, history               ["b",true,["a","b"],{"a":"completed","b":"active","c":"pristine"},[]]
+1 onStepLeave -> updateField: step, destroyed, history           ["b",false,["a","b"],{"a":"completed","b":"active","c":"pristine"},[]]
+1b reset + new goTo(c) inside onStepLeave: step, history         ["c",["a","b","c"],{"a":"completed","b":"visited","c":"active"}]
+2a onStateChange resets on completion: onComplete calls          [{"data":{"x":0},"completedInside":false}]
+2b onValidation destroys: validate() result                      {"valid":true}
+3a validateAll across destroy: result, validators called         [{"valid":true,"steps":[{"stepId":"a","valid":true},{"stepId":"b","valid":true},{"stepId":"c","valid":true}],"firstInvalidStepId":null,"invalidStepIds":[]},["a","b"]]
+3b conditional across destroy: guards called                     ["one","two"]
+4a outdated onSubmit rejects: goNext, onError                    ["rejected:old request",["old request"]]
+4b outdated lazy target load fails: goNext, onError              ["rejected:Failed to load step \"b\": chunk gone",["Failed to load step \"b\": chunk gone"]]
+5 after runReset with goNext started in onReset: isBusy, isNavigating [true,false]
+5b after runCancel with goNext started in onReset: isBusy, isNavigating [true,false]
+6 cancel() returned from definition.onCancel: outcome, isBusy    ["HANGS",true]
+7a updater destroys: data.x, notifications                       [42,[["onDataChange",42],["watch",42]]]
+8 currentStep identical after late load                          false
+9 destroy in events.onSubmit: resolver called afterwards, step   [["resolver","resolver"],"a"]
+10 veto after data change: internal outcome                      "vetoed"
+```
+
+With the fix:
+
+```
+1 onStepLeave -> reset: step, destroyed, history                 ["a",false,["a"],{"a":"active","b":"pristine","c":"pristine"},[]]
+1 onStepLeave -> destroy: step, destroyed, history               ["a",true,["a"],{"a":"active","b":"pristine","c":"pristine"},[]]
+1 onStepLeave -> updateField: step, destroyed, history           ["a",false,["a"],{"a":"active","b":"pristine","c":"pristine"},[]]
+1b reset + new goTo(c) inside onStepLeave: step, history         ["c",["a","c"],{"a":"visited","b":"pristine","c":"active"}]
+2a onStateChange resets on completion: onComplete calls          []
+2b onValidation destroys: validate() result                      {"valid":false,"errors":{"general":"Validation error occurred"}}
+3a validateAll across destroy: result, validators called         [{"valid":false,"steps":[],"firstInvalidStepId":null,"invalidStepIds":[]},["a"]]
+3b conditional across destroy: guards called                     ["one"]
+4a outdated onSubmit rejects: goNext, onError                    ["resolved",[]]
+4b outdated lazy target load fails: goNext, onError              ["resolved",[]]
+5 after runReset with goNext started in onReset: isBusy, isNavigating [true,true]
+5b after runCancel with goNext started in onReset: isBusy, isNavigating [true,true]
+6 cancel() returned from definition.onCancel: outcome, isBusy    ["settled",false]
+7a updater destroys: data.x, notifications                       [0,[]]
+8 currentStep identical after late load                          true
+9 destroy in events.onSubmit: resolver called afterwards, step   [[],"a"]
+10 veto after data change: internal outcome                      "outdated"
+```
+
+The last line reads the internal outcome of the operation through the private `runOperation` (nothing public shows it until FINDING-2 and 3 are fixed); every other line uses the public API.
+
+**Decisions (maintainer, 2026-12-03; the reviewer's verdicts were accepted).**
+
+- **A. The completion boundary.** Group 2 dropped a completion when the data changed during `definition.onComplete`: the handler had run, the wizard was not completed, and the next submit ran the handler again (a second order). Decided: the operation captures the validated payload before it calls the handler; the handler, the plugins' `onComplete` and the `onComplete` event receive that payload; once the handler has answered, the wizard is completed if the session is still the operation's, whatever was typed meanwhile. *What the wizard's `data` is afterwards:* **the later edits stay.** The data is the application's: it can be written on a completed wizard as well, so "the data of a completed wizard is what was submitted" was never an invariant, and the machine taking a write back would be a write of its own that needs its own `onDataChange`. The record of what was completed is the payload. (The payload is a shallow copy, so that an updater that changes the data in place cannot reach it.)
+- **B. A hook that writes wizard data.** Group 2 dropped an operation for any change of the data, a hook's own included, because the machine cannot tell it from typing (the id arrives after an `await`). The common "`onSubmit` creates a record, stores its id, the wizard moves on" would never advance. Decided: **`onSubmit` may return a patch** (`void | Partial<T>`, sync or async, also lazily loaded). The machine first makes sure that the data revision the operation validated still holds, then applies the patch as the operation's own write (announced like any write; a field a listener derives from it synchronously is part of it; the transition is resolved against the result). *Re-validation:* **none.** The validator judged what the user entered, before the request was sent; the patch is what the request produced, and a verdict against it could only refuse a move whose side effect has happened and repeat the side effect on the retry. Validators, guards, resolvers, `beforeTransition` and `onLeave` stay pure: a write from them still drops the operation.
+- **C. Which validation publishes the visible verdict.** The API reference promised that only the latest validation of a step writes; the validation of an operation writes whenever its data is unchanged, so an older `goNext()` that answers "invalid" after a newer `validate()` answered "valid" about the same data overwrites it. The reviewer preferred: the operation keeps its authority to refuse its own move, and `validationRun` decides what is published. Decided the other way, as the documented exception: **the refusing operation owns the verdict it acts on.** Under the reviewer's rule that case ends with a "Next" that is refused, a step marked for it or not, and a validation slice that says "valid": a refusal nobody can see the reason of, in a binding where the result is a bare `false`. An older verdict that the next click replaces is the smaller evil. The implementation was this already; the API reference, the guide, the migration guide and the changesets now say so. No walkthrough of `schema-registration` had to change: `*-stale-answer-overwrites-newer`, `*-stale-pass-hides-an-error` and `*-stale-answer-on-next-step` are about two `validate()` calls, or about data that changed, where "latest" still decides.
+
+**Decided with the fix, where the brief left it open.**
+
+- *A reset during `validateAll()`.* The run stops and resolves the summary of a destroyed machine (`valid: false`, no steps), as a superseded `validate()` resolves "not valid" (decision 10): a caller that goes on after `(await validateAll()).valid` must not go on with a wizard that was reset. It used to finish, with the remaining validators running on the data of the reset wizard.
+- *The dynamic reads of a destroyed machine.* `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()` and `canNavigateToStep()` no longer run guards and resolvers there (decision 13: terminal): they resolve `null`, `null`, `[]` and `false`. The snapshot calls none either: `progress.isLastStep` is what was last found out for that step and data, and `false` when it was never asked. Across a *reset* these questions finish, each about the one data object it started with (`getAvailableSteps()` and the history walk read the data once now).
+- *`cancel()` from its own handler.* Acknowledged: it resolves at once and does nothing, while the handler is being called. After an `await` the machine cannot tell, and the handler would wait for itself: documented.
+- *A validator that throws after the data changed* is still reported (group 2 documented that, and the reviewer kept it); every other late failure of an outdated operation is dropped.
+
+**What changed, and the tests.**
+
+| # | Root cause | Change | Tests |
+|---|---|---|---|
+| 1 | No check between a synchronous call into user code and the commit. | `navigateToStep()`: `droppedAs(op)` after `events.onStepLeave`; the commit (`op.committed = "move"`, history, statuses, current step) is one block without user code; `isSuperseded(op)` after `events.onStepEnter`. `initializeFirstStep()`, `reset()`, `restore()`, `clearHistory()` check the session after each of their announcements. | `packages/core/tests/session-boundaries.test.ts`, "a listener ends the session under a move that is being made" (four listener sites times `reset` / `restore` / `cancel` / `destroy` / `updateField`, for `goNext`, `goTo`, `goPrevious`, `submit`, a lazy target, a replacement move started inside the listener), "… after the step has been left", "the entry of the first step"; `packages/state/tests/session-boundaries.test.ts`. |
+| 2 | Events read the live state and were fired one after the other without a look in between. | `complete()` hands the captured payload to the plugins and the event and checks after `onStateChange` and between the plugins; `runValidation()` checks after `onValidation`, after the report of a listener that threw and after the state change, and returns the superseded result; `settleValidation()` checks between announcing the `"error"` mark and reporting the refusal; `handleError()` captures its context before `events.onError` and tells no plugin of a session that ended there; `writeData()` / `emitDataChange()` check between `onStateChange`, `onDataChange`, each watcher and the plugins. `PluginHost.dispatchComplete` / `dispatchReset` / `dispatchDataChange` / `dispatchError` take a stop predicate, `dispatchInit` skips a plugin that is gone. | same file, "events are not delivered to, or after, a session that is over", "a write and the session". |
+| 3 | Loops re-read the state and went on. | A stop predicate through `resolveTransition()` (optional fourth argument), `resolveStepInDirection()`, `resolveHistoryPreviousTarget()`, `askGuards()`; `validateAll()`, `canSubmit()`, `getAvailableSteps()` check after every guard, load and validator. | same file, "loops stop calling user code once the session is over", "the dynamic reads of a destroyed machine call no user code"; three existing tests changed (below). |
+| 4 | `runOperation()` asked only "superseded?" before it reported, and the target's load reported before it looked at the data. | The catch of `runOperation()` returns `droppedAs(op)` first; an operation's own refusal (`op.refusal`) is rethrown as it is; the prepare of the target takes `isDropped(op)` as "stale"; `droppedAs()` knows `op.committed`, so that an edit during the target's `onEnter` or during `onComplete` hides no failure. | same file, "a failure of an operation whose data has changed is dropped"; `packages/core/tests/completion-boundary.test.ts`. |
+| 5 | `forceLoadingOff()` ran a second time after the machine's reset, and at the end of a cancel. | `runReset()` / `runRestore()` retire once, before the machine is called (a refused restore puts the references back); `runCancel()` turns the flags of the work it supersedes off when it starts, its session is retired at the reset it ends with (`handleStateChange()` sees the first state change of a pending cancel that finds the machine free), and its end releases only its own reference. `pendingCancel` is gone: a `runCancel()` while a cancel of the manager still owns the machine starts none (it joins, or is the acknowledged call of a handler). | `packages/state/tests/loading-ownership.test.ts`. |
+| 6 | The joining `cancel()` returned the promise that waits for the caller. | `CancelOperation.inHandler`, on for the synchronous part of a handler call: `cancel()` resolves at once then. | `session-boundaries.test.ts`, "cancel() from inside its own handler"; `loading-ownership.test.ts` (through the binding action). |
+| 7 | `updateData()` did not look after its updater; `destroy()` kept the watchers. | The session is checked after the updater; `destroy()` clears the watcher map; `watchField()` on a destroyed machine registers nothing. | `session-boundaries.test.ts`, "a write and the session". (That the map is cleared has no public observable: the test asserts what a caller can see, that a late registration and an old disposer do nothing.) |
+| 8 | `loadStep()` installed whatever arrived. | Not installed once destroyed; kept across a reset. | `session-boundaries.test.ts`, "a lazy load that answers after destroy()". |
+| 9 | `events.onSubmit` was followed by the resolver without a look. | `settleSubmit()` (one place for both callers) returns `droppedAs(op)` after the event; `runValidation()` checks again after `prepareSteps()`; `loadPreparedSteps()` after each load report. | `session-boundaries.test.ts`, "a callback that starts the next phase directly". |
+| 10 | The veto was read before the revision. | `droppedAs(op)` before `!proceed`; `runOperation()` returns `"superseded"` for any operation whose session is over when it returns. One precedence, in the JSDoc of `OperationOutcome`: superseded, outdated, vetoed, done. | `session-boundaries.test.ts`, "how an operation ended: one precedence" (reads the internal outcome). |
+| A | see above | `complete()`: payload captured, `op.committed = "completion"`, only `isSuperseded(op)` afterwards. | `packages/core/tests/completion-boundary.test.ts`; `data-changed-operations.test.ts` rewritten for it. |
+| B | see above | `SubmitHandler<T>` returns `void \| Partial<T>`; `settleSubmit()` / `applyOperationPatch()`; `runComposedHookParts()` and `sequence()` merge the patches of a composed hook (`asDataPatch`, `mergeDataPatches` in `lazy-steps.ts`); `writeData()` is the one place the data is written. | `packages/core/tests/onsubmit-patch.test.ts`. |
+| C | see above | Documentation only. | `packages/core/tests/validation-coherence.test.ts`, "the validation of an operation and a newer validate() about the same data". |
+
+**Existing library tests that changed**, each because a decision reversed what it stated: `data-changed-operations.test.ts` (a change during `onComplete` no longer drops: the two table rows are gone and "submit(): a change during onComplete …" asserts the completion; "a hook that fails after the data changed" asserts that nobody is told), `destroy-terminal.test.ts` (the four dynamic reads answer "none"), `validate-all-marks.test.ts` and `lazy-steps.test.ts` (a `validateAll()` superseded by a reset resolves no summary), and `edge-cases.test.ts` / `performance.test.ts` (typing only: a definition is invariant in its data type since `onSubmit` returns `Partial<T>`, so a machine built from a `WizardDefinition<WizardData>` no longer takes the type of its data from the initial data).
+
+**Effect on the catalog.** No marker and no pin was for this finding; none was added and none changed its observation. `identity-verification` uses the patch: the check of the personal details answers with the reference of the applicant's file, and `onSubmit` returns it (`applicantId`). `verified` asserts it on the next step; `double-click-during-a-check` asserts that the patch of a dropped move is not applied and that the second click, with a new reference, goes through; new walkthroughs `reference-from-the-first-check` (applied when the request has answered, replaced when the step is submitted again), `outage-on-the-first-check` (a failing `onSubmit` applies nothing) and `edit-while-the-application-is-filed` (decision A: an edit during `onComplete` does not take the completion back; what was filed is the validated payload). The probe `runner-probe-async` has `patch-from-a-lazy-onsubmit`: the patch of a lazily loaded `onSubmit`, and the dependent field the runner derives from it inside the same write, in every runner. A listener that resets from inside an event is **not expressible** in a walkthrough (a `ScenarioInstance` has no place for an application's listeners): the README says so under "What a walkthrough cannot express" and names the library tests.
+
+**For the next group** (the outcome for the bindings, and the rollback of a failed `onEnter`). Commit status and session ownership are two things, and the operation carries both: `op.committed` says whether the point of no return has been passed (`"move"`: set in `navigateToStep()` in one block with the history, the statuses, the current step and the visited list, with no user code inside; `"completion"`: set in `complete()` right before the handler is called), `isSuperseded(op)` says whether the session is still the operation's. Before the commit `droppedAs(op)` can answer `"outdated"`; after it, it cannot. A failed `onEnter` may take the committed state back only while `!isSuperseded(op)` (the catch in `navigateToStep()` is the place, and it already tells the two apart). The outcome an operation returns is already normalised in `runOperation()`: `"superseded"` whenever the session is over when it returns, then `"outdated"`, `"vetoed"`, `"done"`.
+
+**Verified.** Run on 2026-12-03: the script above printed the first block against the packages built from `9db82e2` and the second against the packages built with the fix.
+
+---
+
+## FINDING-40: a write from inside an `updateData` updater is silently undone, and nobody is told
+
+**Found in:** the review follow-up for groups 1 and 2 (2026-12-03), while auditing what user code can do before a call of the machine returns (FINDING-39.7). Kind: defect. Severity: Medium. **Not fixed here:** it is the re-entrant write of FINDING-30 at another call site, and belongs to its group (persistence and observer semantics, decision 19), which decides the order and the content of data notifications when a write is made from inside another one.
+
+**What I did.** Called `updateData()` with an updater that writes a field itself (`machine.updateField("y", 1)`) and then returns a new object computed from the data it was handed (`{ ...data, x: 2 }`).
+
+**What happened.** The inner write is committed and announced: `onDataChange` and the watcher of `y` hear `0 → 1`. Then the outer write commits what the updater returned, which was computed from the data *before* the inner write: `y` is `0` again. The second `onDataChange` reports `changed: ["x"]` with `prev.y === 0` and `next.y === 0`. The data holds `y: 0`; every listener and the watcher were last told `y: 1`, and nobody was told that it went back.
+
+**What I expected.** One of two things, both of which can be written down: the inner write survives (the updater's result is applied to the data as it is when the updater returns, or the updater is handed that data), or the outer write reports every field it changes against the data the listeners were last told about (`changed: ["x", "y"]`, `prev.y === 1`). What happens is neither: a field changes without a notification, and `prev` of the second notification is not what the first one called `next`.
+
+`updateData()` takes `prevRef` and its shallow copy `prevSnapshot` before it calls the updater, and diffs and announces against that copy afterwards, whatever the updater did to the state meanwhile (`packages/core/src/machine/wizard-machine.ts`). Since FINDING-39.7 it looks at the *session* after the updater; it does not look at the data.
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`:
+
+```js
+import { WizardMachine } from "@wizardkit/core";
+
+const heard = [];
+const machine = new WizardMachine(
+	{ id: "w", initialStepId: "a", steps: { a: { id: "a" } } },
+	{},
+	{ x: 0, y: 0 },
+	{ onDataChange: (prev, next, changed) => heard.push({ changed, y: [prev.y, next.y] }) },
+);
+machine.watchField("y", (next, prev) => heard.push({ watch: "y", from: prev, to: next }));
+
+machine.updateData((data) => {
+	machine.updateField("y", 1); // a write from inside the updater
+	return { ...data, x: 2 }; // computed from the data the updater was handed
+});
+
+console.log("data:", JSON.stringify(machine.snapshot.data));
+for (const entry of heard) console.log(JSON.stringify(entry));
+```
+
+```
+data: {"x":2,"y":0}
+{"changed":["y"],"y":[0,1]}
+{"watch":"y","from":0,"to":1}
+{"changed":["x"],"y":[0,0]}
+```
+
+**Affected.** `WizardMachine` and every binding (`actions.updateData`). A persistence plugin saves the final data (`y: 0`), so a stored draft is right; a listener that keeps what it was told (a derived total, an analytics field) is not.
+
+**Suggested fix.** With FINDING-30: when the state's data is no longer the object the updater was handed, diff and announce against the data as it is then (the listeners' last `next`), so that the write reports `y` as well; or refuse a write from inside an updater, documented. A test next to `packages/core/tests/data-change.test.ts`.
+
+**Pinned by.** Nothing: recorded with its reproduction for the group that takes it.
+
+**Verified.** Run on 2026-12-03 against the packages built with the fix of FINDING-39: the output above is what it printed. The behaviour is older than that fix (`updateData()` has diffed against its own copy since the field diff was introduced).
 
 ---
 

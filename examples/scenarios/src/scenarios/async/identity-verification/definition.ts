@@ -12,12 +12,22 @@ import type { VerificationContext } from "./verification-service";
  * The `onSubmit` of a step: the service checks what the step collected
  * before the wizard moves on. The check gets the signal of the context, so
  * it ends when the session does.
+ *
+ * The check of the personal details answers with the reference of the
+ * applicant's file, and the wizard keeps it for the application. The hook
+ * **returns** it as a patch of the data and does not write it with
+ * `updateField()`: a write while a move is being made drops that move,
+ * whoever makes it, and a hook that wrote the reference itself would keep
+ * the wizard on its step for good (every attempt gets a new reference). The
+ * wizard applies what is returned only if the visitor has not typed
+ * meanwhile, and moves on with the result.
  */
 const check =
 	(stage: Stage): SubmitHandler<VerificationData> =>
-	(data, ctx) => {
+	async (data, ctx) => {
 		const { verification, signal } = ctx as VerificationContext;
-		return verification.check(stage, data, signal);
+		const applicantId = await verification.check(stage, data, signal);
+		return applicantId === undefined ? undefined : { applicantId };
 	};
 
 /**
@@ -33,6 +43,10 @@ const check =
  * last step is finished (`submit()`). A jump through the step list (`goTo()`)
  * validates the step it leaves and does not submit it. The service therefore
  * refuses an application that names data it has not checked.
+ *
+ * The first check also produces something: the reference of the applicant's
+ * file (`applicantId`). It reaches the wizard data as the patch that
+ * `onSubmit` returns, see `check` above.
  */
 export function createVerificationDefinition(): WizardDefinition<VerificationData> {
 	return createWizard<VerificationData>("identity-verification")

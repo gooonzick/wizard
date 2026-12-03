@@ -32,6 +32,8 @@ import type {
 // - options of a select and of a radio group that depend on the data, and
 //   options that a hook loaded into a service of the context;
 // - a dependent field (`derive`);
+// - a patch that a lazily loaded `onSubmit` returns, and the dependent field
+//   the runner derives from it inside the same write;
 // - the binding's loading and navigation slices;
 // - a fixture that outlives a `remount` and records what was submitted.
 
@@ -78,12 +80,19 @@ interface AsyncProbeOptions extends ScenarioCreateOptions {
 	lazyIntro?: boolean;
 	/** The draft is kept in the fixture's storage (persistence plugin). */
 	persist?: boolean;
+	/**
+	 * The loaded details step has an `onSubmit`: the booking service reserves
+	 * the seats (gate `reserve`) and answers with what it reserved, which the
+	 * hook returns as a patch of the wizard data.
+	 */
+	reserve?: boolean;
 }
 
 interface AsyncProbeFixture extends ScenarioFixture {
 	// Gates: `welcome` (onEnter of the first step), `check` (its validator),
 	// `load:intro` and `load` (the lazy steps), `rooms` (onEnter of the details
-	// step), `submit` (onComplete) and `leave` (onCancel).
+	// step), `reserve` (its loaded onSubmit, with `options.reserve`), `submit`
+	// (onComplete) and `leave` (onCancel).
 	gates: Gates;
 	/** What the persistence plugin stored: survives a remount. */
 	draft: PersistedWizardSnapshot<AsyncProbeData> | null;
@@ -98,6 +107,8 @@ const WELCOME_ERROR = "The welcome service is down";
 const LOAD_ERROR = "The details step could not be loaded";
 const ROOMS = ["blue", "green"];
 const SEAT_PRICE = 10;
+/** No room is opened for fewer: the service reserves at least this many. */
+const MIN_SEATS = 2;
 
 const TIMES: Record<string, string[]> = {
 	repair: ["09:00", "10:30"],
@@ -155,7 +166,7 @@ function createServices(
 	};
 	let loadFailuresLeft = options.failLoadTimes ?? 0;
 
-	return {
+	const services = {
 		async welcome(): Promise<void> {
 			await gates.pass("welcome");
 			await latency();
@@ -184,6 +195,19 @@ function createServices(
 					data.seats !== null && data.seats >= 1
 						? { valid: true }
 						: { valid: false, errors: { seats: "Add at least one seat" } },
+				// What the reservation produced is returned, not written: the
+				// wizard applies it as the move's own write.
+				...(options.reserve
+					? { onSubmit: (data: AsyncProbeData) => services.reserve(data) }
+					: {}),
+			};
+		},
+		/** Reserves the seats and answers with what was reserved. */
+		async reserve(data: AsyncProbeData): Promise<Partial<AsyncProbeData>> {
+			await gates.pass("reserve");
+			return {
+				seats: Math.max(data.seats ?? 0, MIN_SEATS),
+				room: data.room || ROOMS[0],
 			};
 		},
 		async submit(data: AsyncProbeData): Promise<void> {
@@ -192,6 +216,7 @@ function createServices(
 		},
 		leave: () => gates.pass("leave"),
 	};
+	return services;
 }
 
 type Services = ReturnType<typeof createServices>;
@@ -734,6 +759,69 @@ const dependentOptions: AsyncProbeWalkthrough = {
 	],
 };
 
+const patchFromALazyOnSubmit: AsyncProbeWalkthrough = {
+	id: "patch-from-a-lazy-onsubmit",
+	title:
+		"The patch a lazily loaded onSubmit returns, and the field derived from it, are in the data on the next step",
+	options: { reserve: true, hold: ["reserve"] },
+	steps: [
+		{ do: "fill", data: booked },
+		{ do: "next", expect: { step: "details" } },
+		{
+			do: "fill",
+			data: { seats: 1 },
+			expect: { data: { seats: 1, total: 10, room: "" } },
+		},
+		{
+			do: "next",
+			pending: "go",
+			expect: {
+				step: "details",
+				// The reservation is on its way: nothing has been written.
+				data: { seats: 1, total: 10, room: "" },
+				busy: ["go", "onSubmit:details"],
+				fixture: { waiting: ["reserve"] },
+				isBusy: true,
+				loading: { isNavigating: true },
+			},
+		},
+		{ do: "release", gate: "reserve" },
+		{
+			// The service reserved two seats in the blue room, and the hook
+			// returned that. The runner derives the total from the seats
+			// (`derive`, an `onDataChange` listener that writes) while the patch
+			// is announced: that write belongs to the patch, and the move goes
+			// on with all three.
+			do: "await",
+			pending: "go",
+			expect: {
+				step: "confirm",
+				banner: null,
+				data: { seats: MIN_SEATS, total: MIN_SEATS * SEAT_PRICE, room: "blue" },
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+		},
+		{
+			do: "next",
+			expect: {
+				completed: true,
+				fixture: {
+					submitted: [
+						{
+							...initialData,
+							...booked,
+							seats: MIN_SEATS,
+							total: MIN_SEATS * SEAT_PRICE,
+							room: "blue",
+						},
+					],
+				},
+			},
+		},
+	],
+};
+
 const navigationSlice: AsyncProbeWalkthrough = {
 	id: "navigation-slice",
 	title: "The binding's navigation slice follows the wizard",
@@ -873,7 +961,7 @@ export const asyncProbeScenario = defineScenario<
 	group: "async",
 	title: "Runner probe, asynchronous",
 	summary:
-		"Test fixture: gated services, overlapping actions, lazy steps, validateAll, reset(data), dependent options and a remount.",
+		"Test fixture: gated services, overlapping actions, lazy steps, validateAll, reset(data), dependent options, a patch from onSubmit and a remount.",
 	features: [
 		"WizardBuilder.onCancel",
 		"StepBuilder.onEnter",
@@ -884,6 +972,7 @@ export const asyncProbeScenario = defineScenario<
 		"WizardEvents.onDataChange",
 		"createPersistencePlugin",
 		"reset with data",
+		"data patch from onSubmit",
 	],
 	createFixture: createAsyncProbeFixture,
 	create: (options = {}, fixture = createAsyncProbeFixture(options)) => {
@@ -939,6 +1028,7 @@ export const asyncProbeScenario = defineScenario<
 		validateEveryStep,
 		resetToData,
 		dependentOptions,
+		patchFromALazyOnSubmit,
 		navigationSlice,
 		leaveConfirmation,
 		remountKeepsDraft,

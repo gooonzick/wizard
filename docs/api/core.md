@@ -73,7 +73,7 @@ type StepLoader<T> = () => Promise<
 
 - The loader may resolve to the implementation or to a module namespace; an object `default` export wins over named exports.
 - Every loaded hook must be a function — a non-function `validate` / `onEnter` / `onLeave` / `onSubmit` is a load error (`WizardStepLoadError`, `TypeError` cause).
-- A hook defined on both the skeleton and the loaded implementation is **composed**, not replaced: `validate` becomes `combineValidators(skeleton, loaded)` (both must pass, errors merged); `onEnter` / `onLeave` / `onSubmit` run the skeleton's hook first, then the loaded one. A hook only one side defines is used as-is (a loaded key that is `undefined` keeps the skeleton's hook), so `.required("x").lazy(...)` keeps its required check. The merged definition does not keep `load`.
+- A hook defined on both the skeleton and the loaded implementation is **composed**, not replaced: `validate` becomes `combineValidators(skeleton, loaded)` (both must pass, errors merged); `onEnter` / `onLeave` / `onSubmit` run the skeleton's hook first, then the loaded one (both `onSubmit`s are handed the same data, and the [patches](#submithandler) they return are applied as one write, the loaded fields last). A hook only one side defines is used as-is (a loaded key that is `undefined` keeps the skeleton's hook), so `.required("x").lazy(...)` keeps its required check. The merged definition does not keep `load`.
 - A successful load is cached for the lifetime of the machine; a failed load is not cached and is retried by the next attempt.
 
 See [Lazy Steps](../defining-wizards.md#lazy-steps) for when loads happen.
@@ -412,12 +412,22 @@ type StepGuard&lt;T&gt; = (data: T, ctx: WizardContext) => SyncOrAsync&lt;boolea
 
 ## Transition Utilities
 
-### `resolveTransition(transition, data, ctx)`
+### `resolveTransition(transition, data, ctx, shouldStop?)`
 
 Resolve a transition to a step ID.
 
 ```ts
 const nextStepId = await resolveTransition(step.next, data, context);
+```
+
+`shouldStop` is optional, for a caller that may lose interest while a branch of a conditional transition is answering (its wizard was reset or destroyed): it is asked after every branch, and once it says yes no further branch is asked and the result is `null`. The caller checks the same thing before it uses the result.
+
+```ts
+let cancelled = false;
+const nextStepId = await resolveTransition(step.next, data, context, () => cancelled);
+if (!cancelled) {
+  // use nextStepId
+}
 ```
 
 ### `evaluateGuard(guard, data, ctx)`
@@ -514,7 +524,10 @@ class WizardMachine<T> {
   setData(data: T): void;
   /** Update one top-level field. Object.is no-op guard. Fires onDataChange with changedFields=[field]. (WIZ-010) */
   updateField<K extends keyof T>(field: K, value: T[K]): void;
-  /** Subscribe to one field. Returns an unsubscribe function. (WIZ-010) */
+  /**
+   * Subscribe to one field. Returns an unsubscribe function. (WIZ-010)
+   * destroy() drops every watcher; on a destroyed wizard nothing is registered.
+   */
   watchField<K extends keyof T>(field: K, callback: (newValue: T[K], oldValue: T[K]) => void): () => void;
 
   // Validation & submission
@@ -561,7 +574,9 @@ class WizardMachine<T> {
    * as busy. A second cancel() while one is pending joins it (same promise,
    * the handlers run once). A reset() or restore() while it is pending
    * supersedes it: it does not reset again and its promise resolves. Rejects
-   * when a handler throws, after it has reset.
+   * when a handler throws, after it has reset. A cancel() that one of its own
+   * handlers makes while it is being called (before its first await) resolves
+   * at once and does nothing; after an await it would wait for itself.
    */
   cancel(): Promise<void>;
 
@@ -570,7 +585,9 @@ class WizardMachine<T> {
   /** A status set here is yours: validateAll() never takes an "error" off that was set with it. */
   setStepStatus(stepId: StepId, status: StepStatus): void;
 
-  // Query
+  // Query. These four call your guards and transition resolvers, each about
+  // the one data object the wizard holds when the call is made. On a
+  // destroyed wizard they call nothing and answer "none" (see below).
   getNextStepId(): Promise<StepId | null>;
   getPreviousStepId(): Promise<StepId | null>;
   canNavigateToStep(stepId: StepId): Promise<boolean>;
@@ -595,12 +612,13 @@ class WizardMachine<T> {
 
 `destroy()` ends the wizard, not only its plugins.
 
-- **Operations in flight** (a navigation, `submit()`, `validate()`, `cancel()`, the entry of the first step) stop where they are waiting: no further hook, no `onComplete`, no event, no `onError`. Their promises resolve. A request a hook has already sent is not taken back.
+- **Operations in flight** (a navigation, `submit()`, `validate()`, `validateAll()`, `canSubmit()`, `cancel()`, the entry of the first step) stop where they are waiting: no further hook, validator, guard or resolver, no `onComplete`, no event, no `onError`. Their promises resolve. A request a hook has already sent is not taken back. The same holds when the `destroy()` is called from a listener the wizard is calling: nothing is committed after it and no further recipient is told.
 - **`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit`, `cancel`** reject with [`WizardDestroyedError`](#wizarddestroyederror). No user code runs and `onError` is not called.
 - **`validate()`, `validateAll()`** run no validator and answer "not valid": `validate()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, `validateAll()` resolves `{ valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }`.
-- **`updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus`, `clearHistory`** do nothing and do not throw.
-- **`canSubmit()`** resolves `false`; **`preloadStep()`** resolves without loading; **`watchField()`** returns an unsubscribe function and never calls the watcher.
-- **Reads keep answering** with the state the wizard was destroyed in: `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`, `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()`, `canNavigateToStep()`. `isBusy` is `false`.
+- **`updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus`, `clearHistory`** do nothing and do not throw. An updater that destroys the wizard itself writes nothing.
+- **`canSubmit()`** resolves `false`; **`preloadStep()`** resolves without loading. **`watchField()`**: `destroy()` drops every watcher, and a call afterwards registers nothing and returns an unsubscribe function that does nothing.
+- **The frozen state keeps answering**, with the state the wizard was destroyed in and without calling any code of the application: `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`. `isBusy` is `false`. A lazy step whose load answers after the destroy is not installed, so `currentStep` stays the object it was. `snapshot.progress.isLastStep` is what the wizard last found out for that step and data, and `false` when nobody had read the snapshot since the last change: a destroyed wizard does not call the transition and the guard to find out.
+- **The questions that are answered by calling the application's guards and transition resolvers** are answered "none" without calling them: `getNextStepId()` and `getPreviousStepId()` resolve `null`, `getAvailableSteps()` resolves `[]`, `canNavigateToStep()` resolves `false`. One that is in flight when the wizard is destroyed asks no further guard and resolves the same. (Until 2.0 these ran user code on a destroyed wizard.)
 
 See [Reset, cancel and destroy while the wizard is working](../defining-wizards.md#reset-cancel-and-destroy-while-the-wizard-is-working).
 
@@ -612,14 +630,19 @@ See [Reset, cancel and destroy while the wizard is working](../defining-wizards.
 - **a mark of an earlier run is taken off** when this run finds the step valid, or does not validate it because its `enabled` guard says no. The step gets back the status the mark replaced: `"completed"` (the progress returns with it), `"visited"`, `"pristine"`, and for the current step `"active"` or `"completed"`. Where the run knows what the guard says now, it applies it as a navigation would: a step that is disabled is `"skipped"` (never the current step), and a step whose mark replaced `"skipped"` and that is enabled is `"pristine"`;
 - **only its own marks.** An `"error"` from a refused `goNext()` / `goTo()` / `submit()`, from `setStepStatus()`, or from a `restore()`d state stays. A mark stops being `validateAll`'s as soon as anything else writes the status of the step (the wizard enters or leaves it, a guard refresh skips it, `setStepStatus()`), and `reset()`, `restore()` and `clearHistory()` forget the marks;
 - `validate()` on the current step takes a mark of `validateAll` off the same way, giving the step back what it had;
-- a run that `reset()` / `cancel()` / `restore()` / `destroy()` superseded writes nothing.
+- a run that `reset()` / `cancel()` / `restore()` / `destroy()` superseded writes nothing, calls no further guard or validator and resolves the summary of a destroyed wizard (`valid: false`, no steps).
 
 ### Validation and outdated operations
 
-- **The validation state** (`isValid`, `validationErrors`) is written by the latest validation of the step the wizard is on, and by no other: not by a `validate()` that a newer validation overtook, and not by one whose step was left meanwhile. Such a call still resolves what its validator answered; no `onValidation` fires.
+- **The validation state** (`isValid`, `validationErrors`) is written by the latest `validate()` of the step the wizard is on: not by a `validate()` that a newer validation overtook, and not by one whose step was left meanwhile. Such a call still resolves what its validator answered; no `onValidation` fires.
+- **The validation of a navigation or a submit is the exception.** The verdict `goNext()`, `goTo()` or `submit()` acts on is written whenever the data is still what it validated, also when a `validate()` that was started after it answered first: a refused move always shows why it was refused. An older "invalid" of a `goNext()` therefore replaces a newer "valid" of a `validate()` about the same data (the step is marked `"error"`, the call rejects). A `validate()` that is still pending then, and was started last, writes when it answers.
 - **A superseded `validate()`** (`reset()`, `cancel()`, `restore()`, `destroy()` while it waited) resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, whatever its validator answers, and writes and reports nothing.
 - **A validator that throws** is reported to `onError` (phase `"validation"`) once, and the verdict `{ valid: false, errors: { general: "Validation error occurred" } }` is what `validate()` resolves, what the state holds and what the `WizardValidationError` of a refused `goNext()` / `goTo()` / `submit()` carries. `validate()` on a lazy step whose load fails does the same with `{ general: "Failed to load step" }`.
-- **`goNext()`, `goTo()` (without `skipValidation`) and `submit()` are decided on the data their validator was given.** When the data changes (an `updateField` / `updateData` / `setData` that changes a top-level field) after the validator was called and before the step has been left or the wizard completed, the operation is dropped at its next step: no `onSubmit`, no further `beforeTransition`, no `onLeave`, no `onComplete` and none of their events; the wizard stays where it is; nothing is reported; the promise resolves. The same call made again starts from the validator. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` are never dropped for a data change.
+- **`goNext()`, `goTo()` (without `skipValidation`) and `submit()` are decided on the data their validator was given.** When the data changes (an `updateField` / `updateData` / `setData` that changes a top-level field) after the validator was called and before the operation is committed (the step has been left, or `definition.onComplete` has been called), the operation is dropped at its next step: no `onSubmit`, no further `beforeTransition`, no `onLeave`, no `onComplete` and none of their events; the wizard stays where it is; nothing is reported; the promise resolves. The wizard notices the change when the code it was waiting for returns: a change does not interrupt a hook and does not free the wizard before that. The same call made again starts from the validator. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` are never dropped for a data change.
+- **A request that fails after the data changed** (a rejected `onSubmit` or `onLeave`, a plugin or a resolver that throws, a lazy target that fails to load) belongs to an operation that is dropped anyway: the promise resolves and `onError` hears nothing. After the commit there is no such thing: an `onEnter` of the target that fails, and a completion handler that fails, are reported whatever was written meanwhile.
+- **The patch of `onSubmit`** ([`SubmitHandler`](#submithandler)) is the operation's own write: applied only when the data is still what was validated, announced like any write, not validated again, and not a change that drops the operation. Every other write before the step has been left drops it, whoever makes it: a validator, a guard, a resolver, `beforeTransition`, `onLeave`, `onSubmit` itself through `updateField()`, or a listener of `onValidation`, `onSubmit`, `onStepLeave` or `onStateChange`.
+- **The completion boundary.** `definition.onComplete`, the plugins' `onComplete` and the `onComplete` event are handed the payload that was validated, captured before the handler is called. Once the handler has answered the wizard is completed, also when the data was written while it worked; such a write stays in `snapshot.data`.
+- **A listener that ends the session** (`reset()` / `restore()` / `cancel()` / `destroy()` from an event, a watcher, an updater or the synchronous part of a hook or a plugin) is obeyed on the line after its call: the operation commits nothing more, no further recipient is told, and a `validate()` resolves the superseded result.
 
 See [Validation and data that changes while the wizard is working](../defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
 
@@ -990,11 +1013,30 @@ type CompleteHandler<T> = (data: T, ctx: WizardContext) => SyncOrAsync<void>;
 
 ### SubmitHandler
 
-Handler called when step is submitted.
+Handler called when step is submitted: after the step's validation, before the wizard moves on or completes. It may return a patch of the wizard data.
 
 ```ts
-type SubmitHandler<T> = (data: T, ctx: WizardContext) => SyncOrAsync<void>;
+type SubmitHandler<T> = (
+  data: T,
+  ctx: WizardContext,
+) => SyncOrAsync<void | Partial<T>>;
 ```
+
+```ts
+.onSubmit(async (data) => {
+  const order = await api.createOrder(data);
+  return { orderId: order.id };
+})
+```
+
+- A returned plain object is applied by the wizard as a write of the operation itself, **if the data is still what the operation validated**. When the user typed while the handler worked, the move is dropped and the patch is not applied.
+- The write is announced like any other (`onStateChange`, `onDataChange`, field watchers, plugins) and does not drop the operation; a field a listener derives from it synchronously belongs to it. The `onSubmit` event, the `next` transition, the guards, `beforeTransition`, `onLeave` and `onComplete` are handed the data with the patch.
+- The step is not validated again for the patch.
+- A handler that throws or rejects applies nothing.
+- A lazily loaded `onSubmit` may return a patch as well. When the skeleton's and the loaded hook both return one, both are handed the same data and the patches are applied as one write, the loaded fields last.
+- Any other return value (`undefined`, `null`, a primitive, an array, an instance of a class) is ignored. A write with `updateField()` / `updateData()` / `setData()` from inside the handler is a change of the data like the user's, and drops the move.
+
+Because of the return type, `WizardStepDefinition<T>` and `WizardDefinition<T>` are **invariant** in `T`: a definition typed for a wider data type (`WizardDefinition<WizardData>`) is no longer assignable to one for a narrower type, and `new WizardMachine(definition, ctx, data)` takes its data type from the definition. Type the definition (`createWizard<MyData>(...)`).
 
 ### LifecycleHook
 

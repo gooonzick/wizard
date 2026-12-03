@@ -17,7 +17,7 @@ describe("Performance: WizardMachine", () => {
 		const start = performance.now();
 
 		for (let i = 0; i < 1000; i++) {
-			machine.updateData((d: { value: number }) => ({ ...d, value: i }));
+			machine.updateData((d) => ({ ...d, value: i }));
 		}
 
 		const end = performance.now();

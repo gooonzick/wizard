@@ -164,6 +164,7 @@ export const FEATURE_GROUPS = {
 		"async resolver",
 		"failing resolver or guard",
 		"failing submit and retry",
+		"data patch from onSubmit",
 		"early exit",
 		"form-level error",
 		"overlapping validations",

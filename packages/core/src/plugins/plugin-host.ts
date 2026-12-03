@@ -65,10 +65,14 @@ export class PluginHost<TData> {
 		return this.plugins;
 	}
 
-	/** Fire-and-forget onInit dispatch; rejections routed to the error reporter. */
+	/**
+	 * Fire-and-forget onInit dispatch; rejections routed to the error reporter.
+	 * A plugin that tears the wizard down (or removes a later plugin) from its
+	 * `onInit` is the last one initialised.
+	 */
 	dispatchInit(view: WizardMachineReadonly<TData>): void {
-		for (const plugin of this.plugins) {
-			if (!plugin.onInit) {
+		for (const plugin of [...this.plugins]) {
+			if (!plugin.onInit || !this.isLive(plugin)) {
 				continue;
 			}
 			try {
@@ -167,10 +171,19 @@ export class PluginHost<TData> {
 	 * the error reporter (phase "lifecycle"); remaining plugins still run. The
 	 * returned promise settles once every returned promise has settled and
 	 * NEVER rejects.
+	 *
+	 * `isSuperseded` is asked before every plugin: a plugin whose `onComplete`
+	 * ends the session (it resets the wizard) is the last one told.
 	 */
-	dispatchComplete(data: DeepReadonly<TData>): Promise<void> {
+	dispatchComplete(
+		data: DeepReadonly<TData>,
+		isSuperseded?: () => boolean,
+	): Promise<void> {
 		const pending: Promise<void>[] = [];
 		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				break;
+			}
 			if (!plugin.onComplete || !this.isLive(plugin)) {
 				continue;
 			}
@@ -190,9 +203,17 @@ export class PluginHost<TData> {
 		return Promise.all(pending).then(() => undefined);
 	}
 
-	/** Isolated onReset dispatch. */
-	async dispatchReset(): Promise<void> {
+	/**
+	 * Isolated onReset dispatch. Once `isSuperseded` says that the session
+	 * this reset began is over as well (a listener or a plugin reset again,
+	 * restored or destroyed), no further plugin is told: the reset that
+	 * replaced it dispatches its own.
+	 */
+	async dispatchReset(isSuperseded?: () => boolean): Promise<void> {
 		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				return;
+			}
 			if (!this.isLive(plugin)) {
 				continue;
 			}
@@ -200,13 +221,21 @@ export class PluginHost<TData> {
 		}
 	}
 
-	/** Isolated onDataChange dispatch (fire-and-forget from the machine). */
+	/**
+	 * Isolated onDataChange dispatch (fire-and-forget from the machine). Once
+	 * `isSuperseded` says that the session the write was made in is over, no
+	 * further plugin is told of it.
+	 */
 	async dispatchDataChange(
 		prev: DeepReadonly<TData>,
 		next: DeepReadonly<TData>,
 		changedFields: readonly (keyof TData)[],
+		isSuperseded?: () => boolean,
 	): Promise<void> {
 		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				return;
+			}
 			if (!this.isLive(plugin)) {
 				continue;
 			}
@@ -220,12 +249,18 @@ export class PluginHost<TData> {
 	/**
 	 * Isolated onError dispatch. A throw INSIDE a plugin's onError is swallowed
 	 * (at most console.error) — never re-routed, to prevent infinite recursion.
+	 * Once `isSuperseded` says that the session the error was reported in is
+	 * over, no further plugin is told of it.
 	 */
 	async dispatchError(
 		error: WizardError | Error,
 		ctx: ErrorContext<TData>,
+		isSuperseded?: () => boolean,
 	): Promise<void> {
 		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				return;
+			}
 			if (!plugin.onError || !this.isLive(plugin)) {
 				continue;
 			}

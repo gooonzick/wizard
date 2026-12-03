@@ -306,7 +306,7 @@ Without a flag an action must go through. Two flags say otherwise:
 | Flag | Meaning | A binding | `WizardMachine` |
 | --- | --- | --- | --- |
 | `refused: true` | The wizard says no: validation failed, there is no step to go to, another navigation or a cancel is in flight, something threw. For `cancel`: a cancel handler threw. | resolves `false` (`cancel()` rejects) | rejects |
-| `dropped: true` | The move is silently not made: a plugin vetoed it, a `reset()` / `cancel()` superseded it, or the data changed while it was being decided (after its validator was called and before it had left the step or completed the wizard). A superseded move is dropped whatever its request does afterwards: when that fails, nobody is told and the call still resolves. | must resolve `false` | resolves |
+| `dropped: true` | The move is silently not made: a plugin vetoed it, a `reset()` / `cancel()` superseded it, or the data changed while it was being decided (after its validator was called and before it had left the step, or before the completion handler was called). A move that is dropped is dropped whatever its request does afterwards: when that fails, nobody is told and the call still resolves. | must resolve `false` | resolves |
 
 `dropped` is the one ending that differs between the environments, and the interpreter knows it. Write it once:
 
@@ -317,6 +317,11 @@ Without a flag an action must go through. Two flags say otherwise:
 The bindings currently resolve `true` in all three cases (FINDING-2 for a veto, FINDING-3 for a move that was superseded or dropped for its data). See "Library bugs" for the marker such a step carries.
 
 A walkthrough gets a move dropped for its data by typing while the move waits at a gate: a runner never disables a control (contract rule 4), and a `fill` during a pending `next` is what an impatient user does. The hooks that had run by then have run (`onSubmit`, a plugin that said yes), and they run again when the walkthrough presses the button a second time: assert both.
+
+Two things about a dropped move have their own walkthroughs, and a scenario that comes near them asserts them the same way:
+
+- **A patch that `onSubmit` returns is the move's own write.** An `onSubmit` that stores what its request produced (the id of a record) returns it, and the wizard applies it only if nobody typed meanwhile. A move that is dropped drops the patch with it: after the `await` the data holds what was typed and not the id, and the fixture shows that the request was made all the same (`identity-verification / double-click-during-a-check`, `reference-from-the-first-check`, `outage-on-the-first-check`; the probe `patch-from-a-lazy-onsubmit` for a lazily loaded hook and a dependent field).
+- **The last moment a `fill` drops a submit is the call of the completion handler.** While `onComplete` is running (`busy: [..., "onComplete"]`) a `fill` drops nothing: the handler was called with what was validated, and when it answers the wizard is completed. `fixture` shows what was sent, `data` what was typed afterwards (`identity-verification / edit-while-the-application-is-filed`). A `fill` at an earlier gate of the same click (`validate`, `onSubmit`) still drops it.
 
 A `cancel` goes through when its handlers have answered and it has reset the wizard. A second `cancel` while one is pending joins it and ends with it, the same way. A `cancel` that a `reset` superseded goes through as well (its promise resolves), without having reset anything: assert what it left alone (`data`, `events`), not how it ended.
 
@@ -632,7 +637,8 @@ Some features need no runner at all, or more than the generic one has:
 - two machines at once;
 - `watchField` and other subscriptions;
 - queries only the machine answers: `canNavigateToStep`, `getAvailableSteps`, `setStepStatus`, `clearHistory`;
-- `serialize()` and `restore()` called by hand.
+- `serialize()` and `restore()` called by hand;
+- a listener that acts on the wizard from inside an event: an `onStepLeave`, `onValidation`, `onSubmit` or `onStateChange` that calls `reset()`, `restore()`, `cancel()` or `destroy()` while the wizard is calling it. A `ScenarioInstance` has no place for the listeners of an application: `derive` is the one `onDataChange` it knows, and it only writes data. (A walkthrough resets *between* the awaited parts of a move, with `{ do: "reset" }` while the move waits at a gate.) What the wizard does when user code ends the session from inside a call is tested in the library, where every such call site has a test: `packages/core/tests/session-boundaries.test.ts` for the machine, `packages/state/tests/session-boundaries.test.ts` and `loading-ownership.test.ts` for what a binding shows.
 
 Such a feature gets a dedicated test file, and the scenario says so:
 
@@ -901,6 +907,7 @@ The factory is called again for every `remount`, so it mounts a new runner each 
 | | `validate-all` | Both `validate-all` buttons and the `validation-summary`. |
 | | `reset-to-data` | The `reset-to` button, and `reset()` and `cancel()` returning to that data. |
 | | `dependent-options` | A select and a radio group whose options depend on the data: a choice that stays, and one the field stops offering. |
+| | `patch-from-a-lazy-onsubmit` | The `onSubmit` of a lazily loaded step returns a patch of the data. It is applied when the request has answered, the dependent field the runner derives from it (`derive`, an `onDataChange` that writes) belongs to the same write, and the move goes on with both: nothing is dropped. |
 | | `navigation-slice` | The `navigation` element on the first and on the last step. |
 | | `leave-confirmation` | A pending `cancel` that waits for its handler. |
 | | `remount-keeps-draft` | The fixture outlives two remounts: a restored draft, then nothing stored and one recorded submission. |

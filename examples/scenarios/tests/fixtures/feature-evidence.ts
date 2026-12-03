@@ -292,6 +292,7 @@ export const FEATURE_DETECTORS: Record<Feature, Detector> = {
 	"async resolver": {},
 	"failing resolver or guard": {},
 	"failing submit and retry": {},
+	"data patch from onSubmit": {},
 	"early exit": {},
 	"form-level error": {},
 	"overlapping validations": {},

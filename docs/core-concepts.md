@@ -379,6 +379,17 @@ onSubmit: async (data, ctx) => {
 };
 ```
 
+`onSubmit` may **return a patch** of the wizard data: what its request produced and the wizard should keep, such as the id of a record it created.
+
+```typescript
+onSubmit: async (data, ctx) => {
+  const order = await ctx.api.createOrder(data);
+  return { orderId: order.id };
+};
+```
+
+The wizard applies the patch itself, if the data is still what it validated, and moves on with the result. This is the one way for a hook to change the data of the move it belongs to: a write with `updateField()` from a validator, a guard, a resolver, `onLeave` or `onSubmit` counts like the user typing and drops the move. See [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
+
 **Important**: Lifecycle order is: **onEnter → validation/submission → onLeave**
 
 ## 8. Context

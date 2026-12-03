@@ -249,22 +249,31 @@ describe("a call on a destroyed machine (FINDING-34)", () => {
 		expectUntouched(destroyed);
 	});
 
-	it("reads keep answering with the state the wizard was destroyed in", async () => {
+	it("the frozen state keeps answering with the state the wizard was destroyed in", async () => {
 		const destroyed = await createDestroyed();
 		const { machine } = destroyed;
 		expect(machine.currentStep.id).toBe("a");
 		expect(machine.getStepStatus("a")).toBe("active");
 		expect(machine.visited).toEqual(["a"]);
+		expect(machine.history).toEqual(["a"]);
 		expect(machine.serialize()).toMatchObject({
 			currentStepId: "a",
 			data: { name: "Ada" },
 			isCompleted: false,
 		});
 		expect(machine.snapshot.progress.totalSteps).toBe(2);
-		await expect(machine.getNextStepId()).resolves.toBe("b");
+		expectUntouched(destroyed);
+	});
+
+	it("the questions that would call a guard or a transition are answered 'none' (FINDING-39.3)", async () => {
+		// Terminal means that no code of the application runs: these four
+		// used to evaluate the definition's guards and resolvers.
+		const destroyed = await createDestroyed();
+		const { machine } = destroyed;
+		await expect(machine.getNextStepId()).resolves.toBeNull();
 		await expect(machine.getPreviousStepId()).resolves.toBeNull();
-		await expect(machine.getAvailableSteps()).resolves.toEqual(["a", "b"]);
-		await expect(machine.canNavigateToStep("b")).resolves.toBe(true);
+		await expect(machine.getAvailableSteps()).resolves.toEqual([]);
+		await expect(machine.canNavigateToStep("b")).resolves.toBe(false);
 		expectUntouched(destroyed);
 	});
 

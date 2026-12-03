@@ -320,6 +320,26 @@ describe("trackWork", () => {
 			);
 		});
 
+		it("hands on the patch an onSubmit returns: the very object, and the very promise of one", async () => {
+			// What `onSubmit` returns is a patch the library applies: a harness
+			// that swallowed it, or wrapped it, would change what the wizard does.
+			const patch = { name: "from the server" };
+			const promised = Promise.resolve({ name: "from the server, later" });
+			const { bare, tracked } = both({
+				a: { id: "a", onSubmit: () => patch },
+				b: { id: "b", onSubmit: () => promised },
+			});
+
+			expect(tracked.a?.onSubmit?.(data, context)).toBe(patch);
+			expect(tracked.a?.onSubmit?.(data, context)).toBe(
+				bare.a?.onSubmit?.(data, context),
+			);
+			expect(tracked.b?.onSubmit?.(data, context)).toBe(promised);
+			await expect(tracked.b?.onSubmit?.(data, context)).resolves.toEqual({
+				name: "from the server, later",
+			});
+		});
+
 		it("calls a function with the receiver the library used", async () => {
 			// The library calls `skeleton.load()`: a loader may read its step.
 			const receivers: unknown[] = [];

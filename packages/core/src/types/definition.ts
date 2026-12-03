@@ -2,7 +2,13 @@ import type { StepId, SyncOrAsync, WizardContext } from "./base";
 import type { WizardStepDefinition } from "./step";
 
 /**
- * Complete handler for wizard completion
+ * Complete handler for wizard completion (and the type of `onCancel`).
+ *
+ * As `onComplete`: calling it is the point of no return of a `submit()`.
+ * `data` is the payload that was validated (with the patch of `onSubmit`),
+ * captured before the call, and once the handler has answered the wizard is
+ * completed, whatever was written to its data while the handler worked. A
+ * handler that throws leaves the wizard open. See `WizardMachine.submit`.
  */
 export type CompleteHandler<T> = (
 	data: T,

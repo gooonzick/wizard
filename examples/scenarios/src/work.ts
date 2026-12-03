@@ -45,8 +45,10 @@ export interface TrackedInstance<T extends WizardData> {
  * receiver and the same arguments and returns the very value it returned: a
  * synchronous function stays synchronous, an error is thrown where it was
  * thrown, and a promise is observed, not replaced, so the library sees the
- * timing it would see without the harness. A step keeps its prototype, and a
- * function the library would find there is watched there.
+ * timing it would see without the harness. That includes what the library
+ * reads from a return value: the patch an `onSubmit` returns (or resolves) is
+ * the object, or the promise, the scenario handed back. A step keeps its
+ * prototype, and a function the library would find there is watched there.
  *
  * Two things are not as without the harness, and cannot be:
  *

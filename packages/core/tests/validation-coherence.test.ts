@@ -279,6 +279,128 @@ describe("a validation overtaken by a newer one of the same step (FINDING-6)", (
 	});
 });
 
+describe("the validation of an operation and a newer validate() about the same data (FINDING-39, decision C)", () => {
+	/**
+	 * "The latest validation writes" decides between standalone `validate()`
+	 * calls. The validation a navigation or a submit runs for itself is the
+	 * documented exception: it publishes the verdict it acts on whenever the
+	 * data is still what it validated, so that a refused move always shows
+	 * why it was refused.
+	 */
+	const STARTERS: Array<
+		[string, (machine: WizardMachine<Data>) => Promise<void>]
+	> = [
+		["goNext()", (machine) => machine.goNext()],
+		['goTo("c")', (machine) => machine.goTo("c")],
+		["submit()", (machine) => machine.submit()],
+	];
+
+	for (const [name, start] of STARTERS) {
+		it(`${name}: its older "invalid" replaces the "valid" of a validate() that was started after it`, async () => {
+			const { machine, events, checks, reported } = setup();
+			await tick();
+			machine.updateField("username", "ada");
+
+			const refused = outcomeOf(start(machine)); // checks[0]
+			const newer = machine.validate(); // checks[1], same data
+			await tick();
+			checks[1].answer({ valid: true });
+			expect(await newer).toEqual({ valid: true });
+			expect(validation(machine)).toMatchObject({ isValid: true });
+
+			vi.mocked(events.onValidation).mockClear();
+			checks[0].answer({ valid: false, errors: TAKEN });
+			expect(await refused).toBe("rejected: WizardValidationError");
+
+			// The refusal is visible: the verdict the operation acted on is in
+			// the state, with the mark, and was announced.
+			expect(validation(machine)).toEqual({
+				step: "a",
+				isValid: false,
+				errors: TAKEN,
+				status: "error",
+			});
+			expect(events.onValidation).toHaveBeenCalledTimes(1);
+			expect(events.onValidation).toHaveBeenCalledWith({
+				valid: false,
+				errors: TAKEN,
+			});
+			expect(reported()).toEqual(["WizardValidationError"]);
+		});
+	}
+
+	it("a validate() that is still pending then, and was started last, writes when it answers", async () => {
+		const { machine, checks } = setup();
+		await tick();
+		machine.updateField("username", "ada");
+
+		const refused = outcomeOf(machine.goNext()); // checks[0]
+		const newer = machine.validate(); // checks[1]
+		await tick();
+		checks[0].answer({ valid: false, errors: TAKEN });
+		expect(await refused).toBe("rejected: WizardValidationError");
+		expect(validation(machine)).toMatchObject({
+			isValid: false,
+			status: "error",
+		});
+
+		checks[1].answer({ valid: true });
+		expect(await newer).toEqual({ valid: true });
+		expect(validation(machine)).toEqual({
+			step: "a",
+			isValid: true,
+			errors: undefined,
+			status: "active",
+		});
+	});
+
+	it('its older "valid" moves the wizard although a newer validate() said "invalid": the operation decides its own move', async () => {
+		const { machine, checks } = setup();
+		await tick();
+		machine.updateField("username", "ada");
+
+		const moving = outcomeOf(machine.goNext()); // checks[0]
+		const newer = machine.validate(); // checks[1]
+		await tick();
+		checks[1].answer({ valid: false, errors: TAKEN });
+		expect(await newer).toEqual({ valid: false, errors: TAKEN });
+		expect(validation(machine)).toMatchObject({
+			isValid: false,
+			errors: TAKEN,
+		});
+
+		checks[0].answer({ valid: true });
+		expect(await moving).toBe("resolved");
+		expect(validation(machine)).toEqual({
+			step: "b",
+			isValid: true,
+			errors: undefined,
+			status: "active",
+		});
+	});
+
+	it("when the data changed meanwhile the operation publishes nothing: it is dropped", async () => {
+		const { machine, events, checks } = setup();
+		await tick();
+		machine.updateField("username", "ada");
+
+		const dropped = outcomeOf(machine.goNext()); // checks[0]
+		await tick();
+		machine.updateField("username", "grace");
+		vi.mocked(events.onValidation).mockClear();
+		checks[0].answer({ valid: false, errors: TAKEN });
+
+		expect(await dropped).toBe("resolved");
+		expect(validation(machine)).toEqual({
+			step: "a",
+			isValid: true,
+			errors: undefined,
+			status: "active",
+		});
+		expect(events.onValidation).not.toHaveBeenCalled();
+	});
+});
+
 describe("a validation that ends after the wizard has moved (FINDING-7)", () => {
 	/** On step `b`, whose validator is the gated one. */
 	async function onStepB(options: { requireNameOnA?: boolean } = {}) {

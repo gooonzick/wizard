@@ -120,7 +120,8 @@ for your code: it stops at its next step, the wizard is free at once, and an err
 request raises later is not reported. `cancel()` holds the wizard (`isBusy`) until its
 handlers have answered. `destroy()` is terminal: operations in flight stop, and afterwards
 navigation, `submit` and `cancel` reject with `WizardDestroyedError`, `validate()` answers
-"not valid" without running a validator, and writes do nothing. See
+"not valid" without running a validator, writes do nothing, and the questions that would
+call your guards (`getNextStepId()`, `getAvailableSteps()`, ...) answer "none". See
 [Reset, cancel and destroy while the wizard is working](https://wizardkit.dev/guide/defining-wizards#reset-cancel-and-destroy-while-the-wizard-is-working).
 
 `isValid` and `validationErrors` hold the verdict of the latest validation of the step the
@@ -128,9 +129,13 @@ wizard is on: an answer that arrives after a newer validation was started, or af
 wizard moved, is written nowhere, and a validator that throws leaves
 `{ general: "Validation error occurred" }` there (the exception goes to `onError`).
 `goNext()`, `goTo()` and `submit()` are decided on the data their validator was given: when
-the data changes before the step has been left or the wizard completed, the operation is
-dropped (its promise resolves) and `onSubmit`, `onLeave` and `onComplete` are never handed
-data that was not validated. See
+the data changes before the step has been left or the completion handler has been called,
+the operation is dropped (its promise resolves) and `onSubmit`, `onLeave` and `onComplete`
+are never handed data that was not validated. An `onSubmit` that has something to store
+returns it as a patch (`return { orderId }`), which the wizard applies as the operation's
+own write. Once `onComplete` has been called, the wizard is completed when it answers,
+whatever was typed meanwhile. A listener that resets, cancels or destroys the wizard from
+inside an event is obeyed at once: the operation that called it commits nothing more. See
 [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
 
 For automatic persistence (restore on init + debounced auto-save) use

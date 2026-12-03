@@ -23,7 +23,7 @@ export const identityVerification = defineScenario<
 	group: "async",
 	title: "Identity verification",
 	summary:
-		"Every step is checked by a verification service in its onSubmit. What a failed check leaves behind, how the retry goes, and what an aborted session does to the wizard.",
+		"Every step is checked by a verification service in its onSubmit, and the first check answers with a reference that onSubmit returns as a patch of the wizard data. What a failed check leaves behind, how the retry goes, and what an aborted session does to the wizard.",
 	features: [
 		"createWizard",
 		"WizardBuilder.onComplete",
@@ -44,6 +44,7 @@ export const identityVerification = defineScenario<
 		"WizardEvents.onError",
 		"WizardAbortError",
 		"failing submit and retry",
+		"data patch from onSubmit",
 	],
 	createFixture: createVerificationFixture,
 	// The app's Scenarios view passes no fixture: build one.

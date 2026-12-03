@@ -15,7 +15,7 @@
 - `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit` and `cancel` reject with the new `WizardDestroyedError`, without running user code and without calling `onError`. In a binding, navigation and `submit` resolve `false`;
 - `validate()` and `validateAll()` run no validator and answer "not valid" (`{ valid: false, errors: { general: "Validation error occurred" } }` and `{ valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }`); `canSubmit()` resolves `false`; `preloadStep()` resolves without loading;
 - `updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus` and `clearHistory` do nothing and do not throw;
-- reads (`snapshot`, `serialize()`, …) keep answering.
+- the frozen state (`snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`) keeps answering, without calling any code of the application. The questions that are answered by calling guards and resolvers (`getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()`, `canNavigateToStep()`) answer "none" without calling them.
 
 **`cancel()` owns the wizard while its handlers run.** `isBusy` is `true` (a binding shows `isNavigating`, which no longer turns off when another call settles meanwhile), and navigation and `submit()` are refused as busy, so a wizard that is being abandoned cannot complete. A second `cancel()` while one is pending joins it: it returns the same promise and the handlers run once. A `reset()` or a `restore()` during a pending cancel supersedes it: the cancel does not reset a second time, so what is entered after the reset stays.
 
@@ -26,7 +26,7 @@
 **Migration**
 
 - Remove "still mounted" flags and instance checks that ignored a completion arriving after an unmount. Do not reuse a machine after `destroy()`: create a new one.
-- A `cancel()` in the cleanup of an effect runs after the wizard was destroyed and rejects with `WizardDestroyedError` without calling `onCancel`. Call `cancel()` in the handler that closes the wizard, before the unmount.
+- A `cancel()` that runs after the owner of the wizard has destroyed it rejects with `WizardDestroyedError` without calling `onCancel`. That is usually the case for the cleanup of an effect in the component that created the wizard, or below it. Call `cancel()` in the handler that closes the wizard, before the unmount.
 - Disable navigation with `isNavigating` / `isBusy` during a slow cancel; both are on for the whole of it. Await the first `cancel()` if you mean to run the handlers a second time.
 - If you relied on `onError` to learn that a request of an abandoned session failed, report it from the hook itself.
 

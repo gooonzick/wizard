@@ -37,12 +37,19 @@ const documentDetails: Partial<VerificationData> = {
 };
 const proof: Partial<VerificationData> = { selfieTaken: true, consent: true };
 
+// The reference of the first applicant's file the service opens in a run:
+// what the check of the personal details answers with, and what `onSubmit`
+// returns as a patch of the wizard data.
+const FIRST_APPLICANT = "applicant-1";
+const SECOND_APPLICANT = "applicant-2";
+
 const application: VerificationData = {
 	...initialVerificationData,
 	...person,
 	...documentKind,
 	...documentDetails,
 	...proof,
+	applicantId: FIRST_APPLICANT,
 };
 
 // FINDING-3. A move whose data changed while it was being decided is
@@ -102,7 +109,13 @@ const verified: VerificationWalkthrough = {
 					"document-details": "pristine",
 					selfie: "pristine",
 				},
-				fixture: { checks: [], verified: {}, applications: [] },
+				data: { applicantId: "" },
+				fixture: {
+					checks: [],
+					verified: {},
+					applicants: [],
+					applications: [],
+				},
 				navigation: {
 					canGoNext: true,
 					canGoPrevious: false,
@@ -118,9 +131,13 @@ const verified: VerificationWalkthrough = {
 				banner: null,
 				progress: 25,
 				statuses: { personal: "completed", "document-type": "active" },
+				// What the check answered with is in the data on the next step:
+				// `onSubmit` returned it as a patch.
+				data: { applicantId: FIRST_APPLICANT },
 				fixture: {
 					checks: ["personal"],
 					verified: { personal: PERSON_CHECKED },
+					applicants: [FIRST_APPLICANT],
 				},
 				// Validated, submitted, left: in this order.
 				events: ["submit:personal", "leave:personal", "enter:document-type"],
@@ -625,7 +642,10 @@ const doubleClickDuringACheck: VerificationWalkthrough = {
 		{
 			// The service has checked "Ada", and the step holds a name it has
 			// not seen: the wizard does not move on with it. The check that was
-			// made stays made (`onSubmit` had run), and nobody is told anything.
+			// made stays made (`onSubmit` had run, and the service has opened a
+			// file), and nobody is told anything. The reference that check
+			// answered with is NOT written: a patch of a move that is dropped
+			// is dropped with it.
 			do: "await",
 			pending: "go",
 			dropped: true,
@@ -633,11 +653,12 @@ const doubleClickDuringACheck: VerificationWalkthrough = {
 				step: "personal",
 				banner: null,
 				errors: [],
-				data: { firstName: "Augusta" },
+				data: { firstName: "Augusta", applicantId: "" },
 				statuses: { personal: "active", "document-type": "pristine" },
 				fixture: {
 					checks: ["personal"],
 					verified: { personal: PERSON_CHECKED },
+					applicants: [FIRST_APPLICANT],
 				},
 				history: ["personal"],
 				events: [],
@@ -648,17 +669,209 @@ const doubleClickDuringACheck: VerificationWalkthrough = {
 		},
 		{
 			// The second click has the step checked again, with the name it
-			// holds now.
+			// holds now. That check gets a reference of its own, and this time
+			// the wizard keeps it: a new reference on every attempt does not
+			// keep the wizard on its step, because the patch is the move's own
+			// write and not a change of the data it was decided on.
 			do: "next",
 			expect: {
 				step: "document-type",
 				banner: null,
-				data: { firstName: "Augusta" },
+				data: { firstName: "Augusta", applicantId: SECOND_APPLICANT },
 				statuses: { personal: "completed" },
 				fixture: {
 					checks: ["personal", "personal"],
 					verified: { personal: "Augusta Lovelace, born 1990-12-10" },
+					applicants: [FIRST_APPLICANT, SECOND_APPLICANT],
 				},
+			},
+		},
+	],
+};
+
+const referenceFromTheFirstCheck: VerificationWalkthrough = {
+	id: "reference-from-the-first-check",
+	title:
+		"The reference the first check answers with is in the wizard data on the next step",
+	options: { hold: ["check:personal"] },
+	steps: [
+		{ do: "fill", data: person },
+		{
+			do: "next",
+			pending: "go",
+			expect: {
+				step: "personal",
+				// The request is on its way: nothing has been written yet.
+				data: { applicantId: "" },
+				busy: ["go", "onSubmit:personal"],
+				fixture: { applicants: [], waiting: ["check:personal"] },
+			},
+		},
+		{ do: "release", gate: "check:personal" },
+		{
+			// The patch is applied before the wizard leaves the step, and the
+			// move goes on with it: the step that follows starts with the
+			// reference in its data. Nothing was validated a second time.
+			do: "await",
+			pending: "go",
+			expect: {
+				step: "document-type",
+				banner: null,
+				errors: [],
+				isValid: true,
+				data: { ...person, applicantId: FIRST_APPLICANT },
+				statuses: { personal: "completed", "document-type": "active" },
+				fixture: { checks: ["personal"], applicants: [FIRST_APPLICANT] },
+				events: ["submit:personal", "leave:personal", "enter:document-type"],
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+		},
+		{
+			// Back does not submit, and the reference stays.
+			do: "previous",
+			expect: { step: "personal", data: { applicantId: FIRST_APPLICANT } },
+		},
+		{ do: "hold", gate: "check:personal" },
+		{
+			do: "next",
+			pending: "again",
+			expect: {
+				step: "personal",
+				data: { applicantId: FIRST_APPLICANT },
+				busy: ["again", "onSubmit:personal"],
+			},
+		},
+		{ do: "release", gate: "check:personal" },
+		{
+			// Next submits the step again: a new file, and its reference
+			// replaces the first one.
+			do: "await",
+			pending: "again",
+			expect: {
+				step: "document-type",
+				data: { applicantId: SECOND_APPLICANT },
+				fixture: {
+					checks: ["personal", "personal"],
+					applicants: [FIRST_APPLICANT, SECOND_APPLICANT],
+				},
+			},
+		},
+		{ do: "fill", data: documentKind },
+		{ do: "next", expect: { step: "document-details" } },
+		{ do: "fill", data: documentDetails },
+		{ do: "next", expect: { step: "selfie" } },
+		{ do: "fill", data: proof },
+		{
+			// The application names the reference the wizard holds.
+			do: "next",
+			expect: {
+				completed: true,
+				banner: null,
+				fixture: {
+					applications: [{ ...application, applicantId: SECOND_APPLICANT }],
+				},
+			},
+		},
+	],
+};
+
+const outageOnTheFirstCheck: VerificationWalkthrough = {
+	id: "outage-on-the-first-check",
+	title: "A first check that fails writes no reference; the retry does",
+	options: { outages: { personal: 1 } },
+	steps: [
+		{ do: "fill", data: person },
+		{
+			// onSubmit rejected: it returned nothing, and nothing is applied.
+			do: "next",
+			refused: true,
+			expect: {
+				step: "personal",
+				banner: UNAVAILABLE,
+				errors: [],
+				data: { ...person, applicantId: "" },
+				statuses: { personal: "active", "document-type": "pristine" },
+				fixture: { checks: ["personal"], applicants: [], verified: {} },
+				events: ["error:ServiceUnavailableError"],
+			},
+		},
+		{
+			do: "next",
+			expect: {
+				step: "document-type",
+				banner: null,
+				data: { applicantId: FIRST_APPLICANT },
+				fixture: {
+					checks: ["personal", "personal"],
+					applicants: [FIRST_APPLICANT],
+				},
+			},
+		},
+	],
+};
+
+const editWhileTheApplicationIsFiled: VerificationWalkthrough = {
+	id: "edit-while-the-application-is-filed",
+	title:
+		"An edit while the application is being filed does not take the completion back",
+	options: { hold: ["submit"] },
+	steps: [
+		...untilProofIsGiven,
+		{
+			do: "next",
+			pending: "finish",
+			expect: {
+				step: "selfie",
+				completed: false,
+				busy: ["finish", "onComplete"],
+				fixture: { waiting: ["submit"], applications: [] },
+				isBusy: true,
+				loading: { isSubmitting: true },
+			},
+		},
+		{
+			// The application is with the service. The visitor unticks a box:
+			// nothing stops them.
+			do: "fill",
+			data: { consent: false },
+			expect: {
+				step: "selfie",
+				completed: false,
+				data: { consent: false },
+				busy: ["finish", "onComplete"],
+			},
+		},
+		{ do: "release", gate: "submit" },
+		{
+			// The handler was called with what was validated, and it has
+			// answered: the wizard is completed. Dropping the submit here would
+			// leave an application filed and a wizard that files it again on
+			// the next click. What was filed is what was validated; the edit
+			// stays in the wizard's data, which is the application's to write.
+			do: "await",
+			pending: "finish",
+			expect: {
+				step: "selfie",
+				completed: true,
+				banner: null,
+				progress: 100,
+				statuses: { selfie: "completed" },
+				data: { consent: false },
+				fixture: { applications: [application] },
+				events: ["complete"],
+				isBusy: false,
+				loading: { isSubmitting: false },
+			},
+		},
+		{
+			// A finished wizard files nothing more.
+			do: "next",
+			refused: true,
+			expect: {
+				completed: true,
+				banner: "Wizard is already completed",
+				fixture: { applications: [application] },
 			},
 		},
 	],
@@ -942,6 +1155,9 @@ export const verificationWalkthroughs: VerificationWalkthrough[] = [
 	applicationFailsOnce,
 	lostDocument,
 	doubleClickDuringACheck,
+	referenceFromTheFirstCheck,
+	outageOnTheFirstCheck,
+	editWhileTheApplicationIsFiled,
 	reloadDuringACheck,
 	stepListSkipsTheChecks,
 	sessionExpires,

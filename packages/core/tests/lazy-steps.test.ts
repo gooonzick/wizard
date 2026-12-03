@@ -1258,7 +1258,15 @@ describe("WIZ-013 lazy steps — drift during a pending load", () => {
 			loader.resolve();
 			const summary = await p;
 			await flush();
-			expect(summary.invalidStepIds).toEqual(["documents"]);
+			// The run ended with the session: no summary (FINDING-39.3), and the
+			// loaded validator is not called for a wizard that was reset.
+			expect(summary).toEqual({
+				valid: false,
+				steps: [],
+				firstInvalidStepId: null,
+				invalidStepIds: [],
+			});
+			expect(validate).not.toHaveBeenCalled();
 			expect(machine.snapshot.stepStatuses.documents).toBe("pristine");
 			expect(states.length).toBe(count);
 		});

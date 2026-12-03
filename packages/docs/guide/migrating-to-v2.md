@@ -8,8 +8,8 @@ description: What changed in WizardKit 2.0 and how to update your code. Navigati
 WizardKit 2.0 changes four things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
-- In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
-- In every package, a validation writes its answer only while the answer is still about the step and the question at hand, a validator that throws shows in the validation state, and a navigation or a submit is dropped when the data changes while it is being decided. See [Validation and data that changes](#validation-and-data-that-changes).
+- In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something, also when one of your own callbacks calls them while the wizard is calling it. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
+- In every package, a validation writes its answer only while the answer is still about the step and the question at hand, a validator that throws shows in the validation state, and a navigation or a submit is dropped when the data changes while it is being decided. An `onSubmit` may return a patch of the data, which is how a hook stores what its request produced, and a completion is not taken back once its handler has been called. See [Validation and data that changes](#validation-and-data-that-changes).
 - In every package, a guard or a resolver that fails while the wizard only describes its state is reported once and never as an unhandled rejection, guard combinators stay synchronous, a completed wizard reports 100% with its closed steps skipped, and `validateAll({ updateStatuses: true })` takes its marks off again. See [Guards, progress and step statuses](#guards-progress-and-step-statuses).
 
 ## What changed
@@ -151,17 +151,19 @@ In 1.x `destroy()` tore down the plugins and left a working wizard behind: a `su
 
 In 2.0 a destroyed wizard does nothing more, from the call to `destroy()` on:
 
-- An operation in flight stops at its next step: no further hook, no `onComplete`, no event. Its promise resolves.
+- An operation in flight stops at its next step: no further hook, validator, guard or resolver, no `onComplete`, no event. Its promise resolves. A `validateAll()` or a `canSubmit()` in flight stops the same way and answers "not valid".
 - `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit` and `cancel` reject with the new `WizardDestroyedError`. In a binding, navigation and `submit` resolve `false`, as they do for every other refusal; `cancel` rejects.
 - `validate()` and `validateAll()` run no validator and answer "not valid": `validate()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }` and `validateAll()` a summary with `valid: false` and no steps. `canSubmit()` resolves `false`.
-- `updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus` and `clearHistory` do nothing and do not throw.
-- Reads (`snapshot`, `serialize()`, …) keep answering.
+- `updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus` and `clearHistory` do nothing and do not throw. `destroy()` drops the field watchers, and `watchField()` on a destroyed wizard registers nothing.
+- The frozen state keeps answering, without calling any of your code: `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`. A lazy step whose load answers after the destroy is not installed, so `currentStep` stays the object it was.
+- The questions that are answered by calling your guards and transition resolvers are answered "none" without calling them: `getNextStepId()` and `getPreviousStepId()` resolve `null`, `getAvailableSteps()` resolves `[]`, `canNavigateToStep()` resolves `false`. `snapshot.progress.isLastStep` is what the wizard last found out for that step and data, and `false` when nobody had read the snapshot since the last change.
 
 **What to change:**
 
 - If you kept a "still mounted" flag or compared machine instances to ignore a completion that arrived after an unmount, you can remove it.
 - If you call a machine after `destroy()` on purpose, for example to read a last value and then `reset()` it for reuse, create a new machine instead. A destroyed one cannot be revived.
-- If you cancel a wizard in the cleanup of an effect, move the call. By the time the cleanup runs the wizard is destroyed, so `cancel()` rejects with `WizardDestroyedError` and `onCancel` (your server-side cleanup) does not run. In 1.x this worked by accident, on a wizard that had lost its plugins. Call `cancel()` where the user leaves, before the component unmounts:
+- If you read `getNextStepId()`, `getAvailableSteps()` or `canNavigateToStep()` from a machine after you destroyed it, read them before. A destroyed wizard no longer runs your guards and resolvers to answer.
+- If you cancel a wizard in the cleanup of an effect, check when that cleanup runs. What decides is whether the owner of the wizard has already destroyed it by then, not that the call is in a cleanup. The cleanup of an effect in the component that created the wizard (or below it) usually runs after the binding's own teardown: the wizard is destroyed, so `cancel()` rejects with `WizardDestroyedError` and `onCancel` (your server-side cleanup) does not run. In 1.x this worked by accident, on a wizard that had lost its plugins. A cleanup that is guaranteed to run before the wizard's owner is torn down still cancels. The place that is always right is where the user leaves, before the component unmounts:
 
 ```tsx
 // 1.x: ran onCancel on a wizard that was already torn down
@@ -182,6 +184,7 @@ In 2.0:
 
 - While a cancel is pending, `machine.isBusy` is `true` (a binding shows `isNavigating`), and navigation and `submit()` are refused as busy: the machine rejects with `WizardNavigationError`, reason `"busy"`, a binding resolves `false`.
 - A second `cancel()` while one is pending joins it. It returns the same promise and the handlers run once.
+- A `cancel()` that a cancel handler makes while it is being called (before its first `await`) resolves at once and does nothing: it cannot join the promise that waits for that very handler. A handler that calls `cancel()` after an `await` joins its own cancel and never returns; do not do that.
 - A `reset()` or a `restore()` during a pending cancel supersedes it: the cancel does not reset a second time when its handler answers, `events.onCancel` is not called if it had not been yet, and the promise of `cancel()` resolves. In 1.x the late reset wiped whatever had been entered since.
 
 **What to change:** nothing, unless your UI relied on a wizard that stays usable during a slow cancel. Disable your navigation with `isNavigating` (or `isBusy`), which is on for the whole of the cancel now. If you call `cancel()` twice on purpose to run the handler twice, await the first call before the second.
@@ -202,6 +205,33 @@ In 2.0 a superseded operation reports nothing, whether its request succeeds or f
 
 **What to change:** if you relied on `onError` to learn that a request of an abandoned session failed, report it from the hook itself (`try`/`catch` around the request), where you still know which session it belonged to.
 
+### A callback that ends the session is obeyed at once
+
+The wizard calls your listeners in the middle of what it does: `onStepLeave` right before it leaves a step, `onStateChange` after every write, `onComplete` after a completion, and so on. In 1.x, and in the first 2.0 pre-releases, a listener that called `reset()`, `restore()`, `cancel()` or `destroy()` there was half obeyed: the operation that had called it went on with the line after the call. A `goNext()` whose `onStepLeave` listener reset the wizard still arrived on the next step (after a `destroy()`: on a destroyed wizard), `onComplete` fired with the data of the reset wizard, and `validate()` resolved "valid" for a wizard its `onValidation` listener had destroyed.
+
+In 2.0 every call into your code is a place where the session can end, and the wizard looks again before it does anything else:
+
+- The operation that called the listener commits nothing more and resolves.
+- The recipients that would have been called next are not: no further event, watcher or plugin hears of something that belongs to a session that is over.
+- `validate()` and `validateAll()` resolve "not valid".
+- An `updateData` updater that ends the session writes nothing, and a write that an `onDataChange` listener answers with a reset is not delivered to the watchers and plugins after it.
+- A `reset()` whose own `onStateChange` or `onReset` listener resets, restores or destroys again is taken over by that call: its remaining announcements are not made, and the first step is entered once, by the session that replaced it.
+
+**What to change:** nothing, unless you relied on an event arriving after your own listener had reset the wizard. The usual case is "start over when the wizard completes": do it in the `onComplete` event (the last recipient of a completion), not in an `onStateChange` that sees `isCompleted`, or the plugins and `onComplete` never hear of the completion.
+
+### Loading flags follow the session that owns them
+
+Bindings only. In 1.x, and in the first 2.0 pre-releases, `reset()` and `restore()` forced the loading flags off twice, before and after the machine's reset, and the end of a `cancel()` forced them off once more. A move that your `onReset` (or `onStateChange`) started right there, as the first move of the new session, lost its flag: `isNavigating` was `false` while the wizard was navigating.
+
+In 2.0 the flags of the session that ends are retired once, when it ends:
+
+- A navigation that `onReset` or `onStateChange` starts during a `reset()`, a `restore()` or the reset a `cancel()` ends with keeps `isNavigating` until it has finished.
+- `reset()` and `restore()` notify the loading slice once, not twice.
+- When a `cancel()` starts, `isValidating` and `isSubmitting` of the work it supersedes go off at once (they stayed on until the cancel had ended); `isNavigating` is on for the whole of the cancel, as before.
+- A `restore()` with a payload the wizard refuses supersedes nothing, and the work in flight keeps its flags (they were forced off).
+
+**What to change:** nothing, unless a test counted the notifications of the loading slice around a reset.
+
 ## Validation and data that changes
 
 These changes are in `@wizardkit/core` and reach every binding. The full contract is in [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
@@ -210,21 +240,24 @@ These changes are in `@wizardkit/core` and reach every binding. The full contrac
 
 In 1.x `goNext()`, `goTo()` and `submit()` validated the data they found when they started and went on with the data they found when the validator returned. What a user typed while a slow check was running was committed without ever having been validated: the step was left and marked `"completed"`, and `onSubmit` and `onComplete` received values no validator had seen.
 
-In 2.0 such an operation is decided on the data its validator was given. If the wizard data changes after the validator was called and before the step has been left (or the wizard completed), the operation is dropped at its next step:
+In 2.0 such an operation is decided on the data its validator was given. If the wizard data changes after the validator was called and before the step has been left (or the completion handler was called), the operation is dropped at its next step:
 
 - Nothing further runs: no `onSubmit`, no plugin that has not been asked yet, no `onLeave`, no `onComplete`, and none of their events.
 - The wizard stays on its step, with the status and the validation state it had. A verdict about data that is gone is not written, and an invalid one does not mark the step.
 - Nothing is reported to `onError`, and the machine's promise resolves, as it does for an operation that a `reset()` superseded.
-- The same call made again starts from the validator, with the data as it is then. What had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`, `onComplete`) runs again.
+- The same call made again starts from the validator, with the data as it is then. What had already run (the validator, `onSubmit`, a plugin that said yes, `onLeave`) runs again.
+- A request of the operation that **fails** after the data changed (a rejected `onSubmit`, a resolver that throws, a lazy target that fails to load) is dropped with it: nothing is reported and the promise resolves. It was made for a move that is not going to be made.
 
-This holds wherever the operation was waiting: in the validator, in `onSubmit`, in an async transition resolver, in the load of a lazy target, in a plugin's `beforeTransition`, in `onLeave` and in `onComplete`. A change during the `onEnter` of the target comes after the move and drops nothing. `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` validate nothing and are never dropped for a change.
+This holds wherever the operation was waiting before it was committed: in the validator, in `onSubmit`, in an async transition resolver, in the load of a lazy target, in a plugin's `beforeTransition` and in `onLeave`. Two points lie after the commit, and a change there drops nothing: the `onEnter` of the target (the step has been left) and `onComplete` (see [The completion boundary](#the-completion-boundary)). `goPrevious()`, `goBack()` and `goTo()` with `skipValidation` validate nothing and are never dropped for a change.
+
+A change of the data does not interrupt anything. The wizard notices it when the code it is waiting for returns, and is busy until then: typing does not free a wizard whose `onSubmit` never answers. Only `reset()`, `cancel()`, `restore()` and `destroy()` do that.
 
 A change is what `onDataChange` reports: an `updateField()`, `updateData()` or `setData()` that changes at least one top-level field. A dependent field that your `onDataChange` writes in response to another write is written inside that write and is not a change "during" the navigation that follows.
 
 **What to change:**
 
 - Disable the inputs of a step while `isNavigating` or `isSubmitting` is on, if your validators, hooks or plugins take time. Nothing breaks without it, but a keystroke during a slow check now costs the user the click, where in 1.x it slipped through unvalidated.
-- If a hook of yours writes wizard data while its step is being left (`machine.updateField()` or an action called from a validator, `onSubmit`, a resolver, `beforeTransition`, `onLeave` or `onComplete`), move the write. It is a change like any other and drops the operation that called the hook, every time. Keep what the hook learns in the context, or write it in the `onEnter` of the next step, which runs after the step has been left:
+- If your `onSubmit` writes wizard data (`machine.updateField()` or an action, typically the id of what it created on the server), **return the fields instead**. A write from a hook is a change like any other and drops the operation that called the hook, every time; what `onSubmit` returns is applied by the wizard as the operation's own write (see [`onSubmit` may return a patch of the data](#onsubmit-may-return-a-patch-of-the-data)):
 
 ```ts
 // 1.x: worked, because nothing looked at the data again
@@ -235,27 +268,69 @@ A change is what `onDataChange` reports: an `updateField()`, `updateData()` or `
   }),
 )
 
-// 2.0: remember it outside the wizard data, and write it once the step is left
+// 2.0: return what the request produced
 .step("slot", (s) =>
-  s.next("contact").onSubmit(async (data, ctx) => {
-    (ctx as BookingContext).hold = await api.holdSlot(data.slot);
-  }),
-)
-.step("contact", (s) =>
-  s.onEnter((_data, ctx) => {
-    wizard.updateField("holdId", (ctx as BookingContext).hold.id);
+  s.next("contact").onSubmit(async (data) => {
+    const hold = await api.holdSlot(data.slot);
+    return { holdId: hold.id };
   }),
 )
 ```
 
-- If you derive wizard data in a framework effect (`useEffect`, `watch`, `$effect`) and have a handler that writes a field and navigates in one go, move the derivation into `onDataChange`. The effect runs after the handler, so its write can land while the navigation is being decided, and then drops it; `onDataChange` runs inside the write.
-- Make `onSubmit`, `onLeave` and `onComplete` safe to run twice for one step, if they were not already: a dropped operation has run them, and the second click runs them again. A change during `onComplete` leaves the wizard not completed although the handler has run.
+- If a validator, a guard, a transition resolver, a plugin's `beforeTransition`, `onLeave`, or a listener of `onValidation`, `onSubmit`, `onStepLeave` or `onStateChange` writes wizard data while a step is being left, move the write. These stay pure: there is no patch for them, and a write from any of them drops the move. Keep what they learn in the context, return it from `onSubmit`, or write it in the `onEnter` of the next step, which runs after the step has been left.
+- If you derive wizard data in a framework effect (`useEffect`, `watch`, `$effect`) and have a handler that writes a field and navigates in one go, the effect's write can land while the navigation is being decided, and then drops it: the effect runs after the handler. (With a default Vue `watch`, `updateField("plan", "team"); goNext()` in one handler stays on the step.) Either move the derivation into `onDataChange`, which runs inside the write, or, simpler where it fits, write the field and what depends on it in one `updateData()` before you navigate.
+- Make `onSubmit` and `onLeave` safe to run twice for one step, if they were not already: a dropped operation has run them, and the second click runs them again. `onComplete` is not among them: once it has been called, the wizard is completed when it answers.
+
+### `onSubmit` may return a patch of the data
+
+New in 2.0. `SubmitHandler<T>` returns `void | Partial<T>`, directly or as a promise:
+
+```ts
+.onSubmit(async (data) => {
+  const order = await api.createOrder(data);
+  return { orderId: order.id };
+})
+```
+
+The wizard applies a returned plain object as the operation's own write, **if the data is still what the operation validated** (if the user typed meanwhile, the move is dropped and the patch with it). The write reaches `onDataChange`, the watchers and the plugins like any other; the `onSubmit` event, the `next` transition, the guards, `beforeTransition`, `onLeave` and `onComplete` see the data with the patch; the step is not validated a second time. A lazily loaded `onSubmit` may return a patch as well.
+
+**What to change:**
+
+- An `onSubmit` that returns something by accident must stop doing so. In 1.x every return value was ignored; in 2.0 a plain object is a patch. The compiler finds most of them (a handler that returns a `Response`, or an object with fields the data does not have, no longer matches `SubmitHandler<T>`); a handler that resolves a plain object with fields the data *does* have compiles, and would be applied:
+
+```ts
+// 1.x: the response body was ignored
+.onSubmit((data) => api.save(data))
+
+// 2.0: return nothing, or exactly the fields you mean
+.onSubmit(async (data) => {
+  await api.save(data);
+})
+```
+
+- Type your definitions. Because a definition now also *produces* data of type `T`, `WizardDefinition<T>` and `WizardStepDefinition<T>` are invariant in `T`. A definition typed for `WizardData` (or `Record<string, unknown>`) is no longer assignable where one for your data type is expected, and `new WizardMachine(definition, ctx, data)` takes its data type from the definition, not from the data you pass: with a `WizardDefinition<WizardData>` the fields of `machine.snapshot.data` are `unknown`. Use `createWizard<MyData>(...)`, `createLinearWizard<MyData>(...)` or `WizardDefinition<MyData>`.
+
+### The completion boundary
+
+In 1.x a change of the data while `definition.onComplete` was running went through unnoticed: the wizard completed, and the `onComplete` event and the plugins were handed data that differed from what the handler had sent. The first 2.0 pre-releases dropped the completion instead, which was worse: the handler had run, the wizard stayed open, and the next submit ran the handler again.
+
+In 2.0 calling the completion handler is the point of no return:
+
+- The payload is captured before the handler is called: the data that was validated, with the patch of `onSubmit`. The handler, every plugin's `onComplete` and the `onComplete` event receive that payload.
+- When the handler has answered, the wizard is completed, whatever was written to the data while it worked. A second `submit()` is refused as "already completed".
+- What was written meanwhile stays in `snapshot.data`: the data is yours, and the wizard does not take a write back. What was completed is the payload.
+- A handler that throws leaves the wizard open and is reported, also when the data changed meanwhile.
+- `reset()`, `restore()`, `cancel()` and `destroy()` during the handler still supersede the completion.
+
+**What to change:** if a page shows "what you sent" after completion, read it from the payload of `onComplete`, not from the wizard's data, or disable the inputs while `isSubmitting` is on. If your `onComplete` was written to be safe against a second run for the same submit, it no longer has to be for this reason; a retry after a *failed* handler still runs it again.
 
 ### The validation state belongs to the latest validation of the current step
 
 In 1.x a `validate()` wrote its answer into whatever the state was when its validator returned. Two checks of one field answered out of order left the older answer on screen, a late "valid" cleared the error and the `"error"` mark of a move that had just been refused, and a check that was answered after the user had gone Back put its errors on the step they had gone to.
 
 In 2.0 an answer is written only while it is the answer of the latest validation of the step the wizard is on. A `validate()` that a newer validation overtook, or whose step was left, resolves what its validator answered and writes nothing; no `onValidation` fires for it.
+
+One exception, on purpose: the validation that `goNext()`, `goTo()` or `submit()` runs for itself writes the verdict it acts on whenever the data is still what it validated, also when a `validate()` that was started after it has answered first. A move that is refused always shows why. So when a slow check of a `goNext()` answers "taken" after a quicker `validate()` said "available" about the same value, the state shows "taken", the step is marked `"error"` and the move is refused; the user's next click validates again. (When the data changed in between, the move is dropped and writes nothing, see above.)
 
 **What to change:** nothing. If you kept a request counter or compared step ids to ignore a stale answer, you can remove it.
 
@@ -283,6 +358,8 @@ In 2.0 every refused move is reported exactly once, and a validator that throws 
 The guide already said that a `validate()` superseded by `reset()`, `cancel()` or `restore()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`. In 1.x it did so only when the supersession came during the load of a lazy step or when the validator threw; otherwise it resolved what the validator answered, so `if ((await machine.validate()).valid)` went on with a wizard that had been reset.
 
 In 2.0 it resolves the documented result in every case, also after `destroy()`. Nothing is written and nothing is reported, as before. The bindings' `validate()` resolves nothing and is not affected.
+
+`validateAll()` follows: a run that `reset()`, `cancel()`, `restore()` or `destroy()` supersedes asks no further guard, calls no further validator, and resolves `{ valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }`. In 1.x it finished, with the validators of the steps it had not reached yet running on the data of the reset wizard, and resolved a summary that mixed the two sessions.
 
 **What to change:** nothing, unless you read the validator's own answer from a call you had superseded on purpose. Call the validator yourself for that.
 
