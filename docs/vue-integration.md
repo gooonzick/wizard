@@ -250,6 +250,8 @@ const { actions } = useWizard({
 </script>
 ```
 
+A write from `onDataChange` is made at once and announced as a change of its own, after the change you are answering has reached every listener and plugin: `onDataChange` is called again for `price`, after `actions.updateField()` has returned. See [Reacting to data changes](./core-concepts.md#reacting-to-data-changes).
+
 ```typescript
 // Validation
 await actions.validate(); // Manually validate (result goes to validation slice)

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { onboardingFunnel } from "../src/scenarios/state/onboarding-funnel";
 import { createOnboardingFixture } from "../src/scenarios/state/onboarding-funnel/fixture";
 import type { OnboardingOptions } from "../src/scenarios/state/onboarding-funnel/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated tests of the scenario "onboarding-funnel": what happens to its
 // plugins when one set of plugin objects serves two machines in a row. A
@@ -66,9 +65,10 @@ describe("onboarding-funnel: one set of plugins, two machines in a row", () => {
 		await machine.destroy();
 	});
 
-	it("destroys the plugins of the first machine after the second one initialised them (FINDING-29)", async () => {
-		const fixture = createOnboardingFixture();
-		const instance = onboardingFunnel.create({}, fixture);
+	/** The plugins of the funnel, each noting its `onInit` and its `destroy`. */
+	function recordedPlugins(options: OnboardingOptions = {}) {
+		const fixture = createOnboardingFixture(options);
+		const instance = onboardingFunnel.create(options, fixture);
 		const calls: string[] = [];
 		const plugins = (instance.plugins ?? []).map((plugin) => ({
 			...plugin,
@@ -89,34 +89,57 @@ describe("onboarding-funnel: one set of plugins, two machines in a row", () => {
 				{},
 				plugins,
 			);
+		return { calls, build };
+	}
+
+	const LIVES = [
+		"funnel-recorder.onInit",
+		"logging.onInit",
+		"analytics.onInit",
+		// Every plugin is torn down for the first machine, in reverse order...
+		"analytics.destroy",
+		"logging.destroy",
+		"funnel-recorder.destroy",
+		// ...before any of them is initialised for the second.
+		"funnel-recorder.onInit",
+		"logging.onInit",
+		"analytics.onInit",
+	];
+
+	// Documented for a plugin under StrictMode: onInit, destroy, onInit. Every
+	// plugin gets that, whatever its place in the list: `destroy()` has called
+	// every plugin when it returns (FINDING-29).
+	it("destroys every plugin for the first machine before the second one initialises it", async () => {
+		const { calls, build } = recordedPlugins();
 
 		const first = build();
 		void first.destroy();
 		const second = build();
 		await tick();
 
-		// Documented for a plugin under StrictMode: onInit, destroy, onInit.
-		// Only the plugin that was registered last gets that. The host awaits
-		// each `destroy()` in turn, so every other plugin is destroyed after
-		// the second machine has initialised it.
-		expect(calls).toEqual([
-			"funnel-recorder.onInit",
-			"logging.onInit",
-			"analytics.onInit",
-			"analytics.destroy",
-			"funnel-recorder.onInit",
-			"logging.onInit",
-			"analytics.onInit",
-			"logging.destroy",
-			"funnel-recorder.destroy",
-		]);
+		expect(calls).toEqual(LIVES);
 		await second.destroy();
 	});
 
-	// FINDING-29. The persistence plugin is registered first, so its
-	// `destroy()` for the first machine arrives after its `onInit` for the
-	// second one, and from then on it saves nothing.
-	it("FINDING-29: the progress of the second machine is not saved", async () => {
+	// The order of a keyed remount in React: the new component renders, and
+	// builds its wizard, before the cleanup of the old one runs. The second
+	// machine takes the plugins over: the first one tears them down first.
+	it("does the same when the second machine is built before the first is destroyed", async () => {
+		const { calls, build } = recordedPlugins();
+
+		const first = build();
+		const second = build();
+		void first.destroy();
+		await tick();
+
+		expect(calls).toEqual(LIVES);
+		await second.destroy();
+	});
+
+	// The persistence plugin is registered first, where its `destroy()` for
+	// the first machine used to arrive after its `onInit` for the second
+	// (FINDING-29).
+	it("saves the progress of the second machine", async () => {
 		const { machine, observe } = buildTwice({ resume: true });
 		await tick();
 		// Nothing is stored yet.
@@ -129,14 +152,25 @@ describe("onboarding-funnel: one set of plugins, two machines in a row", () => {
 
 		expect(machine.snapshot.currentStepId).toBe("role");
 		expect(machine.snapshot.data.displayName).toBe("Ada");
-		expectKnownMismatch(
-			"FINDING-29: on a synchronous remount, plugins are destroyed after they were initialised again",
-			{
-				expected: "role",
-				observed: null,
-				actual: observe().savedStep,
-			},
-		);
+		expect(observe().savedStep).toBe("role");
+		await machine.destroy();
+	});
+
+	it("reports no drop-off for the machine that is open, and times its steps", async () => {
+		const { fixture, machine, observe } = buildTwice({ resume: true });
+		await tick();
+		fixture.clock.advance(1500);
+		machine.updateField("displayName", "Ada");
+		await machine.goNext();
+		fixture.clock.advance(500);
+
+		expect(observe()).toMatchObject({
+			dropOffs: [],
+			currentStep: "role",
+			stepTimings: { welcome: 1500, role: 500 },
+		});
+		await machine.destroy();
+		expect(observe().dropOffs).toEqual(["role:500"]);
 	});
 
 	it("saves the progress when the first machine was destroyed before the second was built", async () => {

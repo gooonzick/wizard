@@ -172,6 +172,8 @@ machine.use(
 );
 ```
 
+A plugin object serves one wizard at a time: its life on a wizard is `onInit` … `destroy()`, `machine.destroy()` has called every plugin's `destroy()` when it returns (the promise only waits for what they returned), and a wizard that is built from plugin objects another wizard still holds takes them over. A wizard that replaces another one over the same stored record starts from the draft the first had not written yet.
+
 See the [Plugins guide](https://wizardkit.dev/guide/plugins) for veto semantics and lifecycle hooks.
 
 ### Lazy Steps

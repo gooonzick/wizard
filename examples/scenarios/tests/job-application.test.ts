@@ -399,38 +399,80 @@ describe("job-application: a wizard replaced by another in the same task", () =>
 		});
 	});
 
-	// FINDING-36. `destroy()` writes the pending save a microtask after it was
-	// called, and the `onInit` of the next plugin reads the storage at once.
-	it("FINDING-36: the wizard built in the same task starts without the pending draft, and its first save overwrites it", async () => {
+	const restored = (result: Awaited<ReturnType<typeof typeAndReplace>>) => ({
+		restore:
+			result.outcome.status === "skipped"
+				? `skipped:${result.outcome.reason}`
+				: result.outcome.status,
+		shown: result.shown,
+		nameAfterTheNextSave: result.kept?.fullName,
+	});
+	const THE_DRAFT = {
+		restore: "restored",
+		shown: "Ada Lovelace",
+		nameAfterTheNextSave: "Ada Lovelace",
+	};
+
+	// `destroy()` writes the pending save before it returns (the storage is
+	// synchronous), so the `onInit` of the next plugin finds it (FINDING-36).
+	it("finds the pending draft when the first wizard is destroyed without waiting, and keeps it", async () => {
 		const result = await typeAndReplace((first, open) => {
 			void first.machine.destroy();
+			// Written when destroy() has returned, not a microtask later.
+			expect(first.stored()?.state.data.fullName).toBe("Ada Lovelace");
 			return open();
 		});
 
-		// The draft was written: after the second wizard had looked.
 		expect(result.flushed).toBe("Ada Lovelace");
-		expectKnownMismatch(
-			"FINDING-36: a wizard remounted in the same task starts without the draft its predecessor still had pending",
-			{
-				expected: {
-					restore: "restored",
-					shown: "Ada Lovelace",
-					nameAfterTheNextSave: "Ada Lovelace",
-				},
-				observed: {
-					restore: "skipped:empty",
-					shown: "",
-					nameAfterTheNextSave: "",
-				},
-				actual: {
-					restore:
-						result.outcome.status === "skipped"
-							? `skipped:${result.outcome.reason}`
-							: result.outcome.status,
-					shown: result.shown,
-					nameAfterTheNextSave: result.kept?.fullName,
-				},
-			},
-		);
+		expect(restored(result)).toEqual(THE_DRAFT);
+	});
+
+	// What React does on a new `key`: the new component renders, and builds
+	// its wizard, before the cleanup of the old one runs. The plugin of the
+	// new wizard starts from what the plugin of the old one still holds
+	// back for the same record; the old one writes it when it is taken down.
+	it("finds the pending draft when the second wizard is built before the first is destroyed", async () => {
+		const fixture = createJobApplicationFixture(HELD);
+		const storage = fixture.storages.local;
+		const write = storage.setItem.bind(storage);
+		let writes = 0;
+		storage.setItem = (key, value) => {
+			writes += 1;
+			write(key, value);
+		};
+		const first = openPage(HELD, fixture);
+		await first.plugin.ready;
+		first.machine.updateField("fullName", "Ada Lovelace");
+
+		const second = openPage(HELD, fixture);
+		const writesBeforeTheTeardown = writes;
+		void first.machine.destroy();
+		await tick();
+
+		expect((await second.plugin.ready).status).toBe("restored");
+		expect(second.machine.snapshot.data.fullName).toBe("Ada Lovelace");
+		// Nothing was written to build the second wizard (React builds it
+		// while it renders); the teardown of the first wrote the draft, once.
+		expect(writesBeforeTheTeardown).toBe(0);
+		expect(writes).toBe(1);
+		expect(second.stored()?.state.data.fullName).toBe("Ada Lovelace");
+		await second.machine.destroy();
+	});
+
+	it("does not bring back a draft that the new wizard discarded", async () => {
+		const fixture = createJobApplicationFixture(HELD);
+		const first = openPage(HELD, fixture);
+		await first.plugin.ready;
+		first.machine.updateField("fullName", "Ada Lovelace");
+
+		const second = openPage(HELD, fixture);
+		// "Start over" in the new wizard: the plugin clears the record.
+		second.machine.reset();
+		void first.machine.destroy();
+		await tick();
+
+		expect(fixture.storages.local.keys()).toEqual([]);
+		expect(second.machine.snapshot.data.fullName).toBe("");
+		await second.machine.destroy();
 	});
 });

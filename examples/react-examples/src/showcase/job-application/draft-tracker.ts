@@ -28,15 +28,75 @@ export interface DraftTracker {
 	getSnapshot: () => DraftState;
 }
 
+/** What happened to the stored draft, as the watched storage saw it. */
+type StorageEvent =
+	| { kind: "saved" }
+	| { kind: "failed"; reason: string }
+	| { kind: "removed" };
+
+interface WatchedStorage {
+	storage: StorageLike;
+	watchers: Set<(event: StorageEvent) => void>;
+}
+
+/**
+ * One watched view per storage, shared by every mount of the example.
+ *
+ * The persistence plugins of two wizards know that they keep the same draft
+ * when their adapters write the same key of the same storage *object*: that
+ * is how a wizard that replaces another one (the Showcase's "Restart")
+ * starts from what the first had not written yet. A wrapper of its own for
+ * every mount would be a storage of its own for every mount.
+ */
+const watchedStorages = new WeakMap<StorageLike, WatchedStorage>();
+
+function watch(backing: StorageLike): WatchedStorage {
+	const known = watchedStorages.get(backing);
+	if (known) {
+		return known;
+	}
+	const watchers = new Set<(event: StorageEvent) => void>();
+	const tell = (event: StorageEvent): void => {
+		for (const watcher of [...watchers]) {
+			watcher(event);
+		}
+	};
+	const watched: WatchedStorage = {
+		watchers,
+		storage: {
+			getItem: (key) => backing.getItem(key),
+			setItem(key, value) {
+				try {
+					backing.setItem(key, value);
+				} catch (error) {
+					tell({ kind: "failed", reason: messageOf(error) });
+					// The plugin still has to hear it: `onSaveError`.
+					throw error;
+				}
+				tell({ kind: "saved" });
+			},
+			removeItem(key) {
+				backing.removeItem(key);
+				tell({ kind: "removed" });
+			},
+		},
+	};
+	watchedStorages.set(backing, watched);
+	return watched;
+}
+
 /**
  * Follows the draft for the UI. The persistence plugin tells what it did
  * with a stored draft (`onRestored`, `onRestoreSkipped`, `onRestoreError`)
  * and when a write failed (`onSaveError`), but not when a write succeeded.
- * So the tracker wraps the storage the adapter writes to and watches the
- * writes themselves.
+ * So the tracker watches the storage the adapter writes to.
  *
  * It is a store for `useSyncExternalStore`: the plugin restores a draft
- * while the wizard is being built, which is during a render.
+ * while the wizard is being built, which is during a render. It watches the
+ * storage only while somebody is subscribed to it, and looks at the storage
+ * again when the first one subscribes: the wizard this one replaced writes
+ * what it still held back when it is taken down, which is after this
+ * tracker was built and before React subscribes to it.
  */
 export function createDraftTracker(backing: () => StorageLike): DraftTracker {
 	const listeners = new Set<() => void>();
@@ -50,24 +110,28 @@ export function createDraftTracker(backing: () => StorageLike): DraftTracker {
 		}
 	};
 
-	const storage: StorageLike = {
-		getItem: (key) => backing().getItem(key),
-		setItem(key, value) {
-			try {
-				backing().setItem(key, value);
-			} catch (error) {
-				update({ status: { kind: "failed", reason: messageOf(error) } });
-				// The plugin still has to hear it: `onSaveError`.
-				throw error;
-			}
+	const onStorage = (event: StorageEvent): void => {
+		if (event.kind === "saved") {
 			update({ status: { kind: "saved", at: Date.now() } });
-		},
-		removeItem(key) {
-			backing().removeItem(key);
-			if (state.status.kind !== "unreadable") {
-				update({ status: { kind: "none" } });
-			}
-		},
+		} else if (event.kind === "failed") {
+			update({ status: { kind: "failed", reason: event.reason } });
+		} else if (state.status.kind !== "unreadable") {
+			update({ status: { kind: "none" } });
+		}
+	};
+
+	// A storage that cannot be reached at all (blocked) is not watched: the
+	// plugin gets one that fails the same way, and reports it.
+	let watched: WatchedStorage | undefined;
+	try {
+		watched = watch(backing());
+	} catch {
+		watched = undefined;
+	}
+	const storage: StorageLike = watched?.storage ?? {
+		getItem: (key) => backing().getItem(key),
+		setItem: (key, value) => backing().setItem(key, value),
+		removeItem: (key) => backing().removeItem(key),
 	};
 
 	return {
@@ -104,8 +168,20 @@ export function createDraftTracker(backing: () => StorageLike): DraftTracker {
 			}
 		},
 		subscribe(listener) {
+			if (listeners.size === 0) {
+				watched?.watchers.add(onStorage);
+				// What was written, or removed, while nobody was looking.
+				if (state.status.kind === "none" || state.status.kind === "saved") {
+					state = { ...state, status: savedStatus(backing) };
+				}
+			}
 			listeners.add(listener);
-			return () => listeners.delete(listener);
+			return () => {
+				listeners.delete(listener);
+				if (listeners.size === 0) {
+					watched?.watchers.delete(onStorage);
+				}
+			};
 		},
 		getSnapshot: () => state,
 	};

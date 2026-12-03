@@ -137,7 +137,7 @@ Rules:
 - At least one walkthrough runs in a runner. Every scenario is listed in the Scenarios view of the example apps, so the runners must be held to one path through it.
 - The sources are compiled by all four example apps, each with its own compiler options. The package `tsconfig.json` enables the strictest of them. No enums, no parameter properties, no Node APIs, `import type` for types.
 - React runs every walkthrough a second time under StrictMode, where the wizard is built twice. Do not assert what happens while a wizard is built or destroyed: how often a hook of the **initial** step ran, how often a plugin saw `onInit` or `destroy`. Do not make a service the initial step calls fail "on the second call". Counts of what an action triggers are the same in both modes.
-- Under StrictMode every plugin but the one registered last gets `onInit`, `onInit`, `destroy`, and a persistence plugin in that place stops saving (FINDING-29). Until that is fixed, a scenario with more than one plugin that wants its walkthroughs to pass under StrictMode registers its stateful plugin **last**. This is a workaround for a library bug, not a rule for applications, and not every scenario follows it: `onboarding-funnel` registers the persistence plugin first on purpose, because the analytics plugin has to hear what it restores, and marks the step where StrictMode loses the draft with `runners: ["react-strict"]` (`onboarding-funnel / resumed-session`).
+- Under StrictMode the wizard is built twice from the same plugin objects, and every plugin sees `onInit`, `destroy`, `onInit`, whatever its place in the list: the first wizard has torn every plugin down before the second one initialises it. A stateful plugin of a scenario therefore starts from a clean state in `onInit` and releases in `destroy` what `onInit` acquired, and that is all it has to do. Register plugins in the order the scenario needs: `onboarding-funnel` and `price-calculator` register `createPersistencePlugin` **first**, with other plugins after it, and their walkthroughs run to the end under every runner (`onboarding-funnel / resumed-session`, `price-calculator / remount-keeps-quote`).
 - Counts of what an action triggers are not the same headless and in a runner when the action is a `fill` of several fields. Headless the fields are written back to back in one task; a runner types them one after another, a task each. A side effect that is debounced or deferred (the persistence plugin with `debounceMs: 0`, a save per change) therefore happens once headless and once per field in a runner. A walkthrough that lists the requests a service received fills one field per step.
 - A guard and a transition resolver are called more often than the user navigates. The machine calls the resolver of the current step, and the guard of the step it leads to, to compute `progress.isLastStep`: once for a step and the data it holds, when its snapshot is first read in that state (not again after a write that changed neither, such as a validation verdict or a status). The bindings call them in the background after every change to derive `canGoNext`, `isLastStep` and `availableSteps`. Keep them free of side effects and do not count their calls. A service they ask can be counted once it remembers its answers and joins a question that is still open (`loan-application`: `fixture.scored` holds one entry per distinct application in every environment).
 - A resolver or a guard may fail either way, by throwing or by returning a promise that rejects. The machine reports both through `onError`, once for the step and the data it found the failure with when it computed `progress`, and never leaves the promise as an unhandled rejection (that was FINDING-5). A guard built with `andGuards`, `orGuards` or `notGuard` is as synchronous as its parts: built from plain functions it answers, and throws, at once. **No walkthrough checks "no unhandled rejection"**: `trackWork()` attaches a handler to every promise a function of the definition returns, so inside the harness a promise the library dropped would be handled anyway and the console would stay quiet. A scenario that has a failing resolver or guard on purpose asserts it with a dedicated test on a bare `WizardMachine`, built from `scenario.create()` without the harness, that records the `unhandledRejection` events with their reasons (`tests/payment-confirmation.test.ts` for an async resolver, `tests/insurance-quote.test.ts` for a guard built with `andGuards`).
@@ -590,7 +590,7 @@ A marked step fails as announced and the walkthrough goes on, from the state the
 - When the bug leaves the wizard where the step expects it (a wrong flag, a wrong message), nothing needs care.
 - When the bug changes the wizard's state (it moved where it should have been refused, it completed, it is on another step), every later step must hold **with and without the bug**. Ways to get there: a `goTo(step, { skipValidation: true })` to the step the walkthrough goes on from, which is a no-op when the wizard is already there; a `reset`; an action that validates again and so replaces a wrong verdict.
 - When that is not possible, the marked step is the **last** step of its walkthrough.
-- When the bug shows in some runners only and the rest of the walkthrough cannot be written for a wizard that has it, the marker says `stops: true`: where it applies, the walkthrough ends at that step, and every other runner goes on. `onboarding-funnel / resumed-session` does this for React StrictMode, where nothing is saved after the first step (FINDING-29). The result of such a run names the steps it did not run (`stoppedAt`, `skipped`), and the report prints how many. The registry test follows the stops of a walkthrough runner by runner (`stoppedRunners()`): several markers may each stop some runners, on one step or on different ones, and the test fails when together they leave no runner for the steps after the last stop.
+- When the bug shows in some runners only and the rest of the walkthrough cannot be written for a wizard that has it, the marker says `stops: true`: where it applies, the walkthrough ends at that step, and every other runner goes on. `onboarding-funnel / resumed-session` did this for React StrictMode, where nothing was saved after the first step, until FINDING-29 was fixed; no walkthrough of the catalog needs it today. The result of such a run names the steps it did not run (`stoppedAt`, `skipped`), and the report prints how many. The registry test follows the stops of a walkthrough runner by runner (`stoppedRunners()`): several markers may each stop some runners, on one step or on different ones, and the test fails when together they leave no runner for the steps after the last stop.
 
 A marker states one expected outcome. When the library could be fixed in two ways (a move that fails in the `onEnter` of its target: refused and rolled back, or reported as made), the step is written for one of them, and the findings log lists the choice under "Decisions needed". If the other is taken, the step is rewritten, not only unmarked.
 
@@ -601,23 +601,22 @@ A bug that needs two machines, a destroyed wizard, a core-only method, or that f
 ```ts
 import { expectKnownMismatch } from "@wizardkit/example-scenarios/testing"; // "../src/testing" in this package
 
-// FINDING-31. The plugin guide lists a plugin's `destroy` failure under the
-// errors a plugin's `onError` receives. When the whole machine is destroyed
-// no plugin receives it.
-it("FINDING-31: no plugin hears of a failing destroy when the machine is destroyed; the machine's onError does", async () => {
-	const { machine, fixture, reported } = mountReporterAndCrm();
-	await settled();
+// FINDING-26: the plugin guide says a corrupt record "is cleared so it
+// cannot re-fail on every mount". One that is not JSON stays.
+it("FINDING-26: a record that is not JSON is still stored after the load that failed on it", async () => {
+	const fixture = createJobApplicationFixture({ seed: "not-json" });
 	// 1. The set-up, with plain assertions: they fail like any other.
-	expect(fixture.log).toEqual([]);
-	await machine.destroy();
-	await settled();
-	expect(reported).toEqual([crmError("destroy")]);
+	expect(fixture.storages.local.keys()).toEqual([DRAFT_KEY]);
+	const { plugin } = openPage({ seed: "not-json" }, fixture);
+	const outcome = await plugin.ready;
+	await tick();
+	expect(outcome.status).toBe("failed");
 
 	// 2. The one value the bug gets wrong.
-	expectKnownMismatch("FINDING-31: a destroy() failure during machine.destroy() reaches no plugin's onError", {
-		expected: [destroyFailure],
-		observed: [], // the exact wrong value, as the findings log records it
-		actual: fixture.log,
+	expectKnownMismatch("FINDING-26: a stored record that is not JSON is never cleared", {
+		expected: [],
+		observed: [DRAFT_KEY], // the exact wrong value, as the findings log records it
+		actual: fixture.storages.local.keys(),
 	});
 });
 ```
@@ -942,7 +941,8 @@ The five runners in the example apps (Svelte has two) pass every catalog walkthr
 - Pass a number to `value` of a number input, not a string. React compares loosely and leaves a typed "1.0" alone, where the string "1" would replace it.
 - Turn the act environment off for the test file: `beforeEach(() => { globalThis.IS_REACT_ACT_ENVIRONMENT = false; })`. The driver waits for the DOM the way a user does. With the flag on, React logs "not wrapped in act(...)" for every update that arrives while the driver waits. `render` and `cleanup` of `@testing-library/react` keep working, they switch the flag on for their own calls. Do not pass `wrap: (operation) => act(operation)`: React does not commit asynchronous updates until an `act` scope exits, so the driver would wait for a DOM that cannot change.
 - Run everything a second time under StrictMode: `render(ui, { reactStrictMode: true })`, and tell the driver: `runner: "react-strict"`.
-- Under StrictMode the binding destroys its first manager and builds a second one from the same definition, context and plugin objects, in the same task. The controller still calls `create()` once, and the `onEnter` of the initial step runs twice. What a plugin object sees depends on its place: the plugin registered **last** sees `onInit`, `destroy`, `onInit`, as `useWizard` documents; every other plugin sees `onInit`, `onInit`, `destroy`, because the machine awaits each `destroy()` in turn and the cleanup of an effect cannot wait (FINDING-29). A scenario with a stateful plugin must survive the first sequence: `onInit` starts from a clean state, and `destroy` releases everything `onInit` acquired. It cannot survive the second, so until FINDING-29 is fixed a scenario that wants to pass under StrictMode puts such a plugin last. That is a workaround, and one scenario does not use it on purpose: `onboarding-funnel` registers `createPersistencePlugin` first and marks the step where StrictMode loses the draft (`resumed-session`).
+- Under StrictMode the binding destroys its first manager and builds a second one from the same definition, context and plugin objects, in the same task. The controller still calls `create()` once, and the `onEnter` of the initial step runs twice. Every plugin object sees `onInit`, `destroy`, `onInit`, as `useWizard` documents, whatever its place in the list: `destroy()` has called every plugin's `destroy` when it returns, although the cleanup of an effect cannot wait for what they return. A scenario with a stateful plugin must survive that sequence: `onInit` starts from a clean state, and `destroy` releases everything `onInit` acquired.
+- A new `key` on the runner builds the second wizard **before** the first is destroyed: React renders the new component and then runs the cleanup of the old one. A plugin object that both share is taken over by the second wizard (the first one tears it down first), and a persistence plugin of the second wizard finds what the first one had not written yet, because the two plugins know that they address one record (`examples/react-examples/tests/job-application-remount.test.tsx`).
 - A test that clears the browser's storage takes it from the JSDOM instance Vitest exposes: `globalThis.jsdom.window.localStorage`. Node 25 and later have a global `localStorage` of their own, which is `undefined` unless Node was started with `--localstorage-file`, and in the jsdom environment it hides the window's, also behind `window.localStorage` (`examples/react-examples/tests/scenarios-view.test.tsx`).
 
 **Vue** (`examples/vue-examples/src/scenarios/scenario-runner.vue`)

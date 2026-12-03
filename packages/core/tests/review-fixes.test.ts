@@ -611,9 +611,10 @@ describe("review fixes — PluginHost async dispatch", () => {
 		expect(c).not.toHaveBeenCalled();
 	});
 
-	// dispatchComplete is intentionally synchronous fan-out (see
-	// integration-bugfixes.test.ts), so the mid-dispatch isLive check is
-	// exercised through the still-sequential dispatchReset.
+	// dispatchComplete, dispatchReset and dispatchDataChange are synchronous
+	// fan-out (see integration-bugfixes.test.ts and plugin-lifecycle.test.ts),
+	// so the mid-dispatch isLive check is exercised through the dispatch of a
+	// navigation, which still awaits each plugin: afterTransition.
 	it("destroyAll() mid-dispatch stops hooks on already-destroyed plugins", async () => {
 		const host = new PluginHost<D>(() => {});
 		const gate = deferred();
@@ -621,11 +622,11 @@ describe("review fixes — PluginHost async dispatch", () => {
 		const bDestroy = vi.fn();
 		host.add({
 			name: "A",
-			onReset: () => gate.promise,
+			afterTransition: () => gate.promise,
 		});
-		host.add({ name: "B", onReset: bHook, destroy: bDestroy });
+		host.add({ name: "B", afterTransition: bHook, destroy: bDestroy });
 
-		const p = host.dispatchReset();
+		const p = host.dispatchAfterTransition(ev);
 		await Promise.resolve();
 		await host.destroyAll();
 		expect(bDestroy).toHaveBeenCalledTimes(1);

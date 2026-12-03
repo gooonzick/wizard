@@ -1036,9 +1036,11 @@ const crmFailsOnDataChange: PaywallWalkthrough = {
 				data: { reportName: "Weekly sales" },
 				banner: crmError("onDataChange"),
 				fixture: {
+					// A notification reaches every plugin before the failure of
+					// one of them is reported: the log hears of the change first.
 					log: [
-						`audit-log: error data@source ${crmError("onDataChange")}`,
 						"audit-log: change reportName",
+						`audit-log: error data@source ${crmError("onDataChange")}`,
 					],
 				},
 				events: ["error:Error"],
@@ -1078,8 +1080,8 @@ const crmFailsOnReset: PaywallWalkthrough = {
 					log: [
 						...filledSource,
 						...moved("next source>layout"),
-						`audit-log: error lifecycle@source ${crmError("onReset")}`,
 						"audit-log: reset",
+						`audit-log: error lifecycle@source ${crmError("onReset")}`,
 					],
 				},
 			},

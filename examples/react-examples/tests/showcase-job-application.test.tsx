@@ -120,6 +120,58 @@ describe.each(modes)("Job application showcase ($mode)", ({ mount }) => {
 		expect(indicator()).toMatch(/^Draft saved on this device, /);
 	});
 
+	// What "Restart" of the Showcase does to this example: a new `key`, so
+	// React builds the second wizard and then takes the first one down, in
+	// one task. The save of what was just typed is still held back by the
+	// debounce of the first wizard (FINDING-36).
+	it("keeps what was typed when the example is replaced inside the debounce window", async () => {
+		const storage = browserStorage();
+		const view = mount(
+			<JobApplicationShowcase key="first" storage={storage} />,
+		);
+		await step("About you");
+		fill("Full name", "Ada Lovelace");
+		expect(indicator()).toBe("Saving draft…");
+		expect(storedDraft(storage)).toBeNull();
+
+		view.rerender(<JobApplicationShowcase key="second" storage={storage} />);
+
+		// The new wizard found the draft: it asks, as after a reload.
+		await screen.findByRole("heading", { name: "Resume your application?" });
+		expect(
+			screen.getByText(/You were on step 1 of 6, “About you”/),
+		).toBeTruthy();
+		expect(storedDraft(storage)?.state.data.fullName).toBe("Ada Lovelace");
+
+		await press("Resume application");
+		await step("About you");
+		expect(input("Full name").value).toBe("Ada Lovelace");
+		expect(indicator()).toMatch(/^Draft saved on this device, /);
+	});
+
+	it("does not bring a draft back that was discarded after such a replacement", async () => {
+		const storage = browserStorage();
+		const view = mount(
+			<JobApplicationShowcase key="first" storage={storage} />,
+		);
+		await step("About you");
+		fill("Full name", "Ada Lovelace");
+
+		view.rerender(<JobApplicationShowcase key="second" storage={storage} />);
+		await screen.findByRole("heading", { name: "Resume your application?" });
+		await press("Discard draft and start over");
+
+		await step("About you");
+		expect(input("Full name").value).toBe("");
+		await waitFor(() => {
+			expect(storedDraft(storage)).toBeNull();
+		});
+		// Nothing of the first wizard arrives later: its debounce is 300 ms.
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(storedDraft(storage)).toBeNull();
+		expect(indicator()).toBe("Nothing is saved on this device yet");
+	});
+
 	it("asks before it continues a draft after a reload", async () => {
 		const storage = browserStorage();
 		const first = mount(<JobApplicationShowcase storage={storage} />);

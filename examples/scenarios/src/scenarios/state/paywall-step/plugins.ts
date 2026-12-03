@@ -20,8 +20,8 @@ const move = (event: TransitionEvent<ReportData>): string =>
 
 /**
  * What every plugin of the scenario does in `onInit` and `destroy`: it leaves
- * a note. None of them keeps anything `destroy` would have to release, so
- * they survive being initialised twice by React StrictMode.
+ * a note. React StrictMode initialises each of them twice, with a `destroy`
+ * in between.
  */
 const lifecycle = (fixture: PaywallFixture, name: string) => ({
 	initialised: (): void => {
@@ -70,9 +70,10 @@ export function createPaywallPlugin(
 	// carries the data the move started with; this is how the plugin reads
 	// what the data is by the time billing has answered.
 	//
-	// `destroy` does not let go of it. Under React StrictMode the destroy()
-	// of the first mount reaches this plugin after the onInit() of the
-	// second (FINDING-29), and would take the view of the live wizard away.
+	// `destroy` lets go of it: a plugin's life on a wizard is `onInit` …
+	// `destroy`, and under React StrictMode, which builds a second wizard
+	// from the same plugin objects, the first life has ended before the
+	// second begins.
 	let wizard: WizardMachineReadonly<ReportData> | undefined;
 	const { initialised, destroyed } = lifecycle(fixture, "paywall");
 
@@ -106,7 +107,10 @@ export function createPaywallPlugin(
 				return undefined;
 			});
 		},
-		destroy: destroyed,
+		destroy() {
+			wizard = undefined;
+			destroyed();
+		},
 	};
 }
 

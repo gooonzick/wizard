@@ -5,7 +5,6 @@ import { DRAFT_KEY } from "@wizardkit/example-scenarios/scenarios/state/job-appl
 import type { JobApplicationFixture } from "@wizardkit/example-scenarios/scenarios/state/job-application/fixture";
 import type { JobApplicationOptions } from "@wizardkit/example-scenarios/scenarios/state/job-application/types";
 import {
-	expectKnownMismatch,
 	expectQuietConsole,
 	watchConsole,
 } from "@wizardkit/example-scenarios/testing";
@@ -62,17 +61,18 @@ describe.each(
 			/>
 		);
 		const view = render(page("first"), { reactStrictMode: strict });
-		const storedName = (): string | null => {
+		const stored = (): { fullName: string; email: string } | null => {
 			const raw = fixture.storages.local.peek(DRAFT_KEY);
-			return raw === null ? null : JSON.parse(raw).state.data.fullName;
+			return raw === null ? null : JSON.parse(raw).state.data;
 		};
+		const storedName = (): string | null => stored()?.fullName ?? null;
 		const nextTask = (): Promise<void> =>
 			new Promise((resolve) => setTimeout(resolve, 0));
-		return { view, page, storedName, nextTask };
+		return { view, page, stored, storedName, nextTask };
 	}
 
-	it("FINDING-36: the wizard that replaces another in the same task starts without its pending draft", async () => {
-		const { view, page, storedName, nextTask } = openApplication();
+	it("the wizard that replaces another in the same task starts from its pending draft", async () => {
+		const { view, page, stored, storedName, nextTask } = openApplication();
 		const first = createDomDriver(scenario, { runner });
 		await first.settle(
 			await first.start({ do: "fill", data: { fullName: "Ada Lovelace" } }),
@@ -81,20 +81,30 @@ describe.each(
 		// Typed, and not written yet: the debounce holds the save back.
 		expect(storedName()).toBeNull();
 
-		// A new key: React unmounts the first wizard and mounts the second in
-		// one commit. The cleanup starts `destroy()`, which flushes the save.
+		// A new key: React builds the second wizard while it renders, and
+		// runs the cleanup of the first one afterwards. The plugin of the
+		// second wizard makes the first one write what it holds back before
+		// it loads the record (FINDING-36).
 		view.rerender(page("second"));
 		const second = createDomDriver(scenario, { runner });
 		const shown = (await second.read()).data.fullName;
-		await nextTask();
 
-		// The draft of the first wizard did reach the storage...
+		expect(shown).toBe("Ada Lovelace");
 		expect(storedName()).toBe("Ada Lovelace");
-		// ...after the second one had looked for it.
-		expectKnownMismatch(
-			"FINDING-36: a wizard remounted in the same task starts without the draft its predecessor still had pending",
-			{ expected: "Ada Lovelace", observed: "", actual: shown },
+		await nextTask();
+		expect((await second.read()).data.fullName).toBe("Ada Lovelace");
+
+		// And the next save of the second wizard keeps it.
+		await second.settle(
+			await second.start({ do: "fill", data: { email: "ada@example.com" } }),
 		);
+		// Unmounting writes what the debounce still holds back, at once.
+		view.unmount();
+		expect(stored()).toMatchObject({
+			fullName: "Ada Lovelace",
+			email: "ada@example.com",
+		});
+		await nextTask();
 	});
 
 	it("finds the draft when the first wizard is gone before the second is built", async () => {

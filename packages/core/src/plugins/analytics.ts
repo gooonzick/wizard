@@ -58,7 +58,11 @@ export type AnalyticsPlugin<TData> = WizardPlugin<TData> & {
  * Timing uses `config.now` (default `Date.now`) — NOT `TransitionEvent.timestamp` — so
  * durations are injectable/deterministic in tests.
  *
- * `onInit` fully re-seeds the session (idempotent under React StrictMode re-mounts).
+ * `onInit` fully re-seeds the session, and `destroy()` closes it: one plugin object
+ * can serve several wizards one after the other (React StrictMode, a remount with a
+ * hoisted plugin). The wizards never overlap its lives (see `WizardPlugin`), so the
+ * drop-off of a teardown is always that of the wizard that is torn down, never of
+ * the one built after it.
  * On an `onEnter` throw the machine stays on the committed target but never fires
  * `afterTransition`; the plugin resyncs via `onError` (phase `"transition"`, whose
  * `ctx.stepId` is the committed step) and, as a deterministic backstop, self-heals in
@@ -114,9 +118,10 @@ export function createAnalyticsPlugin<TData>(
 		onInit(machine: WizardMachineReadonly<TData>): void {
 			const at = now();
 			machineView = machine;
-			// Full re-seed: onInit MUST be idempotent. Under React StrictMode / concurrent
-			// rendering the SAME plugin instance is destroyed and re-onInit-ed, so clear ALL
-			// prior-session residue (mirrors onReset) — not just the scalar fields.
+			// Full re-seed: a new life on a new machine. Under React StrictMode, or on
+			// a remount with a hoisted plugin, the SAME plugin instance is destroyed
+			// and initialised again, so clear ALL prior-session residue (mirrors
+			// onReset) — not just the scalar fields.
 			initialized = true;
 			startedAt = at;
 			completed = false;

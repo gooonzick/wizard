@@ -37,12 +37,41 @@ function resolveStorage(
 	}
 }
 
+/**
+ * One identity per storage object and key: what the built-in adapters give
+ * as `WizardPersistenceAdapter.key`. Two adapters name the same record when
+ * they write the same key of the same storage, and only then: the same key
+ * in another storage (a fake one in the next test) is another record.
+ */
+const recordIdentities = new WeakMap<object, Map<string, object>>();
+
+function recordIdentity(storage: StorageLike, key: string): object {
+	let identities = recordIdentities.get(storage);
+	if (!identities) {
+		identities = new Map();
+		recordIdentities.set(storage, identities);
+	}
+	let identity = identities.get(key);
+	if (!identity) {
+		identity = Object.freeze({ key });
+		identities.set(key, identity);
+	}
+	return identity;
+}
+
 function createWebStorageAdapter<TData>(
 	kind: "local" | "session",
 	key: string,
 	options?: WebStorageAdapterOptions,
 ): WizardPersistenceAdapter<TData> {
 	return {
+		// The record this adapter addresses: every adapter over this storage
+		// and key reads and writes the same one (WizardPersistenceAdapter.key).
+		// Resolved per read, like the storage itself.
+		get key(): object | undefined {
+			const s = resolveStorage(kind, options?.storage);
+			return s ? recordIdentity(s, key) : undefined;
+		},
 		load(): PersistedWizardSnapshot<TData> | null {
 			const s = resolveStorage(kind, options?.storage);
 			if (!s) return null; // SSR / disabled
@@ -84,6 +113,11 @@ function createWebStorageAdapter<TData>(
  * this module is safe on the server. Namespace the key per wizard, e.g.
  * `localStorageAdapter(\`wizard:${definition.id}\`)` — two wizards sharing a key
  * destroy each other's progress.
+ *
+ * Two adapters over the same storage object and key are known to address one
+ * record (`WizardPersistenceAdapter.key`), so each mount may create its own.
+ * A storage that is wrapped (to watch the writes, say) is another object:
+ * hand every mount the same wrapper, or the plugins cannot tell.
  */
 export function localStorageAdapter<TData>(
 	key: string,

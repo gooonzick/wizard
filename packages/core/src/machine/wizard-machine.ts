@@ -2,6 +2,7 @@ import {
 	WizardAbortError,
 	WizardConfigurationError,
 	WizardDestroyedError,
+	WizardError,
 	WizardNavigationError,
 	WizardRestoreError,
 	WizardStepLoadError,
@@ -122,6 +123,19 @@ export interface WizardEvents<T> {
 	 * actually changes at least one top-level field. NOT fired on reset(),
 	 * restore(), or navigation. `changedFields` are the top-level keys whose
 	 * value changed (Object.is comparison). See WIZ-010.
+	 *
+	 * Called once per change, in the order the changes were made, before the
+	 * field watchers and the plugins hear of the same change. `prevData` and
+	 * `nextData` are the data before and after that change.
+	 *
+	 * **Writing from here** is how a dependent field is kept: the write is
+	 * made at once (`snapshot.data` and `onStateChange` have it when the call
+	 * returns) and is announced as a change of its own after this one has
+	 * reached every watcher and plugin. The same holds for a write from a
+	 * field watcher, from a plugin's `onDataChange` and from the
+	 * `onStateChange` of a write. Listeners that answer every change with
+	 * another one are cut off after 1000 changes and reported through
+	 * `onError` (phase "data").
 	 */
 	onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
 }
@@ -142,6 +156,13 @@ export interface GoToOptions {
  * Runtime state machine for wizard execution
  */
 const SERIALIZED_STATE_VERSION = 1;
+
+/**
+ * How many data changes one write may set off before the wizard takes the
+ * listeners for a loop (see `deliverDataChanges`). A real cascade of
+ * dependent fields is a handful of writes.
+ */
+const MAX_DATA_CHANGE_CASCADE = 1000;
 
 const VALID_STEP_STATUSES = new Set<StepStatus>([
 	"pristine",
@@ -416,6 +437,21 @@ export class WizardMachine<T extends WizardData> {
 		Set<(newValue: T[keyof T], oldValue: T[keyof T]) => void>
 	>();
 	/**
+	 * The data changes that were made and not announced yet, in the order of
+	 * the writes (`writeData`), each with the session it was made in. A write
+	 * that is made while a change is being announced (a listener that keeps a
+	 * dependent field) waits here until that announcement has reached
+	 * everyone: see `deliverDataChanges`.
+	 */
+	private dataNotifications: {
+		prev: T;
+		next: T;
+		changedFields: (keyof T)[];
+		gen: number;
+	}[] = [];
+	/** True while `deliverDataChanges` is working the queue off. */
+	private deliveringDataChanges = false;
+	/**
 	 * "Stop" for the questions that are asked outside an operation
 	 * (`getNextStepId()` and its kin): they are about one data object and
 	 * finish across a reset, and ask nothing further once the machine is
@@ -491,7 +527,9 @@ export class WizardMachine<T extends WizardData> {
 	 * @param plugins Optional plugins to register at construction time.
 	 *   Each plugin's `onInit` is dispatched fire-and-forget and may run
 	 *   concurrently with the initial step's `onEnter` — plugins must not
-	 *   assume `onInit` has completed before their first hook fires.
+	 *   assume `onInit` has completed before their first hook fires. A plugin
+	 *   object that is still attached to another wizard is taken over from it
+	 *   (see `use()`).
 	 */
 	constructor(
 		definition: WizardDefinition<T>,
@@ -531,8 +569,15 @@ export class WizardMachine<T extends WizardData> {
 		// WIZ-007: plugin host + readonly facade. The host's error reporter routes
 		// isolated hook throws through handleError; phase is passed through so
 		// lifecycle hooks (onComplete, onReset, destroy) report as "lifecycle".
-		this.pluginHost = new PluginHost<T>((err, phase) =>
-			this.handleError(err, phase),
+		// A hook nobody awaits reports a failure with the step and the data it
+		// was called on (`origin`), however late the failure arrives.
+		this.pluginHost = new PluginHost<T>(
+			(err, phase, origin) =>
+				this.handleError(err, phase, origin?.stepId, origin?.data as T),
+			() => ({
+				stepId: this.state.currentStepId,
+				data: this.state.data as DeepReadonly<T>,
+			}),
 		);
 		// Object literal getters cannot use the outer `this`, so capture it in
 		// `machineRef`.
@@ -559,11 +604,10 @@ export class WizardMachine<T extends WizardData> {
 			serialize: () => this.serialize(),
 			restore: (state) => this.restore(state),
 		};
-		// Register constructor plugins in array order.
+		// Register constructor plugins in array order. A plugin object that is
+		// still attached to another wizard is taken over (see `use()`).
 		if (plugins) {
-			for (const plugin of plugins) {
-				this.pluginHost.add(plugin);
-			}
+			this.pluginHost.addAll(plugins);
 		}
 
 		// Fire onStepEnter for initial step (async, non-blocking)
@@ -765,6 +809,12 @@ export class WizardMachine<T extends WizardData> {
 	 * duplicate name. The plugin's `onInit` fires immediately (fire-and-forget)
 	 * and may run concurrently with any in-progress step lifecycle — plugins must
 	 * not assume `onInit` has completed before their first hook fires.
+	 *
+	 * A plugin object serves one wizard at a time. One that is still attached
+	 * to another wizard is **taken over**: that wizard calls the plugin's
+	 * `destroy()` and goes on without it, and then the plugin is initialised
+	 * here. The same holds for the plugins passed to the constructor (see
+	 * `WizardPlugin`).
 	 */
 	use(plugin: WizardPlugin<T>): this {
 		this.pluginHost.add(plugin);
@@ -774,6 +824,9 @@ export class WizardMachine<T extends WizardData> {
 
 	/**
 	 * Removes a plugin by name, invoking its destroy() first. No-op if absent.
+	 * `destroy()` has been called when this returns; the promise settles when
+	 * what it returned has. A `destroy()` that fails is reported through
+	 * `onError` (phase "lifecycle"), to the remaining plugins as well.
 	 */
 	async removePlugin(name: string): Promise<void> {
 		await this.pluginHost.remove(name);
@@ -784,6 +837,15 @@ export class WizardMachine<T extends WizardData> {
 	 * the returned promise settles): the session ends, so whatever was in
 	 * flight stops at its next step, and every plugin's destroy() runs in
 	 * REVERSE registration order. Safe to call multiple times.
+	 *
+	 * **Every plugin's `destroy()` has been called when `destroy()` returns.**
+	 * The promise only waits for what those calls returned (a flush to a
+	 * server). A caller that cannot await it, like the cleanup of an effect,
+	 * still leaves every plugin torn down, so a wizard that is built from the
+	 * same plugin objects in the same task starts them afresh. A `destroy()`
+	 * that throws is reported through `onError` (phase "lifecycle"), also to
+	 * the plugins registered before it, which are torn down after it; one that
+	 * rejects later reaches `events.onError` only.
 	 *
 	 * After `destroy()`:
 	 *
@@ -834,7 +896,10 @@ export class WizardMachine<T extends WizardData> {
 			// A machine that is kept (in a closure, a ref) does not keep the
 			// listeners of the application alive.
 			this.fieldWatchers.clear();
+			this.dataNotifications.length = 0;
 		}
+		// Every plugin's destroy() has been called when this line returns; only
+		// what they returned is awaited.
 		await this.pluginHost.destroyAll();
 	}
 
@@ -976,6 +1041,18 @@ export class WizardMachine<T extends WizardData> {
 	 * An updater that ends the session before it returns (it calls `reset()`,
 	 * `restore()`, `cancel()` or `destroy()`) writes nothing: what it returns
 	 * was computed from the data of a session that is over.
+	 *
+	 * **The write is made when the updater returns**, and what the updater
+	 * returns is the new data, whole. An updater should compute and nothing
+	 * else. One that writes to the wizard itself (`updateField()`, `setData()`
+	 * or another `updateData()` from inside it) makes a write of its own, which
+	 * is committed and announced first; what the updater then returns was
+	 * computed from the data it was handed, so it replaces that write, and the
+	 * change is announced as what it is: `prevData` is the data the listeners
+	 * were last told about, and `changedFields` names every field that differs
+	 * from it, the ones the updater takes back included. To keep both, write
+	 * the other field after `updateData()` has returned, or return it from the
+	 * updater.
 	 */
 	updateData(updater: (data: T) => T): void {
 		if (this.isDestroyed) {
@@ -992,14 +1069,15 @@ export class WizardMachine<T extends WizardData> {
 		if (this.generation !== gen) {
 			return;
 		}
+		// It may also have written: the write of this call is then made on the
+		// data as it is now, which is what every listener was last told.
+		const current = this.state.data;
+		const before = current === prevRef ? prevSnapshot : { ...current };
 		// In-place updater: commit a fresh reference so identity-based change
 		// detection downstream still fires.
-		const newData = returned === prevRef ? { ...returned } : returned;
-		this.writeData(
-			prevSnapshot,
-			newData,
-			this.diffChangedFields(prevSnapshot, newData),
-		);
+		const newData =
+			returned === prevRef || returned === current ? { ...returned } : returned;
+		this.writeData(before, newData, this.diffChangedFields(before, newData));
 	}
 
 	/**
@@ -1053,20 +1131,84 @@ export class WizardMachine<T extends WizardData> {
 	 * of them that ends the session (reset / restore / cancel / destroy) is
 	 * the last one that hears of this write. A change of the data of a
 	 * session that is over is not delivered into the one that follows.
+	 *
+	 * **Order.** The write itself is immediate: the data, the data revision
+	 * and `onStateChange` are those of this write when a listener is told of
+	 * it. The *data change* (`onDataChange`, the field watchers, the plugins)
+	 * is queued before anything is announced and delivered in the order of
+	 * the writes (`deliverDataChanges`), so a write that a listener makes
+	 * from inside an announcement, the state change of this very write
+	 * included, is announced after the one it was made in. Whatever the
+	 * listeners write that way has been committed and announced when the
+	 * outermost write returns, which is why such a dependent field counts as
+	 * part of the write that caused it (`applyOperationPatch`).
 	 */
 	private writeData(prev: T, next: T, changedFields: (keyof T)[]): void {
-		const gen = this.generation;
 		this.markDataChanged(changedFields);
 		this.state = {
 			...this.state,
 			data: next,
 			stepStatuses: this.recalculateSkippedStatuses(),
 		};
+		if (changedFields.length > 0) {
+			this.dataNotifications.push({
+				prev,
+				next,
+				changedFields,
+				gen: this.generation,
+			});
+		}
 		this.notifyStateChange();
-		if (this.generation !== gen) {
+		this.deliverDataChanges();
+	}
+
+	/**
+	 * Announces the queued data changes, oldest first. Does nothing when an
+	 * announcement is already under way further up the stack: that call
+	 * delivers what was queued meanwhile once the change it is announcing has
+	 * reached everyone. A change of a session that is over is dropped.
+	 *
+	 * A set of listeners that answers every change with another write never
+	 * settles. The queue would then run for ever where the nested calls it
+	 * replaces overflowed the stack, so it gives up after
+	 * `MAX_DATA_CHANGE_CASCADE` deliveries in one go: the changes that are
+	 * still queued are dropped and the loop is reported (phase "data").
+	 */
+	private deliverDataChanges(): void {
+		if (this.deliveringDataChanges) {
 			return;
 		}
-		this.emitDataChange(prev, next, changedFields, gen);
+		this.deliveringDataChanges = true;
+		let delivered = 0;
+		try {
+			for (
+				let change = this.dataNotifications.shift();
+				change !== undefined;
+				change = this.dataNotifications.shift()
+			) {
+				if (change.gen !== this.generation) {
+					continue;
+				}
+				if (++delivered > MAX_DATA_CHANGE_CASCADE) {
+					this.dataNotifications.length = 0;
+					this.handleError(
+						new WizardError(
+							`More than ${MAX_DATA_CHANGE_CASCADE} data changes were made in response to one another: an onDataChange listener, a field watcher or a plugin keeps writing in response to its own writes`,
+						),
+						"data",
+					);
+					return;
+				}
+				this.emitDataChange(
+					change.prev,
+					change.next,
+					change.changedFields,
+					change.gen,
+				);
+			}
+		} finally {
+			this.deliveringDataChanges = false;
+		}
 	}
 
 	/**
@@ -1075,6 +1217,13 @@ export class WizardMachine<T extends WizardData> {
 	 * setData — NOT on reset(), restore(), or navigation. Returns an unsubscribe
 	 * function. A throwing callback is isolated: it is routed to onError (phase
 	 * "data") and does not prevent other watchers/plugins or corrupt the update.
+	 *
+	 * A watcher is called once per change of its field, in the order the
+	 * changes were made, with the value before and after that change: after
+	 * `events.onDataChange` and before the plugins hear of it. A write a
+	 * listener made in response is a later change (see
+	 * `WizardEvents.onDataChange`), so the last call always carries the value
+	 * the data holds.
 	 *
 	 * `destroy()` drops every watcher. On a destroyed machine nothing is
 	 * registered (the callback is not kept) and the returned function does
@@ -1128,11 +1277,14 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * WIZ-010: notifies data-change subscribers AFTER the state has been committed
-	 * and onStateChange has fired. No-op when nothing changed. All three subscriber
+	 * WIZ-010: tells the data-change subscribers of ONE change, after the state
+	 * has been committed and onStateChange has fired. All three subscriber
 	 * kinds are ISOLATED: a throw is routed to onError (phase "data") and never
 	 * prevents the others or corrupts the update.
-	 * Order: (1) events.onDataChange, (2) field watchers, (3) plugin onDataChange.
+	 * Order: (1) events.onDataChange, (2) field watchers, (3) plugin
+	 * onDataChange, every plugin called synchronously. `prev` and `next` are
+	 * the data before and after this change, also when the wizard has been
+	 * written again since (see `deliverDataChanges`).
 	 *
 	 * `gen` is the session the write was made in. Every recipient is user
 	 * code and may end it: the recipients after that one are not told.
@@ -1143,7 +1295,6 @@ export class WizardMachine<T extends WizardData> {
 		changedFields: (keyof T)[],
 		gen: number,
 	): void {
-		if (changedFields.length === 0) return;
 		const over = () => this.generation !== gen;
 
 		// (1) machine-level config callback — isolated for the new event.
@@ -1173,8 +1324,9 @@ export class WizardMachine<T extends WizardData> {
 			}
 		}
 
-		// (3) plugin hook — isolated inside the host, fire-and-forget (like
-		// dispatchComplete/dispatchReset).
+		// (3) plugin hook — isolated inside the host, every plugin called here
+		// and now; what a hook returns is not awaited (like dispatchComplete /
+		// dispatchReset).
 		void this.pluginHost.dispatchDataChange(
 			prev as never,
 			next as never,
@@ -4320,16 +4472,20 @@ export class WizardMachine<T extends WizardData> {
 		error: unknown,
 		phase: ErrorContext<T>["phase"] = "transition",
 		stepId?: StepId,
+		data?: T,
 	): void {
 		const err = error instanceof Error ? error : new Error(String(error));
 		// The context is that of the report: captured before the listener is
 		// called, which may reset, restore or destroy the wizard. The plugins
 		// of a session that ended there are not told of the error at all.
+		// `stepId` and `data` are given by a caller that knows better where
+		// the failure belongs: a hook nobody awaited reports the step and the
+		// data it was called on, not those the wizard has reached since.
 		const gen = this.generation;
 		const ctx: ErrorContext<T> = {
 			stepId: stepId ?? this.state.currentStepId,
 			phase,
-			data: this.state.data as never,
+			data: (data ?? this.state.data) as never,
 		};
 		this.events.onError?.(err);
 		if (this.generation !== gen) {

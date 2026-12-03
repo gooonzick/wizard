@@ -75,6 +75,8 @@ To keep a step while it is being typed, write its fields into the wizard as they
 
 Debounced saves can be lost if the tab closes within the debounce interval. `flushOnUnload: true`, used above, writes any pending save when the page is hidden.
 
+Unmounting the wizard writes a pending save at once, and a wizard that replaces another one in the same render (a new `key`, a route change, a "start over" button that remounts) starts from what the first one had not saved yet. For that the two wizards must be given the same storage and key, which `localStorageAdapter("wizard:signup")` does. If you wrap the storage, hand every mount the same wrapper object.
+
 ## Sensitive data
 
 Everything in the wizard's data is written to storage, where any script running on your site can read it.

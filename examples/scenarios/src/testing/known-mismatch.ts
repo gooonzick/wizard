@@ -23,10 +23,10 @@ const FINDING = /^FINDING-\d+(: \S.*)?$/;
  * gets wrong to this function, with the value it should be and the exact
  * wrong value that was recorded:
  *
- *     expectKnownMismatch("FINDING-31: a destroy() failure during machine.destroy() reaches no plugin's onError", {
- *       expected: [destroyFailure],
- *       observed: [],
- *       actual: fixture.log,
+ *     expectKnownMismatch("FINDING-26: a stored record that is not JSON is never cleared", {
+ *       expected: [],
+ *       observed: [DRAFT_KEY],
+ *       actual: fixture.storages.local.keys(),
  *     });
  *
  * It passes only while `actual` is the recorded wrong value. Once the

@@ -61,7 +61,9 @@ export function ProductConfiguratorShowcase({
 	const [failure, setFailure] = useState<string | null>(null);
 	// What the last change of the user cleared, to tell them.
 	const [cleared, setCleared] = useState<ChoiceField[]>([]);
-	const cascading = useRef(false);
+	// The data this component wrote itself, to know its own change when it
+	// is announced.
+	const ownWrite = useRef<LaptopData | null>(null);
 
 	const wizard = useWizard<LaptopData>({
 		definition: laptopDefinition,
@@ -76,10 +78,16 @@ export function ProductConfiguratorShowcase({
 		},
 		// The cascading reset. The scenario says which choices are not on offer
 		// any more; writing them is a data change of its own, which calls this
-		// again from inside `updateData`: a new model clears the chip, and
-		// the cleared chip clears the memory and the charger.
+		// again: a new model clears the chip, and the cleared chip clears the
+		// memory and the charger.
+		//
+		// That second call comes after `updateData` has returned: a write made
+		// from inside `onDataChange` is announced once the change it answers
+		// has reached every listener. So a flag around the write cannot tell
+		// the two apart; the data that was written can.
 		onDataChange: (_previous, next, changedFields) => {
-			if (!cascading.current) {
+			if (next !== ownWrite.current) {
+				// A change of the user: what the last one cleared is history.
 				setCleared([]);
 			}
 			const patch = clearWhatNoLongerFits(next, changedFields);
@@ -90,9 +98,11 @@ export function ProductConfiguratorShowcase({
 				...fields,
 				...(Object.keys(patch) as ChoiceField[]),
 			]);
-			cascading.current = true;
-			wizard.actions.updateData((data) => ({ ...data, ...patch }));
-			cascading.current = false;
+			wizard.actions.updateData((data) => {
+				const written = { ...data, ...patch };
+				ownWrite.current = written;
+				return written;
+			});
 		},
 	});
 	const { state, navigation, actions, loading } = wizard;

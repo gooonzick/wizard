@@ -545,6 +545,9 @@ class WizardMachine<T> {
   /**
    * An in-place updater that returns the same object is committed as a shallow copy (new reference).
    * An updater that ends the session before it returns (reset / restore / cancel / destroy) writes nothing.
+   * The write is made when the updater returns, and what it returns is the new data, whole. A write
+   * the updater makes itself (updateField() from inside it) is announced first and then replaced by
+   * the updater's result, which is announced against it: changedFields names the fields it takes back.
    */
   updateData(updater: (data: T) => T): void;
   setData(data: T): void;
@@ -552,6 +555,8 @@ class WizardMachine<T> {
   updateField<K extends keyof T>(field: K, value: T[K]): void;
   /**
    * Subscribe to one field. Returns an unsubscribe function. (WIZ-010)
+   * Called once per change of the field, in the order the changes were made, with the value
+   * after and before that change: after onDataChange, before the plugins.
    * destroy() drops every watcher; on a destroyed wizard nothing is registered.
    */
   watchField<K extends keyof T>(field: K, callback: (newValue: T[K], oldValue: T[K]) => void): () => void;
@@ -669,15 +674,23 @@ class WizardMachine<T> {
   getAvailableSteps(): Promise<StepId[]>; // Note: async
 
   // Plugin registration (WIZ-007)
-  /** Chainable. Throws WizardConfigurationError on duplicate name. */
+  /**
+   * Chainable. Throws WizardConfigurationError on duplicate name. A plugin
+   * object that is still attached to another wizard is taken over: that
+   * wizard calls its destroy() and goes on without it.
+   */
   use(plugin: WizardPlugin<T>): this;
-  /** Runs the plugin's destroy(), then removes it. No-op if absent. */
+  /**
+   * Calls the plugin's destroy() and removes it. No-op if absent. destroy()
+   * has been called when this returns; the promise waits for what it returned.
+   */
   removePlugin(name: string): Promise<void>;
   /**
    * Destroys the wizard and runs every plugin's destroy() in reverse
    * registration order. Terminal, and effective from the call on: operations
    * in flight stop at their next step, and every later call is refused (see
-   * "After destroy()" below).
+   * "After destroy()" below). Every plugin's destroy() has been called when
+   * this returns; the promise waits for what they returned.
    */
   destroy(): Promise<void>;
 }
@@ -759,6 +772,12 @@ interface WizardEvents<T> {
    * at least one top-level field. Fires after onStateChange; NOT fired on
    * reset(), restore(), or navigation. changedFields are the changed top-level
    * keys (Object.is). (WIZ-010)
+   *
+   * Once per change, in the order the changes were made, before the field
+   * watchers and the plugins hear of the same change; prevData and nextData
+   * are the data before and after that change. A write made from here is
+   * made at once and announced as a change of its own, after this one has
+   * reached everyone.
    */
   onDataChange?: (
     prevData: T,
@@ -1163,7 +1182,8 @@ machine.setData({ name: "Jane", email: "jane@example.com" });
 // Update one field (no-op if the value is Object.is-equal to the current value)
 machine.updateField("name", "John");
 
-// React to data changes (fires after onStateChange; not on reset/restore/navigation)
+// React to changes of one field (after onStateChange and onDataChange; not on
+// reset/restore/navigation). One call per change, in the order of the changes.
 const stop = machine.watchField("name", (next, prev) => {
   console.log(`name: ${prev} → ${next}`);
 });
@@ -1225,6 +1245,7 @@ See the [Plugins guide](/guide/plugins) for full usage documentation.
 ```ts
 interface WizardPlugin<TData = unknown> {
   name: string;
+  /** Once per life of the plugin on a wizard. A failure is reported; the plugin stays registered. */
   onInit?(machine: WizardMachineReadonly<TData>): void | Promise<void>;
   /** Return `false` to veto the transition (silent cancel). */
   beforeTransition?(
@@ -1237,15 +1258,30 @@ interface WizardPlugin<TData = unknown> {
   ): void | Promise<void>;
   onComplete?(data: DeepReadonly<TData>): void | Promise<void>;
   onReset?(): void | Promise<void>;
-  /** Fired after a data mutation that changed ≥1 top-level field. Fire-and-forget; DeepReadonly payloads; errors routed to onError phase "data". (WIZ-010) */
+  /**
+   * Fired after a data mutation that changed ≥1 top-level field. Fire-and-forget; DeepReadonly
+   * payloads; errors routed to onError phase "data". (WIZ-010) Once per change, in the order the
+   * changes were made, with the data before and after that change.
+   */
   onDataChange?(
     prevData: DeepReadonly<TData>,
     nextData: DeepReadonly<TData>,
     changedFields: readonly (keyof TData)[],
   ): void | Promise<void>;
+  /** Ends the plugin's life on the wizard. Called before machine.destroy() / removePlugin() return. */
   destroy?(): void | Promise<void>;
 }
 ```
+
+A plugin object serves **one wizard at a time**: its life on a wizard is `onInit` … `destroy`, and
+a wizard that is built from a plugin object another wizard still holds takes it over (the first
+wizard calls its `destroy()` first). `beforeTransition` and `afterTransition` are awaited one
+plugin after the other; every other hook is a notification, with all plugins called synchronously
+in registration order (`destroy` in reverse) and nothing awaited. A notification hook that fails
+is reported through `onError` with the step and the data it was called on, once the notification
+has reached every plugin, and not at all once the session it was called in has ended or the wizard
+was destroyed; a failing `destroy()` is always reported. See
+[The Life of a Plugin on a Wizard](/guide/plugins#the-life-of-a-plugin-on-a-wizard).
 
 ### `TransitionEvent<TData>`
 
@@ -1423,9 +1459,12 @@ type PersistencePlugin<TData> = WizardPlugin<TData> & {
    * a hoisted plugin), so read it after the machine / use() call.
    */
   readonly ready: Promise<PersistenceRestoreOutcome<TData>>;
-  /** Cancels the debounce and drains any pending write. */
+  /**
+   * Cancels the debounce and writes what is pending, now: a synchronous
+   * adapter has been called when this returns.
+   */
   flush(): Promise<void>;
-  /** Cancels the debounce, drops any pending save and clears the stored record. */
+  /** Cancels the debounce, drops any pending save and clears the stored record, now. */
   clear(): Promise<void>;
 };
 
@@ -1464,6 +1503,11 @@ interface WizardPersistenceAdapter<TData> {
     | Promise<PersistedWizardSnapshot<TData> | null>;
   save(snapshot: PersistedWizardSnapshot<TData>): void | Promise<void>;
   clear(): void | Promise<void>;
+  /**
+   * Optional: names the record. Adapters that are the same object, or whose
+   * key is the same value, read and write the same record.
+   */
+  readonly key?: string | object;
 }
 
 /** JSON-safe envelope actually handed to / returned by an adapter. */
@@ -1479,6 +1523,17 @@ interface PersistedWizardSnapshot<TData> {
 by the plugin and reported through `onRestoreError` / `onSaveError`; writes are never retried.
 The loaded value is treated as untrusted — the plugin validates the envelope and delegates
 deep validation to `machine.restore()`.
+
+`key` tells the persistence plugins of a page that two adapter objects name one record. They
+then work together across wizards: a wizard that loads the record starts from the save another
+wizard still holds back for it, a load waits for a write of the record that is in flight, a
+held-back write is dropped once another wizard has scheduled a newer one, and no two adapter
+calls for the record overlap. This is what lets a wizard that replaces another one in the same
+task (a new `key` in React, a route change) start from the draft of the one it replaces. The
+built-in adapters set `key` to an identity of their storage object and key. A custom adapter
+needs one when a new adapter object is created per mount; it must name the record and nothing
+else (`` `draft:${userId}:${formId}` ``). See the
+[plugin guide](/guide/plugins#built-in-plugin-createpersistenceplugin).
 
 ### `localStorageAdapter` / `sessionStorageAdapter`
 

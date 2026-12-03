@@ -3,7 +3,7 @@
 
 Plugins let you intercept wizard transitions and lifecycle events globally, across every step — ideal for analytics, logging, error reporting, and auto-save. A plugin is a plain object implementing the `WizardPlugin` interface; you register instances on the machine.
 
-> `onDataChange(prevData, nextData, changedFields)` is part of the plugin interface (WIZ-010). It fires after any data mutation (`updateField` / `updateData` / `setData`) that changes at least one top-level field, with `DeepReadonly` data payloads. It is fire-and-forget (may be async) and isolated — a throw or rejection is routed to `onError` with `phase: "data"`.
+> `onDataChange(prevData, nextData, changedFields)` is part of the plugin interface (WIZ-010). It fires after any data mutation (`updateField` / `updateData` / `setData`) that changes at least one top-level field, with `DeepReadonly` data payloads. It is fire-and-forget (may be async) and isolated — a throw or rejection is routed to `onError` with `phase: "data"`. Every plugin is called once per change, in the order the changes were made, with the data before and after that change (see [Data Changes in Order](#data-changes-in-order)).
 
 ## The `WizardPlugin` Interface
 
@@ -87,21 +87,25 @@ const machine = new WizardMachine(definition, context, initialData, events, [
 // Register after construction (chainable; throws WizardConfigurationError on duplicate name):
 machine.use(analyticsPlugin).use(loggingPlugin);
 
-// Remove by name (awaits that plugin's destroy(), then drops it):
+// Remove by name: calls that plugin's destroy() and drops it. The promise
+// waits for what destroy() returned:
 await machine.removePlugin("analytics");
 
-// Tear down all plugins (reverse registration order):
+// Tear down all plugins (reverse registration order). Every destroy() has
+// been called when this returns; the promise waits for what they returned:
 await machine.destroy();
 ```
 
 ### React
 
-Pass the `plugins` option to `useWizard` or `<WizardProvider>`. The array is read **once at machine creation** and is not reactive — define it outside the render function or wrap it in `useMemo`.
+Pass the `plugins` option to `useWizard` or `<WizardProvider>`. The array is read **once at machine creation** and is not reactive — wrap it in `useMemo`, or define it outside the render function when only one wizard at a time uses it (see [The Life of a Plugin on a Wizard](#the-life-of-a-plugin-on-a-wizard)).
 
 ```tsx
 import { createLoggingPlugin } from "@wizardkit/core";
 
-// Define outside the component (or useMemo):
+// Outside the component: one set of plugin objects for every mount of this
+// wizard, which is fine while one of them at a time is mounted. Use useMemo
+// inside the component for a set per mount.
 const plugins = [createLoggingPlugin({ level: "debug" })];
 
 function MyWizard() {
@@ -114,7 +118,7 @@ function MyWizard() {
 }
 ```
 
-Plugins are automatically destroyed (`machine.destroy()`) when the component unmounts.
+Plugins are automatically destroyed (`machine.destroy()`) when the component unmounts: every plugin's `destroy()` has been called when the cleanup returns.
 
 #### With WizardProvider
 
@@ -137,7 +141,9 @@ Pass the `plugins` option to `useWizard` or `<WizardProvider>`. Captured once at
 ```ts
 import { createLoggingPlugin } from "@wizardkit/core";
 
-// Define outside setup or as a module-level constant:
+// A module-level constant: one set of plugin objects for every mount of this
+// wizard, which is fine while one of them at a time is mounted. Create the
+// plugins inside setup() for a set per mount.
 const plugins = [createLoggingPlugin({ level: "info" })];
 
 export default defineComponent({
@@ -152,7 +158,42 @@ export default defineComponent({
 });
 ```
 
-Plugins are automatically destroyed via `onScopeDispose` when the component scope is disposed.
+Plugins are automatically destroyed via `onScopeDispose` when the component scope is disposed: every plugin's `destroy()` has been called when the scope is gone.
+
+---
+
+## The Life of a Plugin on a Wizard
+
+A plugin's life on a wizard begins with `onInit` and ends with `destroy`, and **a plugin object serves one wizard at a time**. No hook but `onInit` says which wizard is calling, so two wizards calling into one object could not be told apart by it. The wizards see to it that this never happens:
+
+- **`machine.destroy()` calls every plugin's `destroy()` before it returns**, in reverse registration order. The promise it returns only waits for what those calls returned (a flush to a server). A framework binding cannot await it (the cleanup of an effect is synchronous) and does not have to: a wizard that is built from the same plugin objects right afterwards, in the same task, finds every one of them torn down. That is what React StrictMode does, which mounts, unmounts and mounts again, and what any remount does with a `plugins` array that is defined outside the component. Each plugin sees `onInit`, `destroy`, `onInit`, whatever its place in the list.
+- **Registering a plugin object that is still attached to another wizard takes it over.** That wizard calls the plugin's `destroy()` and goes on without it; then the plugin is initialised on the new wizard. React builds the new wizard of a keyed remount while it renders, before the cleanup of the old one has run, and a render that React discards leaves a wizard behind that nobody destroys. In both cases the plugin still sees `onInit`, `destroy`, `onInit`, and no hook of the wizard it has left.
+
+Two wizards that are on screen at the same time therefore need a plugin object each: with one shared array, the wizard that was built last has the plugins and the other one has none. Create the plugins per mount (`useMemo` in React; inside `setup` or the component function in Vue, Svelte and Solid) unless only one wizard at a time uses them.
+
+### An Asynchronous `destroy()`
+
+`destroy()` may return a promise, and it may still be working when the plugin has already been initialised for the next wizard. Whatever it does after its first `await` must use what it captured before it, never state that `onInit` sets up again:
+
+```ts
+function createSyncPlugin<TData>(): WizardPlugin<TData> {
+  let connection: Connection | null = null;
+  return {
+    name: "sync",
+    onInit() {
+      connection = openConnection();
+    },
+    async destroy() {
+      const mine = connection; // captured before the first await
+      connection = null;
+      await mine?.flush();
+      mine?.close(); // not `connection.close()`: that may be the next wizard's
+    },
+  };
+}
+```
+
+The built-in plugins follow this rule. The persistence plugin writes the draft of the wizard that is torn down, also when that write is still in flight after the plugin has been initialised for the next wizard; the analytics plugin reports the drop-off of the wizard that is torn down, never of the one that replaced it.
 
 ---
 
@@ -160,13 +201,14 @@ Plugins are automatically destroyed via `onScopeDispose` when the component scop
 
 | Hook | When it fires | Can veto? | Error handling |
 |---|---|---|---|
-| `onInit` | After machine state is seeded (fire-and-forget) | No | Isolated — logged, does not throw to callers |
+| `onInit` | Once per life of the plugin on a wizard, after the machine state is seeded (fire-and-forget) | No | Isolated — reported through `onError` (phase `"lifecycle"`), does not throw to callers; the plugin stays registered |
 | `beforeTransition` | Before every `goNext` / `goPrevious` / `goTo` (incl. `skipLifecycle`, and the deprecated `goBack` / `goToStep` aliases) | **Yes** — return `false` | Sequential — a throw aborts the transition and rethrows to the caller (`goNext`/`goPrevious`/`goTo` reject); reported once via `onError` with phase `"transition"` |
 | `afterTransition` | After the transition succeeds | No | Isolated |
 | `onError` | When any hook or validation throws | No | Single reporter — fires **exactly once** per failure |
 | `onComplete` | When the wizard completes | No | Isolated |
-| `onReset` | When the wizard resets or cancels | No | Isolated |
-| `destroy` | When the machine or plugin is torn down | No | Isolated |
+| `onReset` | When the wizard resets or cancels. All plugins are invoked synchronously in registration order | No | Isolated (phase `"lifecycle"`) |
+| `onDataChange` | After a data mutation that changed at least one top-level field: once per change, in the order of the changes, after `events.onDataChange` and the field watchers. All plugins are invoked synchronously in registration order | No | Isolated (phase `"data"`) |
+| `destroy` | When the plugin's life on the wizard ends: `machine.destroy()`, `removePlugin()`, or another wizard taking the plugin over. Invoked synchronously, in reverse registration order | No | Isolated; always reported, at once, also to the plugins that are still attached |
 
 ### Firing Order
 
@@ -181,6 +223,35 @@ A.beforeTransition → B.beforeTransition
   ↓
 A.afterTransition → B.afterTransition
 ```
+
+### Which Hooks Are Awaited
+
+`beforeTransition` and `afterTransition` are part of a navigation: the wizard awaits each plugin before it asks the next. Every other hook (`onInit`, `onDataChange`, `onReset`, `onComplete`, `onError`, `destroy`) is a **notification**: all plugins are called synchronously, one after the other, and a promise a hook returns is not waited for. So every plugin hears things in the same order, whatever the plugins before it do with their time: the second plugin hears a reset before the write that followed it, exactly like the first.
+
+A failure of a notification hook (it throws, or the promise it returned rejects) is isolated and reported through `onError`:
+
+- **with the step and the data the hook was called on** (`ErrorContext.stepId` / `data`), however late a rejection arrives;
+- **once the notification has reached every plugin**: no plugin is told that another plugin's `onComplete` failed before it has heard of the completion itself, and a plugin that reports errors is not told of one before its own `onInit` has run;
+- **not at all once the session the hook was called in has ended** (`reset()`, `cancel()`, `restore()`) **or the wizard was destroyed**. A request a plugin sent for a wizard the user has left fails quietly, like the late error of a superseded navigation. `onInit` is the exception: it belongs to the plugin's life on the wizard, not to a session, and is reported across a reset (see [`onInit` Fire-and-Forget](#oninit-fire-and-forget));
+- **`destroy()` is the exception to all of it**: a failing `destroy()` is always reported, at once. During `machine.destroy()` the plugins that have not been torn down yet (the ones registered before it: teardown runs in reverse) hear of it through their `onError`, as they do for `removePlugin()`, and so does `events.onError`. A `destroy()` that rejects later reaches `events.onError` only: every plugin is gone by then.
+
+### Data Changes in Order
+
+`onDataChange` may write, which is how a dependent field is kept. Each write is a change of its own. The wizard commits it at once and announces the changes one at a time, **in the order they were made**: `events.onDataChange`, then the watchers of the changed fields, then every plugin. A write that is made from inside one of these calls is announced after the change it was made in has reached everyone.
+
+```
+updateField("plan", "pro")                       ← the user
+  events.onDataChange(["plan"])                  → writes price
+  watchField("plan") · A.onDataChange(["plan"]) · B.onDataChange(["plan"])
+  events.onDataChange(["price"])                 → writes total
+  watchField("price") · A.onDataChange(["price"]) · B.onDataChange(["price"])
+  events.onDataChange(["total"])
+  watchField("total") · A.onDataChange(["total"]) · B.onDataChange(["total"])
+```
+
+`prevData` and `nextData` are the data before and after the change the call is about. The wizard itself may already be further (`machine.snapshot.data` holds every write that was made), so a plugin that mirrors the data keeps the `nextData` of the last call, which is always the data the wizard settled in. All of it has happened when the first `updateField()` returns.
+
+A write that a plugin makes from its own `onDataChange` comes back to it as a later change. Listeners that answer every change with another one never settle: the wizard cuts them off after 1000 changes and reports the loop through `onError` (phase `"data"`).
 
 ### The `skipLifecycle` Rule
 
@@ -210,7 +281,7 @@ A throwing `onStateChange` subscriber (the machine-level event, or a framework b
 |---|---|
 | `"validation"` | A step validator threw, or returned an invalid result during `goNext()` / `goTo()` / `submit()`. Each is reported once: a validator that throws under a navigation is reported as its own error and the refusal that follows is not reported again. An `onValidation` listener that threw is reported here too |
 | `"transition"` | The default for navigation: a resolver, guard or `beforeTransition` failure, an `onLeave` / `onEnter` throw, a plugin `afterTransition` throw, guard / progress resolution errors, and an `onSubmit` (or `definition.onComplete` / `events.onComplete`) throw inside `goNext()` |
-| `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `destroy` failure, an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), or the initial step's `onEnter` |
+| `"lifecycle"` | A plugin `onInit` / `onComplete` / `onReset` / `destroy` failure (a `destroy` that fails during `machine.destroy()` reaches the plugins that have not been torn down yet), an error from `cancel()` handlers (`definition.onCancel` / `events.onCancel`), or the initial step's `onEnter` |
 | `"submit"` | `onSubmit` (or a completion handler) threw inside `submit()` — only `submit()` uses this phase; the same throw inside `goNext()` is `"transition"` |
 | `"data"` | An `onDataChange` handler or a `watchField` callback threw (plugin `onDataChange` too) |
 | `"state"` | An `onStateChange` subscriber threw |
@@ -227,6 +298,8 @@ While any navigation (`goNext`, `goPrevious`, `goTo`), a `submit()` or a `cancel
 ### `onInit` Fire-and-Forget
 
 `onInit` is dispatched fire-and-forget: the machine does not await it before the first user interaction. Plugins must not assume `onInit` has fully completed before their first `beforeTransition` fires.
+
+**An `onInit` that fails** (it throws, or the promise it returned rejects) is reported through `onError` with phase `"lifecycle"` and the step and data of the moment it was called, and changes nothing else: the plugin stays registered, its other hooks are called, and its `destroy()` runs at teardown. A plugin that cannot work without what its `onInit` sets up has to check for that in its own hooks. Because initialisation belongs to the plugin and not to a session of the wizard, the failure is reported also when the wizard was reset meanwhile; it is dropped once the plugin's life on the wizard is over (the plugin was removed or taken over by another wizard, or the wizard was destroyed).
 
 ---
 
@@ -385,6 +458,11 @@ interface BacktrackEntry {
   transition `timestamp`, so tests can inject a deterministic clock.
 - **Throw-safe.** The plugin updates its internal bookkeeping *before* invoking your
   callbacks, so a throwing callback can never corrupt the report.
+- **One wizard after another.** `onInit` starts the report afresh and `destroy()` closes
+  it, so one plugin object can serve several wizards in a row (React StrictMode, a remount
+  with a hoisted plugin). Each teardown reports the drop-off of the wizard that is torn
+  down, never of the one that replaced it. Under StrictMode that includes the wizard React
+  mounts and unmounts as a probe: a drop-off after 0 ms on the first step.
 - **Reset.** Resetting the wizard restarts the analytics session in place (timings,
   backtracks, and `completed` are cleared and the initial step's timer restarts). Reset
   does **not** re-emit `onStepView`.
@@ -461,9 +539,13 @@ The returned plugin is a `WizardPlugin` plus three members:
 
 ```ts
 plugin.ready;    // Promise<PersistenceRestoreOutcome<TData>> — settles once, never rejects
-await plugin.flush(); // cancel the debounce and drain any pending write
-await plugin.clear(); // drop any pending save and clear the stored record
+await plugin.flush(); // cancel the debounce and write what is pending, now
+await plugin.clear(); // drop any pending save and clear the stored record, now
 ```
+
+With a synchronous adapter `flush()` and `clear()` have done their work when they return
+(the promise is for an asynchronous adapter, and for a write of the record that is still
+in flight, which they wait for).
 
 `ready` resolves to `{ status: "restored", state }`, `{ status: "skipped", reason }` or
 `{ status: "failed", error }`. Skip reasons are `"disabled"`, `"unsupported"`, `"empty"`,
@@ -480,8 +562,17 @@ interface WizardPersistenceAdapter<TData> {
   load(): PersistedWizardSnapshot<TData> | null | Promise<PersistedWizardSnapshot<TData> | null>;
   save(snapshot: PersistedWizardSnapshot<TData>): void | Promise<void>;
   clear(): void | Promise<void>;
+  /** Optional: names the record, so that two adapter objects are known to share it. */
+  readonly key?: string | object;
 }
 ```
+
+**`key` names the record.** Two adapters that are the same object, or whose `key` is the
+same value, read and write the same record, and the plugins that use them then work
+together across wizards (see "A wizard that replaces another one" below). The built-in
+adapters set it, to an identity of their storage object and key. Give a custom adapter a
+`key` when a new adapter object is created for every mount, and make it name the record
+and nothing else: `` `draft:${userId}:${formId}` ``, not `"draft"`.
 
 The value handed to the adapter is an envelope, not the raw machine state:
 
@@ -534,12 +625,40 @@ stored; throwing/rejecting from any method is reported through `onRestoreError` 
   write. The payload is built at flush time, not at schedule time, so the stored value is
   always the newest state. Writes are coalesced into a single-slot queue with a serialized
   tail — adapter calls never overlap and the last scheduled operation wins.
-- **Flush on destroy.** `destroy()` flushes **only if a write is pending** (never
-  speculatively) and returns the queue promise, so `await machine.destroy()` completes the
-  final write. React/Vue do not await unmount cleanup, so an asynchronous adapter is
-  best-effort there; a synchronous one always completes. `flushOnUnload: true` additionally
-  registers a `pagehide` listener — again, only synchronous adapters can realistically finish
-  during unload. For `visibilitychange` / `beforeunload`, wire them yourself to `flush()`.
+- **Flush on destroy.** `destroy()` writes **only if a write is pending** (never
+  speculatively), and it calls the adapter **before it returns**: with a synchronous adapter
+  the record is written when `machine.destroy()` has been called, awaited or not; with an
+  asynchronous one the request has been sent, and `await machine.destroy()` waits for it. A
+  binding does not await its cleanup, so over an asynchronous adapter the last write of an
+  unmounted wizard is sent and not waited for. `flushOnUnload: true` additionally registers
+  a `pagehide` listener that writes the same way — only synchronous adapters can
+  realistically finish during unload. For `visibilitychange` / `beforeunload`, wire them
+  yourself to `flush()`.
+- **A wizard that replaces another one** over the same record in the same task (a new `key`
+  in React, a route change, a "start over" that remounts) starts from the draft of the one
+  it replaces, also inside the debounce window, when what was typed last has not been
+  written yet. Two things make that hold in every binding. Vue, Svelte and Solid take the
+  old wizard down first: its `destroy()` writes the pending save before the new wizard
+  loads. React builds the new wizard while it renders, before the cleanup of the old one
+  runs: the plugin of the new wizard then starts from the snapshot the old one still holds
+  back (as that plugin would write it, `beforeSave` included), without calling an adapter,
+  and the old wizard writes it when it is taken down. A write that is held back is dropped
+  as soon as another wizard schedules a newer write of the record, so a draft the new
+  wizard discarded is not written back by the teardown of the old one. For this the plugins
+  must know that their adapters name one record: see `key` under [Adapters](#adapters). The
+  built-in adapters do when they are given the same storage **object** and key; a storage
+  that is wrapped per mount is another storage for every mount.
+- **Over an asynchronous adapter** the same holds with two differences. A new wizard that
+  finds a write of its record in flight (the teardown of the old one) waits for it before it
+  loads, and is restored when `plugin.ready` resolves, as always with such an adapter. And
+  two adapter objects without a common `key` are two records to the plugin: the load of the
+  new wizard and the last save of the old one are then sent side by side, and the new
+  wizard may start without the draft and overwrite it with its first save. Give the adapter
+  a `key`, or share one adapter object.
+- **In tests**, destroy a wizard (or unmount its component) before the next test builds one
+  over the same storage object and key: a wizard that is still alive and holds a save back
+  hands that snapshot to the next wizard of the same record. A storage object per test
+  (`localStorageAdapter(key, { storage })`) keeps the tests apart as well.
 - **Versioning and TTL.** Bump `config.version` on a deploy that changes `TData`'s shape or
   the step graph: old records are discarded (`"version-mismatch"`) and cleared. `maxAgeMs`
   expires stale records (`"expired"`). The inner `WizardSerializedState.version` is the
@@ -668,5 +787,7 @@ const { state } = useWizard({ definition, initialData, plugins });
 - All hooks are optional; implement only what you need.
 - Never mutate the `data`, `snapshot`, or `currentStep` payloads — they are typed `DeepReadonly<T>`.
 - Do not call navigation methods (`goNext`, `goTo`, etc.) from inside a hook — the machine is busy and the call will throw.
-- Clean up timers, subscriptions, and external state in `destroy`.
+- Clean up timers, subscriptions, and external state in `destroy`, and start from a clean state in `onInit`: one plugin object may serve several wizards in a row.
+- A plugin object serves one wizard at a time. Do not share one between two wizards that are on screen together.
+- In an asynchronous `destroy`, use after the first `await` only what you captured before it: by then `onInit` may have run for the next wizard.
 - If your plugin is async, make sure rejected promises do not escape — the machine isolates hook errors but a top-level unhandled rejection still reaches the runtime.

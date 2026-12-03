@@ -71,14 +71,13 @@ export const priceCalculator = defineScenario<
 				},
 			},
 		};
-		const plugins: WizardPlugin<QuoteData>[] = [
-			createPriceHistoryPlugin(fixture),
-		];
+		const plugins: WizardPlugin<QuoteData>[] = [];
 		if (options.persist) {
-			// Registered last on purpose. React StrictMode builds the wizard
-			// twice with these plugin objects, and every plugin but the last is
-			// destroyed after it was initialised for the second time
-			// (FINDING-29): a persistence plugin in that place stops saving.
+			// Registered first, before the plugin that listens to the changes.
+			// The place of a plugin in the list does not matter to what it
+			// survives: React StrictMode builds the wizard twice with these
+			// plugin objects, and every one of them is destroyed for the first
+			// wizard before it is initialised for the second.
 			plugins.push(
 				createPersistencePlugin<QuoteData>({
 					// 0: a change is saved in the next microtask.
@@ -95,6 +94,7 @@ export const priceCalculator = defineScenario<
 				}),
 			);
 		}
+		plugins.push(createPriceHistoryPlugin(fixture));
 		return {
 			definition: createQuoteDefinition(),
 			initialData: { ...initialQuoteData },

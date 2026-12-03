@@ -44,7 +44,9 @@ export interface CreateWizardOptions<T extends WizardData> {
 	/**
 	 * Plugins registered once at machine creation (read once, NOT reactive).
 	 * `onInit` is dispatched fire-and-forget and may run concurrently with the
-	 * initial step's `onEnter`.
+	 * initial step's `onEnter`. A plugin object serves one wizard at a time: a
+	 * second wizard that is built from the same objects takes them over from
+	 * the first (see `WizardPlugin`).
 	 */
 	plugins?: WizardPlugin<T>[];
 

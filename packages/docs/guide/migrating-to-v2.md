@@ -1,16 +1,17 @@
 ---
 title: Migrating to 2.0
-description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, and guards, progress and step statuses agree with each other on a finished wizard.
+description: What changed in WizardKit 2.0 and how to update your code. Navigation and submit in the framework bindings now resolve a boolean and never reject, reset, cancel and destroy mean what they say while the wizard is working, a validation or a navigation no longer acts on data or a step that has changed under it, guards, progress and step statuses agree with each other on a finished wizard, and plugins and data listeners hear of things in the order they happened, across a remount as well.
 ---
 
 # Migrating to 2.0
 
-WizardKit 2.0 changes four things:
+WizardKit 2.0 changes five things:
 
 - In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte` and `@wizardkit/solid`), navigation and submit resolve a boolean and never reject. This is the change most applications have to act on, and most of this page is about it.
 - In every package, `destroy()`, `cancel()`, `reset()` and `restore()` are stricter about a wizard that is in the middle of something, also when one of your own callbacks calls them while the wizard is calling it. See [Reset, cancel and destroy](#reset-cancel-and-destroy).
 - In every package, a validation writes its answer only while the answer is still about the step and the question at hand, a validator that throws shows in the validation state, and a navigation or a submit is dropped when the data changes while it is being decided. An `onSubmit` may return a patch of the data, which is how a hook stores what its request produced, and a completion is not taken back once its handler has been called. See [Validation and data that changes](#validation-and-data-that-changes).
 - In every package, a guard or a resolver that fails while the wizard only describes its state is reported once and never as an unhandled rejection, guard combinators stay synchronous, a completed wizard reports 100% with its closed steps skipped, and `validateAll({ updateStatuses: true })` takes its marks off again. See [Guards, progress and step statuses](#guards-progress-and-step-statuses).
+- In every package, a plugin object serves one wizard at a time and is torn down before the next wizard gets it, a wizard that replaces another one starts from the draft its predecessor had not saved yet, listeners, field watchers and plugins hear data changes in the order they were made, and a plugin hook that fails late is not reported against a session it does not belong to. See [Plugins and data notifications](#plugins-and-data-notifications).
 
 ## What changed
 
@@ -446,3 +447,93 @@ Only the marks of `validateAll` itself are taken off. An `"error"` from a refuse
 - Remove code that cleared the marks by hand after a valid run (`setStepStatus()` in a loop, a walk through the steps).
 - If you want a mark to stay whatever the next run finds, set it with `setStepStatus(stepId, "error")`: that mark is yours.
 - A run that finds nothing to mark and nothing to take off still emits no `onStateChange`; a run that takes marks off emits one, where in 1.x a valid run emitted none.
+
+## Plugins and data notifications
+
+These changes are in `@wizardkit/core` and reach every binding. The contract is in the [Plugins guide](./plugins.md#the-life-of-a-plugin-on-a-wizard) and under [Reacting to data changes](./core-concepts.md#reacting-to-data-changes).
+
+### A plugin object serves one wizard at a time
+
+In 1.x `machine.destroy()` awaited each plugin's `destroy()` before it called the next one. A caller that could not wait (the cleanup of an effect) had destroyed one plugin, the last, when the next wizard was built from the same plugin objects in the same task: every other plugin saw `onInit`, `onInit`, `destroy`. React StrictMode does exactly that on every mount, and so does a remount with a `plugins` array that is defined outside the component. The persistence plugin then took itself for destroyed and silently saved nothing; the analytics plugin reported a drop-off for the wizard on screen.
+
+In 2.0:
+
+- **`machine.destroy()` and `removePlugin()` have called `destroy()` when they return**, in reverse registration order. The promise waits only for what those calls returned.
+- **A wizard that is built from a plugin object another wizard still holds takes it over.** The first wizard calls the plugin's `destroy()` and goes on without it. This is the order of a keyed remount in React, where the new wizard is built while the component renders and the old one is destroyed afterwards.
+- So a plugin sees `onInit`, hooks, `destroy`, `onInit`, hooks, `destroy`, … and never two wizards at once, whatever its place in the list.
+
+**What to change:**
+
+- Two wizards that are **on screen at the same time** must not share plugin objects any more: the one that was built last has them, the other one has none. Create the plugins per mount (`useMemo` in React; inside `setup` or the component function elsewhere). In 1.x both wizards called into the one object, which mixed their state up.
+- A plugin whose `destroy()` is `async` must use, after its first `await`, only what it captured before it: the plugin may have been initialised for the next wizard by then. See [An Asynchronous `destroy()`](./plugins.md#an-asynchronous-destroy).
+- If you registered a stateful plugin **last** to make it survive StrictMode, you can register it where it belongs.
+- A second `await machine.destroy()` resolves at once, as before; only the first one waits for the plugins.
+
+### Notification hooks are called synchronously, and fail quietly once their session is over
+
+`beforeTransition` and `afterTransition` are awaited one plugin after the other, as before. Every other hook is a notification, and in 2.0 **all plugins are called synchronously, in registration order**: `onReset`, `onDataChange` and `onError` join `onInit` and `onComplete`, which already were. In 1.x the second plugin was called a microtask after the first, or after the promise the first one returned had settled, so a slow plugin delayed, and could reorder, what the plugins after it heard.
+
+A notification hook that fails (it throws, or its promise rejects) is still isolated and reported through `onError`, with these changes:
+
+- the report carries **the step and the data the hook was called on**, not those of the wizard at the time the rejection arrives;
+- a hook that **throws** is reported once the notification has reached every plugin. A plugin registered after the failing one now hears "reset" and then "that plugin's `onReset` failed"; in 1.x it heard them the other way round for `onReset` and `onDataChange`;
+- a failure that arrives **after the session has ended** (`reset()`, `cancel()`, `restore()`) or **after `destroy()`** is not reported at all, like the late error of a superseded navigation. In 1.x it was reported with the step and the data of the session after it, and it reached `onError` of a destroyed wizard;
+- **`onInit`** is reported across a reset (it belongs to the plugin, not to a session), and not once the plugin was removed or the wizard destroyed. A plugin whose `onInit` failed stays registered, as before;
+- **`destroy()`** is always reported. A `destroy()` that throws during `machine.destroy()` now also reaches the `onError` of the plugins registered before it, which are torn down after it; in 1.x no plugin heard of it.
+
+**What to change:** nothing, unless a plugin relied on being called a microtask later than the one before it, or an error tracker counted the failures of requests that outlived their session. Report those from the plugin that sent the request.
+
+### Data changes are announced in the order they were made
+
+`onDataChange` may write, which is how a dependent field is kept. In 1.x that write was announced, to everyone, from inside the write: the field watchers and the plugins heard of the dependent field *before* the change that caused it, and their last call carried data that was already out of date (a plugin that mirrored the data ended up with a total the wizard never held).
+
+In 2.0 every write is still made at once, and the changes are announced one at a time in the order they were made: `onDataChange`, the watchers of the changed fields, then the plugins, each with the data before and after that change. A write made from inside one of these calls, or from the `onStateChange` of a write, is announced after the change it was made in has reached everyone. Everything has been written and announced when the outermost `updateField()` / `updateData()` / `setData()` returns, so a dependent field still counts as part of the write that caused it.
+
+**What to change:**
+
+- A listener that **marked its own writes with a flag** has to do it differently: its own write is announced after `updateField()` has returned to it.
+
+  ```ts
+  // 1.x: the nested call arrived while the flag was on
+  onDataChange: (prev, next, changed) => {
+    if (!cascading) clearNotice();
+    cascading = true;
+    machine.updateData((data) => ({ ...data, ...derive(next, changed) }));
+    cascading = false;
+  },
+
+  // 2.0: remember what was written
+  onDataChange: (prev, next, changed) => {
+    if (next !== ownWrite) clearNotice();
+    machine.updateData((data) => (ownWrite = { ...data, ...derive(next, changed) }));
+  },
+  ```
+
+- A watcher or a plugin that **compensated for the reversed order** (it read `machine.snapshot` and ignored its arguments) can use the arguments. Reading the snapshot still works: it holds every write that was made.
+- Listeners that answer every change with another one, without ever settling, overflowed the stack in 1.x. In 2.0 the wizard stops announcing after 1000 changes and reports the loop through `onError` (phase `"data"`).
+
+### A write from inside an `updateData` updater is announced as what it is
+
+An updater that wrote to the wizard itself (`machine.updateField("y", 1)` from inside `updateData`) and then returned an object computed from the data it had been handed undid its own write, silently: every listener had been told `y: 1`, the data held `y: 0`, and the second `onDataChange` did not mention `y`.
+
+In 2.0 the outcome is the same (the updater's result is the new data, whole), and nobody is misinformed: the write of the updater is announced against the data as it is when the updater returns, so `prevData.y` is `1` and `changedFields` contains `y`.
+
+**What to change:** return every field you want to change from the updater, or write the other field after `updateData()` has returned. An updater should compute and nothing else.
+
+### A wizard that replaces another one finds its draft
+
+With `createPersistencePlugin`, what was typed inside the debounce window (300 ms by default) was written a microtask after `destroy()`, which a binding does not await. A wizard that was built in the same task (a new `key`, a route change, a "start over" that remounts) loaded before that write, started without what was typed last, and overwrote it with its first save.
+
+In 2.0:
+
+- `destroy()` calls the adapter before it returns: a synchronous storage has been written, an asynchronous one has been sent the request. `plugin.flush()` and `plugin.clear()` do the same.
+- A plugin that loads a record first looks at the other persistence plugins of the page that keep **the same record**: it starts from the snapshot one of them still holds back, and waits for a write that is in flight. A held-back write is dropped once another wizard schedules a newer write of the record, so a draft that the new wizard discarded is not written back by the teardown of the old one.
+- Which plugins keep the same record is said by the new optional `WizardPersistenceAdapter.key`. The built-in Web Storage adapters set it, for the same storage object and key.
+
+**What to change:**
+
+- A **custom adapter** that is created per mount (`useMemo(() => createPersistencePlugin({ adapter: myAdapter(id) }), [])`) should get a `key` that names its record (`` key: `draft:${id}` ``), or be shared as one object. Without either, the plugin cannot know that two adapter objects are one record, and behaves as in 1.x for a same-task replacement.
+- If you pass the built-in adapters a **storage wrapper**, hand every mount the same wrapper object: the identity of the record is the storage object and the key.
+- Code that relied on a pending save being written *a microtask after* `destroy()` or `flush()` now finds it written when the call returns.
+- **In tests**, destroy a wizard (or unmount its component) before the next test builds one over the same storage object and key. A wizard that is still alive and holds a save back hands that snapshot to the next wizard of the same record, whatever the test did to the storage in between. A storage object per test avoids it as well.
+- A debounced save over a synchronous adapter is still written by a timer, and after a transition, a completion or a reset one microtask later, as before.

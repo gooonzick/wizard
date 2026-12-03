@@ -12,7 +12,6 @@ import {
 	initialQuoteData,
 	type QuoteData,
 } from "../src/scenarios/state/price-calculator/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated test of the scenario "price-calculator": `watchField`, the
 // subscription to one field of the wizard data. It is a method of
@@ -210,12 +209,11 @@ describe("price-calculator: watchField", () => {
 		expect(reported).toEqual(["The price ticker is offline"]);
 	});
 
-	// FINDING-30. One edit of the quantity writes the subtotal, then the tax
-	// and the total, then the total once more: the chain of dependent fields.
-	// The machine calls its own `onDataChange` first and the watchers after
-	// it, so every write the chain makes inside `onDataChange` reaches the
-	// watchers before the change that caused it.
-	it("FINDING-30: the watchers hear the writes of one edit in reverse order", () => {
+	// One edit of the quantity writes the subtotal, then the tax and the
+	// total, then the total once more: the chain of dependent fields. Every
+	// write the chain makes inside `onDataChange` is a change of its own and
+	// reaches the watchers after the change that caused it (FINDING-30).
+	it("tells the watchers of the writes of one edit in the order they were made", () => {
 		const { machine } = mount(reorder);
 		const order: string[] = [];
 		for (const field of ["quantity", "subtotal", "tax", "total"] as const) {
@@ -228,38 +226,38 @@ describe("price-calculator: watchField", () => {
 
 		// The chain itself ran to its end.
 		expect(machine.snapshot.data).toMatchObject({ quantity: 12, total: 2160 });
-		expectKnownMismatch(
-			"FINDING-30: plugins and field watchers hear a cascade in reverse order",
-			{
-				expected: ["quantity", "subtotal", "tax", "total", "total"],
-				observed: ["total", "tax", "total", "subtotal", "quantity"],
-				actual: order,
-			},
-		);
+		expect(order).toEqual(["quantity", "subtotal", "tax", "total", "total"]);
 	});
 
-	it("FINDING-30: the last call of a watcher carries a value the data no longer holds", () => {
+	it("the last call of a watcher carries the value the data holds", () => {
 		const { machine } = mount(reorder);
 		const { calls } = watch(machine, "total");
 
 		machine.updateField("quantity", 12);
 
-		// The data is right. A subscriber that keeps the last value it was
-		// given shows 2100 while the data says 2160.
+		// A subscriber that keeps the last value it was given shows what the
+		// data says.
 		expect(machine.snapshot.data.total).toBe(2160);
-		expectKnownMismatch(
-			"FINDING-30: plugins and field watchers hear a cascade in reverse order, the last time with stale data",
-			{
-				expected: [
-					[2100, 1800],
-					[2160, 2100],
-				],
-				observed: [
-					[2160, 2100],
-					[2100, 1800],
-				],
-				actual: calls,
-			},
-		);
+		expect(calls).toEqual([
+			[2100, 1800],
+			[2160, 2100],
+		]);
+	});
+
+	it("tells a watcher of the value before and after each write, while the wizard already holds the last one", () => {
+		const { machine } = mount(reorder);
+		const seen: { told: number; holds: number | null }[] = [];
+		machine.watchField("total", (value) => {
+			seen.push({ told: value as number, holds: machine.snapshot.data.total });
+		});
+
+		machine.updateField("quantity", 12);
+
+		// Every write is made at once and announced in turn: by the time the
+		// first write of the total is announced, the second has been made.
+		expect(seen).toEqual([
+			{ told: 2100, holds: 2160 },
+			{ told: 2160, holds: 2160 },
+		]);
 	});
 });

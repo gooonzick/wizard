@@ -59,11 +59,18 @@ export interface UseWizardOptions<T extends WizardData> {
 	onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
 	/**
 	 * Plugins registered once at machine creation (reference-stable — read once,
-	 * NOT reactive). Define them outside render or memoize them.
+	 * NOT reactive). Memoize them (`useMemo` / `useState`) for a plugin object
+	 * per mounted wizard, or define them outside render when only one wizard
+	 * at a time uses them: a plugin object serves one wizard at a time, and a
+	 * second wizard that is built from the same objects takes them over from
+	 * the first (see `WizardPlugin`).
 	 *
-	 * `onInit` may run for a manager that is later discarded/recreated under React
-	 * StrictMode or concurrent rendering, so `onInit` must be idempotent and any
-	 * resource it acquires must be released in `destroy()`.
+	 * React builds more wizards than it shows: StrictMode mounts, unmounts and
+	 * mounts again, and a render that is discarded leaves a wizard behind that
+	 * is never used. A plugin therefore sees `onInit`, `destroy`, `onInit`, …:
+	 * each wizard ends the plugin's life (`destroy()`) before the next one
+	 * begins it, whatever the plugin's place in the list. Start from a clean
+	 * state in `onInit` and release in `destroy()` what `onInit` acquired.
 	 */
 	plugins?: WizardPlugin<T>[];
 }
@@ -293,8 +300,10 @@ export function useWizard<T extends WizardData>(
 	// per live manager. Never construct in a useState initializer (double-invoked)
 	// or unconditionally in render.
 	// React 18 caveat: its dev-only StrictMode double render does NOT share refs
-	// between the two mount renders, so the first render's manager is orphaned
-	// (one extra plugin onInit, no destroy). Production and React 19 are unaffected.
+	// between the two mount renders, so the first render's manager is orphaned.
+	// Its plugins do not stay with it: the manager of the second render takes
+	// the plugin objects over, which ends their life on the orphan (destroy())
+	// before it begins here (onInit). Production and React 19 are unaffected.
 	const managerRef = useRef<WizardStateManager<T> | null>(null);
 	if (managerRef.current === null || managerRef.current.isDestroyed) {
 		// isDestroyed is only true after the StrictMode mount->unmount->remount

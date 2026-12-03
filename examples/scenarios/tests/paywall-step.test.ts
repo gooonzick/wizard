@@ -21,7 +21,6 @@ import {
 	type PluginHook,
 	type ReportData,
 } from "../src/scenarios/state/paywall-step/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated tests of the scenario "paywall-step": what its plugins do when
 // the wizard is torn down, and what a plugin that fails in each of its hooks
@@ -172,11 +171,11 @@ describe("paywall-step: tearing the wizard down", () => {
 		expect(fixture.log).toEqual([destroyFailure]);
 	});
 
-	// FINDING-31. The plugin guide lists a plugin's `destroy` failure under
-	// the errors a plugin's `onError` receives (phase "lifecycle"). When the
-	// whole machine is destroyed no plugin receives it, not even one that has
-	// not been destroyed yet: the host empties its plugin list first.
-	it("FINDING-31: no plugin hears of a failing destroy when the machine is destroyed; the machine's onError does", async () => {
+	// The plugin guide lists a plugin's `destroy` failure under the errors a
+	// plugin's `onError` receives (phase "lifecycle"). When the whole machine
+	// is destroyed, the plugins that have not been torn down yet receive it:
+	// a plugin leaves the host as its own destroy() is called (FINDING-31).
+	it("tells the plugins that are still there when machine.destroy() meets a failing destroy", async () => {
 		const { machine, fixture, reported } = mountReporterAndCrm();
 		await settled();
 		expect(fixture.log).toEqual([]);
@@ -186,14 +185,27 @@ describe("paywall-step: tearing the wizard down", () => {
 
 		// The CRM plugin's destroy() failed, and the application was told.
 		expect(reported).toEqual([crmError("destroy")]);
-		expectKnownMismatch(
-			"FINDING-31: a destroy() failure during machine.destroy() reaches no plugin's onError",
-			{
-				expected: [destroyFailure],
-				observed: [],
-				actual: fixture.log,
-			},
-		);
+		expect(fixture.log).toEqual([destroyFailure]);
+		// The audit log heard of it before it was destroyed itself.
+		expect(fixture.lifecycle.slice(-2)).toEqual([
+			"crm-sync.destroy",
+			"audit-log.destroy",
+		]);
+	});
+
+	it("does not tell a plugin that was torn down before the one that failed", async () => {
+		// The scenario's own order: the audit log is registered last, so it is
+		// destroyed first and is gone when the CRM plugin fails.
+		const { machine, fixture, reported } = await mount({
+			crmFailsIn: "destroy",
+		});
+		fixture.log.length = 0;
+
+		await machine.destroy();
+		await settled();
+
+		expect(reported).toEqual([crmError("destroy")]);
+		expect(fixture.log).toEqual([]);
 	});
 });
 

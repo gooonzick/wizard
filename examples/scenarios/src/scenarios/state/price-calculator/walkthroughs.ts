@@ -1,4 +1,4 @@
-import type { KnownIssue, Walkthrough } from "../../../types";
+import type { Walkthrough } from "../../../types";
 import { OUT_OF_DATE } from "./definition";
 import { withAmounts } from "./pricing";
 import { initialQuoteData, type QuoteData, type QuoteOptions } from "./types";
@@ -152,18 +152,10 @@ const quoteWithDiscount: QuoteWalkthrough = {
 	],
 };
 
-// FINDING-30. A dependent field is written from `onDataChange`, as the guide
-// shows. The machine tells its `onDataChange` first and plugins (and field
-// watchers) afterwards, so the write that happens inside the first is
-// announced to the plugins before the change that caused it: they hear the
-// changes of one edit in reverse order, and the last thing they are handed
-// is the data from before the dependent fields were written.
-const heardInReverse = (observed: string[]): KnownIssue => ({
-	finding:
-		"FINDING-30: plugins and field watchers hear the changes of a cascade in reverse order, the last one with stale data",
-	observed: { "fixture.heard": observed },
-});
-
+// A dependent field is written from `onDataChange`, as the guide shows. Each
+// of those writes is a change of its own: the plugin (and the field
+// watchers) hear them in the order they were made, after the change that
+// caused them, and each time with the data as of that change.
 const pluginHearsEveryChange: QuoteWalkthrough = {
 	id: "plugin-hears-every-change",
 	title: "A plugin hears each change of a chain, with the fields that changed",
@@ -197,12 +189,6 @@ const pluginHearsEveryChange: QuoteWalkthrough = {
 					],
 				},
 			},
-			knownIssue: heardInReverse([
-				"total | total 2160",
-				"tax,total | total 2100",
-				"subtotal | total 1800",
-				"quantity | total 1800",
-			]),
 		},
 		{
 			// Typing the value that is there already changes nothing.
@@ -239,13 +225,6 @@ const pluginHearsEveryChange: QuoteWalkthrough = {
 					],
 				},
 			},
-			knownIssue: heardInReverse([
-				"total | total 2160",
-				"tax,total | total 2100",
-				"subtotal | total 1800",
-				"quantity | total 1800",
-				"accepted | total 2160",
-			]),
 		},
 	],
 };

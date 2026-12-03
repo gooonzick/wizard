@@ -81,6 +81,31 @@ describe("Showcase view", () => {
 		typeof (globalThis as { localStorage?: Storage }).localStorage?.setItem ===
 		"function";
 
+	// The job application keeps a draft, and "Restart" replaces its wizard
+	// in one task: inside the 300 ms the plugin waits before it saves, the
+	// new wizard would start without what was just typed (FINDING-36).
+	it.skipIf(!hasStorage)(
+		"Restart inside the debounce window of the job application keeps what was typed",
+		async () => {
+			render(<ShowcaseView />);
+			await press(/Job application/);
+			await step("About you");
+			fireEvent.change(screen.getByLabelText("Full name"), {
+				target: { value: "Ada Lovelace" },
+			});
+			expect(screen.getByRole("status").textContent).toBe("Saving draft…");
+
+			await press("Restart");
+
+			await screen.findByRole("heading", { name: "Resume your application?" });
+			await press("Resume application");
+			await step("About you");
+			expect(screen.getByLabelText<HTMLInputElement>("Full name").value).toBe(
+				"Ada Lovelace",
+			);
+		},
+	);
+
 	it.skipIf(!hasStorage)(
 		"remembers the selected example across a reload",
 		async () => {

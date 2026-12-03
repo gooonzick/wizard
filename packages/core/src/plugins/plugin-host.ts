@@ -1,5 +1,6 @@
 import type { WizardError } from "../errors";
 import { WizardConfigurationError } from "../errors";
+import type { StepId } from "../types/base";
 import type {
 	DeepReadonly,
 	ErrorContext,
@@ -8,56 +9,167 @@ import type {
 	WizardPlugin,
 } from "./types";
 
+/**
+ * Where the wizard was when a hook was called: the step and the data a
+ * failure of that hook is reported with, however late it arrives.
+ */
+export interface PluginHookOrigin<TData> {
+	stepId: StepId;
+	data: DeepReadonly<TData>;
+}
+
 /** Reports an isolated hook throw back to the machine (which routes to onError).
  * The optional `phase` lets callers override the default "transition" phase used
  * by `handleError`. Lifecycle hooks (onComplete, onReset, destroy, onInit)
  * pass "lifecycle"; transition hooks leave it undefined (defaults to "transition").
+ * `origin` is the step and the data the hook was called on, for the hooks
+ * nobody awaits; without it the report describes the wizard as it is.
  */
-export type PluginErrorReporter = (
+export type PluginErrorReporter<TData = unknown> = (
 	error: unknown,
 	phase?: ErrorContext<unknown>["phase"],
+	origin?: PluginHookOrigin<TData>,
 ) => void;
+
+/** What the registry below needs of a host, whatever its data type. */
+interface PluginOwner {
+	surrender(plugin: object): void;
+}
+
+/**
+ * The host every plugin object is attached to. **A plugin object serves one
+ * wizard at a time**: its hooks carry no word about which wizard is calling
+ * (only `onInit` gets the machine), so two wizards calling into one object
+ * at once could not be told apart by it. The hosts therefore keep a plugin's
+ * life on a wizard in one piece, `onInit` … `destroy`, and never let two of
+ * them overlap: a host that registers a plugin which is still attached to
+ * another wizard takes it over, and that wizard ends the plugin's life
+ * first (`surrender`).
+ */
+const attachments = new WeakMap<object, PluginOwner>();
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+	return (
+		typeof (value as { then?: unknown } | null | undefined)?.then === "function"
+	);
+}
 
 /**
  * Owns the ordered plugin list and all hook dispatch logic. The machine holds
  * one PluginHost and injects an error reporter for isolated hook throws.
  *
  * Dispatch ordering: registration order, EXCEPT destroyAll which is reverse.
+ *
+ * **Which hooks are awaited.** `beforeTransition` and `afterTransition`
+ * belong to a navigation, which awaits each plugin before it asks the next.
+ * Every other hook is a notification: all plugins are called **synchronously,
+ * one after the other, in the same task**, and what a hook returns is not
+ * waited for. That is what keeps the order of things the same for every
+ * plugin (the second plugin hears a reset before the write that followed
+ * it, exactly like the first), and what lets a teardown that cannot be
+ * awaited (the cleanup of an effect) still reach every plugin before the
+ * next wizard is built.
+ *
+ * **A failure of a hook nobody awaits** (it throws, or the promise it
+ * returned rejects) is reported with the step and the data the hook was
+ * called on, and only while it still belongs to something: not after the
+ * session it was called in has ended (`isSuperseded`), and not on a
+ * destroyed wizard. A hook that throws is reported once the notification
+ * has reached every plugin, so no plugin hears of the failure before it
+ * has heard of the thing itself. The one exception to all of this is
+ * `destroy()`, whose failure is always reported, and at once: the plugins
+ * that are torn down after it would otherwise never hear of it.
  */
 export class PluginHost<TData> {
 	private plugins: WizardPlugin<TData>[] = [];
+	/**
+	 * One object per registration: a plugin that was removed and registered
+	 * again is attached anew, and a late failure of its first `onInit` no
+	 * longer belongs to it.
+	 */
+	private registrations = new Map<WizardPlugin<TData>, object>();
 	private destroyed = false;
 
-	constructor(private readonly reportError: PluginErrorReporter) {}
+	constructor(
+		private readonly reportError: PluginErrorReporter<TData>,
+		/** The step and the data of the wizard right now (`PluginHookOrigin`). */
+		private readonly describe?: () => PluginHookOrigin<TData>,
+	) {}
 
 	/** Whether destroyAll() has been called (terminal). */
 	get isDestroyed(): boolean {
 		return this.destroyed;
 	}
 
-	/** Registers a plugin. Throws on duplicate name or after destroyAll(). */
+	/**
+	 * Registers a plugin. Throws on duplicate name or after destroyAll().
+	 *
+	 * A plugin object that is still attached to another wizard is taken over:
+	 * that wizard calls the plugin's `destroy()` and goes on without it, and
+	 * then the plugin belongs to this one (see `attachments`).
+	 */
 	add(plugin: WizardPlugin<TData>): void {
-		if (this.destroyed) {
-			throw new WizardConfigurationError(
-				`Cannot add plugin "${plugin.name}" after the wizard has been destroyed`,
-			);
-		}
-		if (this.plugins.some((p) => p.name === plugin.name)) {
-			throw new WizardConfigurationError(
-				`Plugin "${plugin.name}" is already registered`,
-			);
-		}
-		this.plugins.push(plugin);
+		this.addAll([plugin]);
 	}
 
-	/** Removes a plugin by name, calling its destroy() first. No-op if absent. */
+	/**
+	 * Registers several plugins, in order. Nothing is registered when one of
+	 * them cannot be. Plugins that are taken over from another wizard are
+	 * torn down there in reverse order, as that wizard's own teardown would.
+	 */
+	addAll(plugins: readonly WizardPlugin<TData>[]): void {
+		const names = new Set(this.plugins.map((p) => p.name));
+		for (const plugin of plugins) {
+			if (this.destroyed) {
+				throw new WizardConfigurationError(
+					`Cannot add plugin "${plugin.name}" after the wizard has been destroyed`,
+				);
+			}
+			if (names.has(plugin.name)) {
+				throw new WizardConfigurationError(
+					`Plugin "${plugin.name}" is already registered`,
+				);
+			}
+			names.add(plugin.name);
+		}
+		for (const plugin of [...plugins].reverse()) {
+			const owner = attachments.get(plugin);
+			if (owner && owner !== this) {
+				owner.surrender(plugin);
+			}
+		}
+		for (const plugin of plugins) {
+			attachments.set(plugin, this);
+			this.registrations.set(plugin, {});
+			this.plugins.push(plugin);
+		}
+	}
+
+	/**
+	 * Removes a plugin by name, calling its destroy() first. No-op if absent.
+	 * `destroy()` is called before this returns; the promise settles when a
+	 * promise it returned has.
+	 */
 	async remove(name: string): Promise<void> {
 		const index = this.plugins.findIndex((p) => p.name === name);
 		if (index === -1) {
 			return;
 		}
 		const [plugin] = this.plugins.splice(index, 1);
-		await this.runIsolated(() => plugin.destroy?.(), "lifecycle");
+		await this.endLife(plugin);
+	}
+
+	/**
+	 * Another wizard registered `plugin`: its life on this one ends here, with
+	 * its `destroy()`, as if it had been removed.
+	 */
+	surrender(plugin: object): void {
+		const index = this.plugins.indexOf(plugin as WizardPlugin<TData>);
+		if (index === -1) {
+			return;
+		}
+		const [surrendered] = this.plugins.splice(index, 1);
+		void this.endLife(surrendered);
 	}
 
 	/** Ordered (registration-order) snapshot of registered plugins. */
@@ -71,37 +183,68 @@ export class PluginHost<TData> {
 	 * `onInit` is the last one initialised.
 	 */
 	dispatchInit(view: WizardMachineReadonly<TData>): void {
+		const failures: (() => void)[] = [];
 		for (const plugin of [...this.plugins]) {
-			if (!plugin.onInit || !this.isLive(plugin)) {
+			if (!this.isLive(plugin)) {
 				continue;
 			}
-			try {
-				const result = plugin.onInit(view);
-				if (result instanceof Promise) {
-					result.catch((err) => this.reportError(err, "lifecycle"));
-				}
-			} catch (err) {
-				this.reportError(err, "lifecycle");
+			const failure = this.initialise(plugin, view);
+			if (failure) {
+				failures.push(failure);
 			}
+		}
+		// Reported once every plugin has been initialised: a plugin that
+		// reports errors is not told of one before its own `onInit` has run.
+		for (const report of failures) {
+			report();
 		}
 	}
 
-	/** Fire-and-forget onInit for a single (late-added) plugin. */
+	/**
+	 * Fire-and-forget onInit for a single plugin.
+	 *
+	 * A failure is reported (phase "lifecycle") and changes nothing else: the
+	 * plugin stays registered, its other hooks are called and its `destroy()`
+	 * runs at teardown. `onInit` belongs to the plugin's life on the wizard,
+	 * not to a session, so a rejection is reported across a `reset()`; it is
+	 * dropped once that life is over (the plugin was removed or taken over, or
+	 * the wizard was destroyed).
+	 */
 	dispatchInitOne(
 		plugin: WizardPlugin<TData>,
 		view: WizardMachineReadonly<TData>,
 	): void {
+		this.initialise(plugin, view)?.();
+	}
+
+	/**
+	 * Calls `plugin.onInit`. When it throws, returns the report of that
+	 * failure for the caller to make (a rejection is reported when it arrives).
+	 */
+	private initialise(
+		plugin: WizardPlugin<TData>,
+		view: WizardMachineReadonly<TData>,
+	): (() => void) | undefined {
 		if (!plugin.onInit) {
-			return;
+			return undefined;
 		}
+		const registration = this.registrations.get(plugin);
+		const origin = this.describe?.();
+		const report = (err: unknown) => {
+			if (this.destroyed || this.registrations.get(plugin) !== registration) {
+				return;
+			}
+			this.reportError(err, "lifecycle", origin);
+		};
 		try {
 			const result = plugin.onInit(view);
-			if (result instanceof Promise) {
-				result.catch((err) => this.reportError(err, "lifecycle"));
+			if (isPromiseLike(result)) {
+				result.then(undefined, report);
 			}
 		} catch (err) {
-			this.reportError(err, "lifecycle");
+			return () => report(err);
 		}
+		return undefined;
 	}
 
 	/**
@@ -155,159 +298,247 @@ export class PluginHost<TData> {
 			try {
 				await plugin.afterTransition?.(e);
 			} catch (err) {
-				if (!isSuperseded?.()) {
-					this.reportError(err);
-				}
+				this.reportHookFailure(err, undefined, undefined, isSuperseded);
 			}
 		}
 	}
 
 	/**
-	 * Isolated onComplete dispatch. Unlike the other async dispatchers, every
-	 * live plugin's onComplete is INVOKED SYNCHRONOUSLY, in registration order,
-	 * with no await between plugins — so a teardown triggered right after this
-	 * call (e.g. `destroy()` from the app's `events.onComplete`) cannot pre-empt
-	 * a later plugin. Sync throws and promise rejections are each reported via
-	 * the error reporter (phase "lifecycle"); remaining plugins still run. The
-	 * returned promise settles once every returned promise has settled and
-	 * NEVER rejects.
+	 * Isolated onComplete dispatch. Every live plugin's onComplete is INVOKED
+	 * SYNCHRONOUSLY, in registration order, with no await between plugins — so
+	 * a teardown triggered right after this call (e.g. `destroy()` from the
+	 * app's `events.onComplete`) cannot pre-empt a later plugin. Sync throws
+	 * and promise rejections are each reported via the error reporter (phase
+	 * "lifecycle"); remaining plugins still run. The returned promise settles
+	 * once every returned promise has settled and NEVER rejects.
 	 *
 	 * `isSuperseded` is asked before every plugin: a plugin whose `onComplete`
-	 * ends the session (it resets the wizard) is the last one told.
+	 * ends the session (it resets the wizard) is the last one told. A failure
+	 * that arrives after the session has ended is not reported.
 	 */
 	dispatchComplete(
 		data: DeepReadonly<TData>,
 		isSuperseded?: () => boolean,
 	): Promise<void> {
+		const origin = this.originOf(data);
+		return this.notifyAll(
+			(plugin) => plugin.onComplete?.(data),
+			"lifecycle",
+			origin,
+			isSuperseded,
+		);
+	}
+
+	/**
+	 * Isolated onReset dispatch, every plugin called synchronously in
+	 * registration order (see the class comment). Once `isSuperseded` says
+	 * that the session this reset began is over as well (a listener or a
+	 * plugin reset again, restored or destroyed), no further plugin is told:
+	 * the reset that replaced it dispatches its own. A failure that arrives
+	 * after that session has ended is not reported.
+	 */
+	dispatchReset(isSuperseded?: () => boolean): Promise<void> {
+		return this.notifyAll(
+			(plugin) => plugin.onReset?.(),
+			"lifecycle",
+			this.describe?.(),
+			isSuperseded,
+		);
+	}
+
+	/**
+	 * Isolated onDataChange dispatch, every plugin called synchronously in
+	 * registration order (see the class comment): a plugin hears the changes
+	 * in the order they were made, each with the data as of that change. Once
+	 * `isSuperseded` says that the session the write was made in is over, no
+	 * further plugin is told of it, and a failure that arrives after that is
+	 * not reported.
+	 */
+	dispatchDataChange(
+		prev: DeepReadonly<TData>,
+		next: DeepReadonly<TData>,
+		changedFields: readonly (keyof TData)[],
+		isSuperseded?: () => boolean,
+	): Promise<void> {
+		return this.notifyAll(
+			(plugin) => plugin.onDataChange?.(prev, next, changedFields),
+			"data",
+			this.originOf(next),
+			isSuperseded,
+		);
+	}
+
+	/**
+	 * Isolated onError dispatch, every plugin called synchronously in
+	 * registration order. A throw INSIDE a plugin's onError is swallowed
+	 * (at most console.error) — never re-routed, to prevent infinite recursion.
+	 * Once `isSuperseded` says that the session the error was reported in is
+	 * over, no further plugin is told of it.
+	 *
+	 * During `destroyAll()` the plugins that have not been torn down yet are
+	 * still told: that is how they hear of another plugin's failing `destroy()`.
+	 */
+	dispatchError(
+		error: WizardError | Error,
+		ctx: ErrorContext<TData>,
+		isSuperseded?: () => boolean,
+	): Promise<void> {
 		const pending: Promise<void>[] = [];
+		const swallow = (plugin: WizardPlugin<TData>, innerError: unknown) => {
+			// Swallow — do NOT re-route through reportError (no recursion).
+			console.error(
+				`[WizardMachine] plugin "${plugin.name}" onError threw`,
+				innerError,
+			);
+		};
 		for (const plugin of [...this.plugins]) {
 			if (isSuperseded?.()) {
 				break;
 			}
-			if (!plugin.onComplete || !this.isLive(plugin)) {
+			if (!plugin.onError || !this.isLive(plugin)) {
 				continue;
 			}
 			try {
-				const result = plugin.onComplete(data);
-				if (result instanceof Promise) {
+				const result = plugin.onError(error, ctx);
+				if (isPromiseLike(result)) {
 					pending.push(
-						result.then(undefined, (err: unknown) =>
-							this.reportError(err, "lifecycle"),
+						result.then(
+							() => undefined,
+							(innerError: unknown) => swallow(plugin, innerError),
 						),
 					);
 				}
-			} catch (err) {
-				this.reportError(err, "lifecycle");
+			} catch (innerError) {
+				swallow(plugin, innerError);
 			}
 		}
 		return Promise.all(pending).then(() => undefined);
 	}
 
 	/**
-	 * Isolated onReset dispatch. Once `isSuperseded` says that the session
-	 * this reset began is over as well (a listener or a plugin reset again,
-	 * restored or destroyed), no further plugin is told: the reset that
-	 * replaced it dispatches its own.
+	 * Ends every plugin's life: each `destroy()` is CALLED SYNCHRONOUSLY, in
+	 * REVERSE registration order, before this returns; the promise settles
+	 * when every promise a `destroy()` returned has. No-op after the first
+	 * call.
+	 *
+	 * A plugin leaves the list as its own `destroy()` is called, so a failure
+	 * of that call still reaches the `onError` of the plugins registered
+	 * before it (`dispatchError`), which are torn down after it. A `destroy()`
+	 * that rejects later reaches the machine's `onError` only: by then every
+	 * plugin is gone.
 	 */
-	async dispatchReset(isSuperseded?: () => boolean): Promise<void> {
-		for (const plugin of [...this.plugins]) {
-			if (isSuperseded?.()) {
-				return;
-			}
-			if (!this.isLive(plugin)) {
-				continue;
-			}
-			await this.runIsolated(() => plugin.onReset?.(), "lifecycle");
-		}
-	}
-
-	/**
-	 * Isolated onDataChange dispatch (fire-and-forget from the machine). Once
-	 * `isSuperseded` says that the session the write was made in is over, no
-	 * further plugin is told of it.
-	 */
-	async dispatchDataChange(
-		prev: DeepReadonly<TData>,
-		next: DeepReadonly<TData>,
-		changedFields: readonly (keyof TData)[],
-		isSuperseded?: () => boolean,
-	): Promise<void> {
-		for (const plugin of [...this.plugins]) {
-			if (isSuperseded?.()) {
-				return;
-			}
-			if (!this.isLive(plugin)) {
-				continue;
-			}
-			await this.runIsolated(
-				() => plugin.onDataChange?.(prev, next, changedFields),
-				"data",
-			);
-		}
-	}
-
-	/**
-	 * Isolated onError dispatch. A throw INSIDE a plugin's onError is swallowed
-	 * (at most console.error) — never re-routed, to prevent infinite recursion.
-	 * Once `isSuperseded` says that the session the error was reported in is
-	 * over, no further plugin is told of it.
-	 */
-	async dispatchError(
-		error: WizardError | Error,
-		ctx: ErrorContext<TData>,
-		isSuperseded?: () => boolean,
-	): Promise<void> {
-		for (const plugin of [...this.plugins]) {
-			if (isSuperseded?.()) {
-				return;
-			}
-			if (!plugin.onError || !this.isLive(plugin)) {
-				continue;
-			}
-			try {
-				await plugin.onError(error, ctx);
-			} catch (innerError) {
-				// Swallow — do NOT re-route through reportError (no recursion).
-				console.error(
-					`[WizardMachine] plugin "${plugin.name}" onError threw`,
-					innerError,
-				);
-			}
-		}
-	}
-
-	/** Runs all plugins' destroy() in REVERSE registration order, isolated. No-op after the first call. */
-	async destroyAll(): Promise<void> {
+	destroyAll(): Promise<void> {
 		if (this.destroyed) {
-			return;
+			return Promise.resolve();
 		}
 		this.destroyed = true;
-		const reversed = [...this.plugins].reverse();
-		this.plugins = [];
-		for (const plugin of reversed) {
-			await this.runIsolated(() => plugin.destroy?.(), "lifecycle");
+		const pending: Promise<void>[] = [];
+		for (
+			let plugin = this.plugins.pop();
+			plugin !== undefined;
+			plugin = this.plugins.pop()
+		) {
+			pending.push(this.endLife(plugin));
 		}
+		return Promise.all(pending).then(() => undefined);
+	}
+
+	/**
+	 * Calls `plugin.destroy()`, now. The plugin is out of the list already and
+	 * is detached before the call, so a `destroy()` that registers the plugin
+	 * elsewhere, or a wizard that is built from the same plugin object right
+	 * after, starts a new life that this one no longer touches. A failure is
+	 * always reported, also on a destroyed wizard.
+	 */
+	private endLife(plugin: WizardPlugin<TData>): Promise<void> {
+		this.registrations.delete(plugin);
+		if (attachments.get(plugin) === this) {
+			attachments.delete(plugin);
+		}
+		const report = (err: unknown) => this.reportError(err, "lifecycle");
+		try {
+			const result = plugin.destroy?.();
+			if (isPromiseLike(result)) {
+				return result.then(() => undefined, report);
+			}
+		} catch (err) {
+			report(err);
+		}
+		return Promise.resolve();
 	}
 
 	/**
 	 * Async dispatch loops iterate a SNAPSHOT of the plugin list (so a
 	 * remove() splicing mid-loop cannot skip the next plugin) and re-check this
 	 * before each invocation, so a plugin removed — or torn down by
-	 * destroyAll() — while an earlier plugin's hook was awaited is never invoked.
+	 * destroyAll(), or taken over by another wizard — while an earlier plugin's
+	 * hook was awaited is never invoked.
 	 */
 	private isLive(plugin: WizardPlugin<TData>): boolean {
-		return !this.destroyed && this.plugins.includes(plugin);
+		return this.plugins.includes(plugin);
 	}
 
-	/** Awaits a hook, catching + reporting any throw/rejection. */
-	private async runIsolated(
-		fn: () => void | Promise<void>,
-		phase?: ErrorContext<unknown>["phase"],
+	private originOf(
+		data: DeepReadonly<TData>,
+	): PluginHookOrigin<TData> | undefined {
+		const origin = this.describe?.();
+		return origin ? { stepId: origin.stepId, data } : undefined;
+	}
+
+	/**
+	 * Calls one hook of every live plugin synchronously, in registration
+	 * order, isolated. Returns a promise that settles when every promise a
+	 * hook returned has, and never rejects.
+	 */
+	private notifyAll(
+		call: (plugin: WizardPlugin<TData>) => void | Promise<void>,
+		phase: ErrorContext<unknown>["phase"],
+		origin: PluginHookOrigin<TData> | undefined,
+		isSuperseded?: () => boolean,
 	): Promise<void> {
-		try {
-			await fn();
-		} catch (err) {
-			this.reportError(err, phase);
+		const pending: Promise<void>[] = [];
+		const thrown: unknown[] = [];
+		const report = (err: unknown) =>
+			this.reportHookFailure(err, phase, origin, isSuperseded);
+		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				break;
+			}
+			if (!this.isLive(plugin)) {
+				continue;
+			}
+			try {
+				const result = call(plugin);
+				if (isPromiseLike(result)) {
+					pending.push(result.then(() => undefined, report));
+				}
+			} catch (err) {
+				thrown.push(err);
+			}
 		}
+		// A notification reaches every plugin before the failure of one of
+		// them is reported: the plugins hear "completed" and then "the
+		// onComplete of that plugin failed", whatever order they were
+		// registered in.
+		for (const err of thrown) {
+			report(err);
+		}
+		return Promise.all(pending).then(() => undefined);
+	}
+
+	/**
+	 * Reports the failure of a hook, unless it no longer belongs to anything:
+	 * the wizard is destroyed, or the session the hook was called in is over.
+	 */
+	private reportHookFailure(
+		err: unknown,
+		phase: ErrorContext<unknown>["phase"] | undefined,
+		origin: PluginHookOrigin<TData> | undefined,
+		isSuperseded?: () => boolean,
+	): void {
+		if (this.destroyed || isSuperseded?.()) {
+			return;
+		}
+		this.reportError(err, phase, origin);
 	}
 }

@@ -835,22 +835,12 @@ const reloadIsADropOff: OnboardingWalkthrough = {
 	],
 };
 
-// FINDING-29. With the progress stored the funnel has four plugins, and the
-// persistence plugin is registered first. Under React StrictMode `useWizard`
-// destroys its first manager and builds a second one from the same plugin
-// objects in the same task; the plugin host awaits each `destroy()` in turn,
-// so every plugin but the last gets `onInit`, `onInit`, `destroy`. The
-// persistence plugin takes itself for destroyed and saves nothing from then
-// on. Nothing after that step can be written for a funnel that stores
-// nothing, so the walkthrough ends there in that one runner.
-const nothingSavedUnderStrictMode: KnownIssue = {
-	finding:
-		"FINDING-29: a plugin is destroyed for the old machine after it was initialised for the new one, and the persistence plugin stops saving",
-	runners: ["react-strict"],
-	observed: { "fixture.savedStep": null },
-	stops: true,
-};
-
+// With the progress stored the funnel has four plugins, and the persistence
+// plugin is registered first. Under React StrictMode `useWizard` destroys its
+// first manager and builds a second one from the same plugin objects in the
+// same task: every plugin is torn down for the first wizard before it is
+// initialised for the second, so the persistence plugin goes on saving
+// whatever its place in the list (FINDING-29, fixed).
 const resumedSession: OnboardingWalkthrough = {
 	id: "resumed-session",
 	title:
@@ -862,7 +852,6 @@ const resumedSession: OnboardingWalkthrough = {
 		{
 			do: "next",
 			expect: { step: "role", fixture: { savedStep: "role" } },
-			knownIssue: nothingSavedUnderStrictMode,
 		},
 		{ do: "fill", data: { role: "developer" } },
 		elapse(1000),

@@ -28,6 +28,27 @@ export interface PersistedWizardSnapshot<TData> {
  *   envelope and delegates deep validation to `machine.restore()`.
  */
 export interface WizardPersistenceAdapter<TData> {
+	/**
+	 * Optional: names the record this adapter reads and writes. Two adapters
+	 * that are the same object, or whose `key` is the same value (a string, or
+	 * one and the same object), are taken to address the same record, and the
+	 * persistence plugins that use them then work together across wizards: a
+	 * wizard that loads the record starts from the save another wizard still
+	 * holds back for it (its debounce), a load waits for a write of the record
+	 * that is still in flight, a write that is held back is dropped once
+	 * another wizard has scheduled a newer one, and no two adapter calls for
+	 * the record overlap. That is what lets a wizard that replaces another in
+	 * the same task (a new `key` in React, a route change) start from the
+	 * draft of the one it replaces.
+	 *
+	 * The built-in Web Storage adapters set it, to an identity of their
+	 * storage object and key. Give a custom adapter a `key` when a new adapter
+	 * object is created for every mount (an adapter object that is shared by
+	 * the mounts needs none), and make it name the record and nothing else:
+	 * `` `draft:${userId}:${formId}` ``, not `"draft"`. Two wizards that are
+	 * handed the same key are handed the same record.
+	 */
+	readonly key?: string | object;
 	load():
 		| PersistedWizardSnapshot<TData>
 		| null
@@ -109,9 +130,17 @@ export type PersistencePlugin<TData> = WizardPlugin<TData> & {
 	 * machine (e.g. `{ skipped: "destroyed" }`).
 	 */
 	readonly ready: Promise<PersistenceRestoreOutcome<TData>>;
-	/** Cancels the debounce and drains any pending write. Resolves when the adapter settles. */
+	/**
+	 * Cancels the debounce and writes what is pending, now: with a
+	 * synchronous adapter the record has been written when this returns
+	 * (unless an earlier asynchronous write of the record is still in flight,
+	 * which it then waits for). Resolves when the adapter has settled.
+	 */
 	flush(): Promise<void>;
-	/** Cancels the debounce, drops any pending save and clears the stored record. */
+	/**
+	 * Cancels the debounce, drops any pending save and clears the stored
+	 * record, now, under the same conditions as `flush()`.
+	 */
 	clear(): Promise<void>;
 };
 
@@ -121,6 +150,46 @@ type EventTargetLike = {
 	addEventListener?: (type: string, handler: () => void) => void;
 	removeEventListener?: (type: string, handler: () => void) => void;
 };
+
+/**
+ * What the persistence plugins of a page share about ONE stored record (see
+ * `WizardPersistenceAdapter.key`): the writes that are held back for it and
+ * the adapter call that is in flight. A wizard is often replaced by another
+ * one over the same record before its own teardown has run, or while that
+ * teardown is still writing, and the plugin of the new wizard has to know.
+ */
+interface StoredRecord {
+	/**
+	 * Settles when every adapter call that was issued or queued for the
+	 * record so far has settled. Never rejects.
+	 */
+	tail: Promise<void>;
+	/** The adapter call that returned a promise which has not settled yet. */
+	inFlight: Promise<void> | null;
+	/** Queued drains that have not run to their end. */
+	jobs: number;
+	/** The plugin sessions that hold a write back, in the order they began to. */
+	holders: Set<RecordHolder>;
+}
+
+/** A session that holds a write of a record back, as the others see it. */
+interface RecordHolder {
+	/**
+	 * What the session would write now: the snapshot, or `null` when it would
+	 * clear the record. `undefined` when it cannot say (its own load is still
+	 * out, or there is nothing to write).
+	 */
+	heldBack(): unknown;
+	/** Another wizard scheduled a newer write of the record: this one is void. */
+	supersede(): void;
+}
+
+/**
+ * Keyed by the identity of the record: `adapter.key`, or the adapter object
+ * when it has none. An entry lives only while somebody holds a write back or
+ * a call is under way.
+ */
+const storedRecords = new Map<unknown, StoredRecord>();
 
 /**
  * Built-in state persistence (WIZ-006). Restores a stored snapshot in `onInit`,
@@ -142,6 +211,29 @@ type EventTargetLike = {
  * moved on, is busy, or the plugin was destroyed/superseded — never force-applied.
  * `await plugin.ready` (read after the machine / `use()` call — it re-arms per
  * `onInit`) to observe the outcome.
+ *
+ * **One plugin object, several wizards in a row.** Everything the plugin knows
+ * about a wizard lives in a session that begins with `onInit` and ends with
+ * `destroy()`: the machine it serializes, the write it holds back, its timer.
+ * A teardown therefore writes the draft of the wizard that is torn down, also
+ * when its write is still under way after the plugin has been initialised
+ * for the next wizard, and never touches what that one has set up.
+ *
+ * **A teardown that cannot be awaited.** `destroy()` writes what is pending
+ * before it returns when the adapter is synchronous, and has sent it when the
+ * adapter is asynchronous. A wizard that loads a record (`onInit`) looks at
+ * the plugins of the same record first (`WizardPersistenceAdapter.key`): it
+ * starts from the snapshot one of them still holds back, without calling an
+ * adapter, and otherwise waits for a write that is in flight before it loads.
+ * So a wizard that replaces another one in the same task finds the draft of
+ * its predecessor, whichever of the two the framework handles first: Vue,
+ * Svelte and Solid tear the old wizard down before they build the new one,
+ * React builds the new one first (while it renders) and runs the cleanup of
+ * the old one afterwards. The write itself stays with the wizard that held
+ * it back, at its teardown, so nothing is written while React renders. And a
+ * write that is held back is dropped as soon as another wizard schedules a
+ * newer write of the record: a draft that the new wizard discarded is not
+ * written back by the teardown of the old one.
  */
 export function createPersistencePlugin<TData>(
 	config: PersistencePluginConfig<TData>,
@@ -160,18 +252,31 @@ export function createPersistencePlugin<TData>(
 		flushOnUnload = false,
 	} = config;
 
-	let machine: MachineView<TData> | null = null;
-	let initSeq = 0;
-	let destroyed = false;
-	let movedOn = false; // the wizard advanced past its initial state
-	let inert = false; // completed + cleared: ignore further saves
-	let restorePending = false;
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let pendingOp: "save" | "clear" | null = null;
-	let queue: Promise<void> = Promise.resolve();
+	/** One life of the plugin on a wizard: from `onInit` to `destroy()`. */
+	interface Session {
+		/** Null for hooks that are called before any `onInit` (nothing to serialize). */
+		readonly view: MachineView<TData> | null;
+		/** The record the session reads and writes (`storedRecords`). */
+		readonly recordId: unknown;
+		/** `destroy()` was called for it, or the plugin was initialised again. */
+		ended: boolean;
+		/** The wizard advanced past its initial state. */
+		movedOn: boolean;
+		/** Completed + cleared: ignore further saves. */
+		inert: boolean;
+		/** The load of this session is under way: writes wait for it. */
+		restorePending: boolean;
+		timer: ReturnType<typeof setTimeout> | null;
+		pendingOp: "save" | "clear" | null;
+		unloadHandler: (() => void) | null;
+		/** The session as the other plugins of its record see it. */
+		readonly holder: RecordHolder;
+	}
+
+	/** The session of the latest `onInit`; it stays here after its `destroy()`. */
+	let current: Session | null = null;
 	let warnedRestore = false;
 	let warnedSave = false;
-	let unloadHandler: (() => void) | null = null;
 
 	// `ready` is a per-onInit deferred: onInit re-arms it (a fresh, unsettled
 	// promise) whenever the current one has already settled, so a re-used plugin
@@ -254,11 +359,82 @@ export function createPersistencePlugin<TData>(
 		settleOnce({ status: "skipped", reason });
 	}
 
-	// ── write queue ──────────────────────────────────────────────────
-	// Single-slot coalescing queue with a serialized tail: no adapter call ever
-	// overlaps another and the last scheduled op wins. The chain never rejects.
-	function buildSnapshot(): PersistedWizardSnapshot<TData> | null {
-		const m = machine;
+	// ── the stored record ────────────────────────────────────────────
+	/**
+	 * The identity of the record, asked once per session: a built-in adapter
+	 * answers from the storage it finds at that moment.
+	 */
+	function identifyRecord(): unknown {
+		let key: unknown;
+		try {
+			key = adapter.key;
+		} catch {
+			key = undefined;
+		}
+		if (typeof key === "string") return `key:${key}`;
+		return typeof key === "object" && key !== null ? key : adapter;
+	}
+
+	function record(recordId: unknown): StoredRecord {
+		let found = storedRecords.get(recordId);
+		if (!found) {
+			found = {
+				tail: Promise.resolve(),
+				inFlight: null,
+				jobs: 0,
+				holders: new Set(),
+			};
+			storedRecords.set(recordId, found);
+		}
+		return found;
+	}
+
+	/** Forgets a record nobody is writing: nothing held back, in flight or queued. */
+	function release(recordId: unknown, rec: StoredRecord): void {
+		if (
+			rec.holders.size === 0 &&
+			rec.inFlight === null &&
+			rec.jobs === 0 &&
+			storedRecords.get(recordId) === rec
+		) {
+			storedRecords.delete(recordId);
+		}
+	}
+
+	/**
+	 * Sets what a session holds back, and tells the record that it does. The
+	 * last write that was scheduled for a record wins, across the wizards
+	 * that share it: what the others still hold back is older, and dropped.
+	 */
+	function hold(session: Session, op: "save" | "clear" | null): void {
+		session.pendingOp = op;
+		if (op !== null) {
+			const rec = record(session.recordId);
+			// Its own entry first: the record must not look abandoned, and be
+			// forgotten, while the others leave it.
+			rec.holders.add(session.holder);
+			for (const other of [...rec.holders]) {
+				if (other !== session.holder) {
+					other.supersede();
+				}
+			}
+			return;
+		}
+		const rec = storedRecords.get(session.recordId);
+		if (rec?.holders.delete(session.holder)) {
+			release(session.recordId, rec);
+		}
+	}
+
+	// ── writes ───────────────────────────────────────────────────────
+	// One write is held back per session (the last scheduled op wins), and no
+	// adapter call for a record ever overlaps another one. The payload is built
+	// when the adapter is called, never when the write is scheduled, so it is
+	// always the newest state of the session's own wizard.
+	function buildSnapshot(
+		session: Session,
+	): PersistedWizardSnapshot<TData> | null {
+		const m = session.view;
 		if (!m?.serialize) return null;
 		const state = m.serialize();
 		const finalState = config.beforeSave ? config.beforeSave(state) : state;
@@ -266,106 +442,249 @@ export function createPersistencePlugin<TData>(
 		return { envelope: 1, version, savedAt: Date.now(), state: finalState };
 	}
 
-	function drain(): Promise<void> {
-		queue = queue.then(async () => {
-			while (pendingOp !== null) {
-				const op = pendingOp;
-				pendingOp = null; // claim before awaiting
-				if (op === "clear") {
-					try {
-						await adapter.clear();
-					} catch (err) {
-						reportSaveError(err);
+	/**
+	 * Calls the adapter for what `session` holds back. Only while no call for
+	 * the record is in flight. Never throws; returns a promise (that never
+	 * rejects) when the adapter did, and that call is then the one in flight.
+	 */
+	function issue(
+		session: Session,
+		rec: StoredRecord,
+	): Promise<void> | undefined {
+		const op = session.pendingOp;
+		if (op === null) return undefined;
+		// Claim before the call. The record stays where it is until the caller
+		// lets go of it (`release`): the adapter is user code.
+		session.pendingOp = null;
+		rec.holders.delete(session.holder);
+		let result: unknown;
+		try {
+			if (op === "clear") {
+				result = adapter.clear();
+			} else {
+				const payload = buildSnapshot(session);
+				if (payload === null) return undefined; // no machine, or beforeSave returned null
+				result = adapter.save(payload);
+			}
+		} catch (err) {
+			reportSaveError(err);
+			return undefined;
+		}
+		if (!isPromise(result)) return undefined;
+		const settled: Promise<void> = result
+			.then(undefined, reportSaveError)
+			.then(() => {
+				if (rec.inFlight === settled) {
+					rec.inFlight = null;
+				}
+				release(session.recordId, rec);
+			});
+		rec.inFlight = settled;
+		return settled;
+	}
+
+	/**
+	 * Queues the write of `session` behind whatever the record is doing. The
+	 * adapter is called a microtask later at the earliest.
+	 */
+	function drain(session: Session): Promise<void> {
+		const rec = record(session.recordId);
+		rec.jobs++;
+		rec.tail = rec.tail.then(async () => {
+			try {
+				for (;;) {
+					while (rec.inFlight !== null) {
+						await rec.inFlight;
 					}
-					continue;
+					if (session.pendingOp === null) break;
+					issue(session, rec);
 				}
-				let payload: PersistedWizardSnapshot<TData> | null = null;
-				try {
-					// serialize + beforeSave run HERE so the write always reflects the
-					// newest state — never a payload captured at schedule time.
-					payload = buildSnapshot();
-				} catch (err) {
-					reportSaveError(err);
-					continue;
-				}
-				if (payload === null) continue; // no machine, or beforeSave returned null
-				try {
-					await adapter.save(payload);
-				} catch (err) {
-					reportSaveError(err);
-				}
+			} finally {
+				rec.jobs--;
+				release(session.recordId, rec);
 			}
 		});
-		return queue;
+		return rec.tail;
 	}
 
-	function cancelTimer(): void {
-		if (timer !== null) {
-			clearTimeout(timer);
-			timer = null;
+	function cancelTimer(session: Session): void {
+		if (session.timer !== null) {
+			clearTimeout(session.timer);
+			session.timer = null;
 		}
 	}
 
-	function schedule(op: "save" | "clear", immediate: boolean): void {
-		if (destroyed) return;
-		pendingOp = op;
-		cancelTimer();
-		if (restorePending) return; // suppressed until the in-flight load settles
+	/**
+	 * Writes what `session` holds back, NOW when it can: the adapter is called
+	 * before this returns unless a call for the record is still in flight, in
+	 * which case the write is queued behind it. Returns a promise when the
+	 * write has not completed by the time this returns.
+	 */
+	function writeNow(session: Session): Promise<void> | undefined {
+		cancelTimer(session);
+		if (session.pendingOp === null) return undefined;
+		const rec = record(session.recordId);
+		if (rec.inFlight !== null) {
+			return drain(session);
+		}
+		const settled = issue(session, rec);
+		if (!settled) {
+			release(session.recordId, rec);
+			return undefined;
+		}
+		rec.tail = Promise.all([rec.tail, settled]).then(() => undefined);
+		return rec.tail;
+	}
+
+	function schedule(
+		session: Session,
+		op: "save" | "clear",
+		immediate: boolean,
+	): void {
+		if (session.ended) return;
+		hold(session, op);
+		cancelTimer(session);
+		if (session.restorePending) return; // suppressed until the in-flight load settles
 		if (immediate || debounceMs <= 0) {
-			void drain();
+			void drain(session);
 			return;
 		}
-		timer = setTimeout(() => {
-			timer = null;
-			void drain();
+		session.timer = setTimeout(() => {
+			session.timer = null;
+			void drain(session);
 		}, debounceMs);
 	}
 
-	/** Clear that bypasses `destroyed`/debounce (used by the restore failure paths). */
-	function hardClear(): Promise<void> {
-		cancelTimer();
-		pendingOp = "clear";
-		return drain();
+	/** Clear that bypasses `ended`/debounce (used by the restore failure paths). */
+	function hardClear(session: Session): Promise<void> {
+		cancelTimer(session);
+		hold(session, "clear");
+		return drain(session);
+	}
+
+	function createSession(view: MachineView<TData> | null): Session {
+		const session: Session = {
+			view,
+			recordId: identifyRecord(),
+			ended: false,
+			movedOn: false,
+			inert: false,
+			restorePending: false,
+			timer: null,
+			pendingOp: null,
+			unloadHandler: null,
+			holder: {
+				heldBack: () => {
+					// While this session's own load is out it does not know the
+					// record itself: what it holds back says nothing about it.
+					if (session.restorePending || session.pendingOp === null) {
+						return undefined;
+					}
+					if (session.pendingOp === "clear") {
+						return null;
+					}
+					try {
+						return buildSnapshot(session) ?? undefined;
+					} catch {
+						return undefined; // reported when the write is made
+					}
+				},
+				supersede: () => {
+					cancelTimer(session);
+					hold(session, null);
+				},
+			},
+		};
+		return session;
+	}
+
+	/** The session the hooks without a machine argument are about. */
+	function sessionOfHook(): Session {
+		// Hooks before any onInit (a hand-driven plugin): a session with nothing
+		// to serialize, so a save writes nothing and a clear still clears.
+		current ??= createSession(null);
+		return current;
 	}
 
 	// ── unload listener ──────────────────────────────────────────────
-	function unregisterUnload(): void {
-		if (!unloadHandler) return;
+	function unregisterUnload(session: Session): void {
+		if (!session.unloadHandler) return;
 		const g = globalThis as EventTargetLike;
 		if (typeof g.removeEventListener === "function") {
-			g.removeEventListener("pagehide", unloadHandler);
+			g.removeEventListener("pagehide", session.unloadHandler);
 		}
-		unloadHandler = null;
+		session.unloadHandler = null;
 	}
 
-	function registerUnload(): void {
-		// Always drop the previous handler first: a StrictMode re-init must not leak
-		// listeners.
-		unregisterUnload();
+	function registerUnload(session: Session): void {
 		if (!flushOnUnload) return;
 		const g = globalThis as EventTargetLike;
 		if (typeof g.addEventListener !== "function") return;
-		unloadHandler = (): void => {
-			cancelTimer();
-			void drain();
+		session.unloadHandler = (): void => {
+			void writeNow(session);
 		};
-		g.addEventListener("pagehide", unloadHandler);
+		g.addEventListener("pagehide", session.unloadHandler);
+	}
+
+	/**
+	 * Ends a session: nothing is scheduled for it any more, and what it still
+	 * holds back is written (never speculatively: only a pending write).
+	 */
+	function endSession(session: Session): void | Promise<void> {
+		session.ended = true;
+		unregisterUnload(session);
+		if (session === current) {
+			settleOnce({ status: "skipped", reason: "destroyed" });
+		}
+		return writeNow(session); // bypasses the `ended` guard in schedule()
 	}
 
 	// ── restore ──────────────────────────────────────────────────────
-	function applyLoaded(raw: unknown, seq: number): void {
-		if (seq !== initSeq) {
-			// Superseded by a newer onInit: that init owns `restorePending`, the
-			// pending writes and the current `ready` deferred — touch none of them.
+	function failLoad(session: Session, err: unknown): void {
+		reportRestoreError(err, undefined);
+		// A superseded init's late rejection must not release the current
+		// init's write suppression or settle its `ready`.
+		if (session !== current) return;
+		session.restorePending = false;
+		settleOnce({ status: "failed", error: toError(err) });
+		if (session.pendingOp !== null) void drain(session);
+	}
+
+	function load(session: Session): void {
+		let loaded: unknown;
+		try {
+			// A session that ended while it waited for a write of the record
+			// reads nothing: `applyLoaded` reports it as skipped.
+			loaded = session.ended ? null : adapter.load();
+		} catch (err) {
+			failLoad(session, err);
+			return;
+		}
+		if (isPromise(loaded)) {
+			session.restorePending = true;
+			loaded.then(
+				(v) => applyLoaded(v, session),
+				(err) => failLoad(session, err),
+			);
+			return;
+		}
+		applyLoaded(loaded, session);
+	}
+
+	function applyLoaded(raw: unknown, session: Session): void {
+		if (session !== current) {
+			// Superseded by a newer onInit: that init owns the pending writes and
+			// the current `ready` deferred — touch none of them.
+			session.restorePending = false;
 			safe(
 				() => config.onRestoreSkipped?.("destroyed"),
 				(e) => reportRestoreError(e, undefined),
 			);
 			return;
 		}
-		restorePending = false;
-		const m = machine;
-		if (destroyed || !m) {
+		session.restorePending = false;
+		const m = session.view;
+		if (session.ended || !m) {
 			skip("destroyed");
 			return;
 		}
@@ -386,7 +705,7 @@ export function createPersistencePlugin<TData>(
 				);
 			}
 			if (env.version !== version) {
-				void hardClear();
+				void hardClear(session);
 				skip("version-mismatch");
 				return;
 			}
@@ -395,16 +714,16 @@ export function createPersistencePlugin<TData>(
 				typeof env.savedAt === "number" &&
 				Date.now() - env.savedAt > maxAgeMs
 			) {
-				void hardClear();
+				void hardClear(session);
 				skip("expired");
 				return;
 			}
 			if (env.state.isCompleted && clearOnComplete) {
-				void hardClear();
+				void hardClear(session);
 				skip("completed");
 				return;
 			}
-			if (movedOn || m.isBusy === true) {
+			if (session.movedOn || m.isBusy === true) {
 				skip("stale");
 				return;
 			}
@@ -420,11 +739,28 @@ export function createPersistencePlugin<TData>(
 			settleOnce({ status: "restored", state: env.state });
 		} catch (err) {
 			reportRestoreError(err, raw);
-			void hardClear(); // drop the poison record
+			void hardClear(session); // drop the poison record
 			settleOnce({ status: "failed", error: toError(err) });
 		} finally {
-			if (pendingOp !== null) void drain(); // release suppressed writes
+			if (session.pendingOp !== null) void drain(session); // release suppressed writes
 		}
+	}
+
+	/**
+	 * What another wizard still holds back for the record, if any: the newest
+	 * state of the record there is, although no adapter has seen it yet.
+	 */
+	function heldBackElsewhere(session: Session): { raw: unknown } | undefined {
+		const rec = storedRecords.get(session.recordId);
+		if (!rec) return undefined;
+		let found: { raw: unknown } | undefined;
+		for (const holder of rec.holders) {
+			const raw = holder.heldBack();
+			if (raw !== undefined) {
+				found = { raw }; // the one that began to hold back last
+			}
+		}
+		return found;
 	}
 
 	return {
@@ -434,30 +770,34 @@ export function createPersistencePlugin<TData>(
 		},
 
 		flush(): Promise<void> {
-			cancelTimer();
-			return drain();
+			const session = sessionOfHook();
+			void writeNow(session);
+			return storedRecords.get(session.recordId)?.tail ?? Promise.resolve();
 		},
 
 		clear(): Promise<void> {
-			return hardClear();
+			const session = sessionOfHook();
+			hold(session, "clear");
+			void writeNow(session);
+			return storedRecords.get(session.recordId)?.tail ?? Promise.resolve();
 		},
 
 		onInit(view: WizardMachineReadonly<TData>): void {
-			// Full re-arm: React StrictMode re-onInits the SAME instance on a NEW machine.
-			destroyed = false;
-			movedOn = false;
-			inert = false;
-			restorePending = false;
-			cancelTimer();
-			pendingOp = null;
+			// A new life, on a new machine. The host ends the previous one with
+			// destroy() first; for a caller that does not, it ends here, with its
+			// pending write (and without settling `ready`: see below).
+			const previous = current;
+			const session = createSession(view);
+			current = session;
+			if (previous && !previous.ended) {
+				void endSession(previous);
+			}
 			// Re-arm `ready` only when the previous attempt already settled; an
 			// unsettled deferred is simply carried over to this init.
 			if (deferred.settled) {
 				deferred = createDeferred();
 			}
-			machine = view;
-			const seq = ++initSeq;
-			registerUnload(); // idempotent; no-op unless flushOnUnload
+			registerUnload(session); // no-op unless flushOnUnload
 			if (!restoreOnInit) {
 				skip("disabled");
 				return;
@@ -469,75 +809,69 @@ export function createPersistencePlugin<TData>(
 				skip("unsupported");
 				return;
 			}
-			let loaded: unknown;
-			try {
-				loaded = adapter.load();
-			} catch (err) {
-				reportRestoreError(err, undefined);
-				settleOnce({ status: "failed", error: toError(err) });
+			// The record as another wizard has it in its hands, not yet written
+			// (the wizard this one replaces, inside its debounce): start from
+			// that. Its write stays its own, at its teardown.
+			const held = heldBackElsewhere(session);
+			if (held) {
+				applyLoaded(held.raw, session);
 				return;
 			}
-			if (isPromise(loaded)) {
-				restorePending = true;
-				loaded.then(
-					(v) => applyLoaded(v, seq),
-					(err) => {
-						reportRestoreError(err, undefined);
-						// A superseded init's late rejection must not release the
-						// current init's write suppression or settle its `ready`.
-						if (seq !== initSeq) return;
-						restorePending = false;
-						settleOnce({ status: "failed", error: toError(err) });
-						if (pendingOp !== null) void drain();
-					},
-				);
+			// A write of the record that is still in flight (the teardown of the
+			// wizard this one replaces, over an asynchronous adapter): load once
+			// it has landed.
+			const rec = storedRecords.get(session.recordId);
+			if (rec && rec.inFlight !== null) {
+				session.restorePending = true;
+				void rec.tail.then(() => load(session));
 				return; // MUST return void, not the promise
 			}
-			applyLoaded(loaded, seq);
+			load(session);
 		},
 
 		beforeTransition(): undefined {
-			movedOn = true;
+			sessionOfHook().movedOn = true;
 			return undefined;
 		},
 
 		afterTransition(): void {
-			movedOn = true;
-			if (inert || !saveOnTransition) return;
-			schedule("save", true);
+			const session = sessionOfHook();
+			session.movedOn = true;
+			if (session.inert || !saveOnTransition) return;
+			schedule(session, "save", true);
 		},
 
 		onDataChange(): void {
-			movedOn = true;
-			if (inert || !saveOnDataChange) return;
-			schedule("save", false);
+			const session = sessionOfHook();
+			session.movedOn = true;
+			if (session.inert || !saveOnDataChange) return;
+			schedule(session, "save", false);
 		},
 
 		onComplete(): void {
-			movedOn = true;
+			const session = sessionOfHook();
+			session.movedOn = true;
 			if (clearOnComplete) {
-				inert = true;
-				schedule("clear", true);
+				session.inert = true;
+				schedule(session, "clear", true);
 			} else {
-				schedule("save", true);
+				schedule(session, "save", true);
 			}
 		},
 
 		onReset(): void {
-			movedOn = true;
-			inert = false;
-			cancelTimer();
-			pendingOp = null; // DROP the pre-reset payload
-			schedule(clearOnReset ? "clear" : "save", true);
+			const session = sessionOfHook();
+			session.movedOn = true;
+			session.inert = false;
+			cancelTimer(session);
+			hold(session, null); // DROP the pre-reset payload
+			schedule(session, clearOnReset ? "clear" : "save", true);
 		},
 
 		destroy(): void | Promise<void> {
-			destroyed = true;
-			cancelTimer();
-			unregisterUnload();
-			settleOnce({ status: "skipped", reason: "destroyed" });
-			if (pendingOp === null) return; // never write speculatively
-			return drain(); // bypasses the `destroyed` guard in schedule()
+			const session = sessionOfHook();
+			if (session.ended) return;
+			return endSession(session);
 		},
 	};
 }
