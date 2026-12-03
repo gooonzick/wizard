@@ -25,7 +25,7 @@ export const workspaceOnboarding = defineScenario<
 	group: "async",
 	title: "Workspace onboarding",
 	summary:
-		"Cancel discards a server-side draft and may fail; reset() starts over, reset(data) starts over from a template.",
+		"Cancel discards a server-side draft, may fail, and owns the wizard while it does; reset() starts over, reset(data) starts over from a template.",
 	features: [
 		"createWizard",
 		"WizardBuilder.onComplete",
@@ -35,10 +35,12 @@ export const workspaceOnboarding = defineScenario<
 		"requiredFields",
 		"createValidator",
 		"combineValidators",
+		"WizardMachine.validate",
 		"WizardMachine.goPrevious",
 		"WizardMachine.goTo",
 		"WizardMachine.reset",
 		"WizardMachine.cancel",
+		"WizardMachine.isBusy",
 		"loading.isNavigating",
 		"WizardContext",
 		"reset with data",

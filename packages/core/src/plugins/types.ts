@@ -54,7 +54,7 @@ export interface WizardMachineReadonly<TData> {
 	readonly snapshot: DeepReadonly<WizardState<TData>>;
 	readonly currentStep: DeepReadonly<WizardStepDefinition<TData>>;
 	getStepStatus(stepId: StepId): StepStatus;
-	/** True while a navigation/submit is in flight (WizardMachine.isBusy). */
+	/** True while a navigation, a submit or a cancel is in flight (WizardMachine.isBusy). */
 	readonly isBusy?: boolean;
 	/** JSON-safe snapshot of the runtime state (WizardMachine.serialize). */
 	serialize?(): WizardSerializedState<TData>;

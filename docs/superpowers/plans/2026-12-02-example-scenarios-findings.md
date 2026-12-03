@@ -20,6 +20,12 @@ A bug no walkthrough can show is pinned by a dedicated test: an ordinary `it` wh
 
 **What "verified" means here.** Every reproduction below was run again on 2026-12-02, from the directory named with it, against the packages built from this branch (`pnpm build`; the library sources are those of commit 3890741). Where an entry says "the output above is what it printed", the output was compared with what the author had pasted and was identical. Two things did not hold up and are corrected in their entries: the stage 1.3 script of FINDING-5, which did not print what its comments promised, and three sentences of stage 1.3 that later authors disproved (FINDING-5 on guards, the observation on the plugin lifecycle under StrictMode, and the observation that the machine alone never reports a throwing resolver). No two authors' reproductions contradict each other. Where two authors read the same behaviour differently (a defect for one, documented behaviour for the other), the entry says so and the question is under "Decisions needed".
 
+## Fixes
+
+The findings are fixed in groups, by root cause (see "Proposed fix order"). Each fix gives its findings a line **Status: fixed** at the top of their entries, which says what changed and where the tests are; the rest of an entry is kept as it was written, as the record of what was found. The decisions the maintainer took for a group are moved from "Decisions needed" to "Decisions taken".
+
+- **Group 1, 2026-12-03: destruction, cancellation and supersession around side effects.** FINDING-34, FINDING-23, FINDING-35, FINDING-22 and FINDING-24, by decisions 13, 7, 6 and 15. One mechanism in `packages/core/src/machine/wizard-machine.ts`: an operation (a navigation, a submit, a cancel) remembers the session it started in and holds the lock as an object of its own; `reset()`, `cancel()`, `restore()` and `destroy()` end the session and drop the lock. The fix made FINDING-3 show on four more steps and in one more test (see its entry), and found FINDING-37.
+
 ## Revision of the closing pass
 
 An independent reviewer audited this log and the harness on 2026-12-02. Their conclusions were checked against the code and the reproductions before anything was changed; where a re-run added to an entry or disagreed with it, the entry says so in a paragraph that starts with "**Revised.**".
@@ -39,18 +45,18 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 
 | # | Package(s) | Kind | Affected | Severity and user impact | Confidence | Pinned by |
 |---|---|---|---|---|---|---|
-| 34 | core, bindings | Defect | all | **High.** `destroy()` stops nothing but the plugins. A wizard that is unmounted while it validates goes on to run `onSubmit` and `onComplete`: the order is placed after the user left the page. An action that outlives its component (a ref, a toast) still submits. | verified on the machine, through the actions of `@wizardkit/state`, and in React plain and StrictMode; Vue, Svelte and Solid destroy the same way and were not tried | 3 pins in `scenarios/tests/nested-wizard.test.ts`, 2 in `react-examples/tests/nested-wizard.test.tsx` |
-| 23 | core | Defect | all | **High.** A wizard that is being cancelled still submits: `onComplete` runs for a user who cancelled. A second click on Cancel sends the cleanup request twice. | verified | `workspace-onboarding / finish-while-cancelling`, `cancel-twice` |
+| 34 (fixed) | core, bindings | Defect | all | **High.** `destroy()` stops nothing but the plugins. A wizard that is unmounted while it validates goes on to run `onSubmit` and `onComplete`: the order is placed after the user left the page. An action that outlives its component (a ref, a toast) still submits. | verified on the machine, through the actions of `@wizardkit/state`, and in React plain and StrictMode; Vue, Svelte and Solid destroy the same way and were not tried | **Fixed.** Tests: `packages/core/tests/destroy-terminal.test.ts`, `packages/state/tests/destroyed-actions.test.ts`, `tests/destroyed.test.*` in the four bindings. The five pins are plain assertions now |
+| 23 (fixed) | core | Defect | all | **High.** A wizard that is being cancelled still submits: `onComplete` runs for a user who cancelled. A second click on Cancel sends the cleanup request twice. | verified | **Fixed.** Tests: `packages/core/tests/cancel-lock.test.ts`. The two markers are gone; `reset-while-cancelling` is rewritten for decision 7 |
 | 8 | core | Defect or docs (decision 4) | all | **High.** What is typed while Next or Finish is working is committed and reaches `onSubmit` and `onComplete` without ever having been validated. | verified; whether it is a defect is a decision | `schema-registration / *-typing-during-next` (three other walkthroughs assert it as it is) |
 | 36 | core (persistence plugin), bindings | Defect | any binding on a remount in one task (a new `key`, a route change); bare machines built back to back | **High.** What was typed inside the debounce window (300 ms by default) is not in the wizard that replaces the first one, and that wizard's first save overwrites it in the storage. | verified on bare machines and in React plain and StrictMode; Vue, Svelte and Solid not tried | 1 pin in `scenarios/tests/job-application.test.ts`, 1 in `react-examples/tests/job-application-remount.test.tsx` |
 | 29 | core, react | Defect | React under StrictMode; any binding on a synchronous remount with shared plugin objects | **High.** The persistence plugin silently stops saving and the draft is lost on reload; the analytics plugin reports a drop-off for a wizard that is open. | verified on bare machines and in the React runner; the keyed-remount route with shared plugin objects is reported, not tried | `onboarding-funnel / resumed-session` (`react-strict`, stops); 1 pin in `scenarios/tests/onboarding-funnel.test.ts`, 1 in `react-examples/tests/paywall-step.test.tsx` |
 | 21 | core, state, bindings | Defect or docs (decisions 2 and 20) | all | **High.** A move that fails in the `onEnter` of its target is reported as not made, and the wizard has moved: the user can finish from a half-entered step, and `onLeave` runs for a step that never finished entering. | verified | `appointment-booking / times-fail-to-load`, `time-taken-meanwhile` |
 | 5 | core | Defect | all | **High.** An `async` resolver or guard that rejects is an unhandled rejection whenever the snapshot is read after a change: a Node process exits, an error tracker fills up. Everything built with `andGuards` / `orGuards` / `notGuard` is affected. | verified, resolver and guard, with the trigger corrected | 1 pin in `scenarios/tests/payment-confirmation.test.ts` (resolver), 1 in `scenarios/tests/insurance-quote.test.ts` (guard). The harness hides it from every walkthrough. |
-| 35 | core | Defect (decision 6) | all | **High.** After a reset, a cancel or a restore superseded a navigation, the wizard refuses every move as "busy" with no flag on and nothing in `onError`, until the abandoned call returns, and for good if it never does. | verified | no marker: asserted as it is in 5 walkthrough steps and one dedicated test, see the entry |
+| 35 (fixed) | core | Defect (decision 6) | all | **High.** After a reset, a cancel or a restore superseded a navigation, the wizard refuses every move as "busy" with no flag on and nothing in `onError`, until the abandoned call returns, and for good if it never does. | verified | **Fixed.** Tests: `packages/core/tests/superseded-operations.test.ts`. The five steps and the dedicated test assert a free machine now |
 | 17 | core, bindings | Defect (decision 1) | all | **High.** Back on a finished wizard walks it backwards, runs the hooks of its steps again (a draft is saved, the URL changes) and leaves the user on a step whose Next can never work. | verified (six independent reports) | 7 walkthroughs, see the entry |
-| 3 | state, bindings | Defect (decision 12) | bindings | **Medium.** After a reset or a cancel during Next or Finish the application is told `true` for a move that was dropped: `if (await submit())` takes an abandoned submit for a completed one. | verified | 19 steps in 19 walkthroughs, see the entry |
+| 3 | state, bindings | Defect (decision 12) | bindings | **Medium.** After a reset or a cancel during Next or Finish the application is told `true` for a move that was dropped: `if (await submit())` takes an abandoned submit for a completed one. | verified | 23 steps in 20 walkthroughs (four of them since the fix of FINDING-22), see the entry; 1 pin in `react-examples/tests/scenario-runner.test.tsx` |
 | 2 | state, bindings | Defect or docs (decision 12) | bindings | **Medium.** `if (await goNext())` takes a vetoed move for a move that was made. | verified | `paywall-step` (10 steps in 7 walkthroughs), probe `plugin-veto` |
-| 22 | core | Defect (decision 15) | all | **Medium.** An error of the session before a reset (a 401) is shown in the new session and reported to plugins against the new session's step and data. | verified | `flight-check-in / expired-session-hooks` (4 steps, a marker per environment) |
+| 22 (fixed) | core | Defect (decision 15) | all | **Medium.** An error of the session before a reset (a 401) is shown in the new session and reported to plugins against the new session's step and data. | verified | **Fixed.** Tests: `packages/core/tests/superseded-operations.test.ts`. The markers of `flight-check-in / expired-session-hooks` are gone; its four steps carry the marker of FINDING-3 now |
 | 7 | core | Defect | all | **Medium.** The errors of the step the user left are shown on the step they are on, or a late "valid" wipes the errors and the "error" mark of the current step. | verified (three independent reports) | `fifty-steps / leave-while-validating`, `flight-check-in / validate-then-back`, `schema-registration / *-stale-answer-on-next-step` |
 | 6 | core | Defect | all | **Medium.** A field shows "taken" for a name it no longer holds, or a late "valid" for another name clears the error of a name that is taken. | verified | `schema-registration / *-stale-answer-overwrites-newer`, `*-stale-pass-hides-an-error` |
 | 9 | core | Contract gap (decision 5) | all | **Medium.** After a check that failed with an exception the validation slice still says "valid": `await validate(); if (isValid) …` takes a failed check for a passed one. | verified; the expected state is the author's choice | `schema-registration / *-service-error-on-next`, `*-service-error-on-validate`, encoding option (a) (`flight-check-in / lookup-timeout` asserts it as it is) |
@@ -59,7 +65,7 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 18 | state, bindings | Defect | bindings, not the machine | **Medium.** A Back button that is enabled on the first step and a step list with a closed step, for as long as a slow resolver of another step takes. | verified, by the script and in all six binding runners | `loan-application / stale-navigation-after-reset` (`bindings`) |
 | 27 | core, docs | Defect or docs (decision 9) | all | **Medium.** After a reload the user is shown "required" errors on a step they have only just arrived on; `serialize()` → `restore()` → `serialize()` is not a round trip. The validation is deliberate code; the API reference and the recipe promise the opposite. | verified | `job-application / reload-mid-flow`; 1 pin in `scenarios/tests/server-draft.test.ts` |
 | 26 | core | Defect or docs (decision 14) | all | **Medium.** A draft whose write was cut off fails on every page load until the first save of the new wizard overwrites it. | verified | `job-application / corrupt-draft`; 1 pin in `scenarios/tests/job-application.test.ts` |
-| 24 | state, bindings | Defect | bindings, not the machine | **Medium.** The UI looks idle while a cancel is still waiting for its handler. | verified, by the script and in all six binding runners | `workspace-onboarding / busy-while-cancelling` (`bindings`) |
+| 24 (fixed) | state, bindings | Defect | bindings, not the machine | **Medium.** The UI looks idle while a cancel is still waiting for its handler. | verified, by the script and in all six binding runners | **Fixed.** Tests: `packages/state/tests/cancel-loading.test.ts`. The marker of `workspace-onboarding / busy-while-cancelling` is gone |
 | 4 | core, state, bindings | Contract gap (decision 16) | all | **Medium.** No spinner can be shown while the first step is entered, and a "loading" state built on `onStepEnter` never ends after a restored draft. Nothing documents what "ready" is. | verified | probe `gated-entry`, `server-draft / draft-arrives-late` (the state of things, no marker) |
 | 10 | core | Defect | all | **Medium.** A refused move is missing from `onError` when another validation threw meanwhile, and one thrown validator can be reported twice: an application that counts refusals there miscounts. | verified, both directions | `schema-registration / *-refusal-reported-next-to-a-failed-check` (`machine`, the lost report) |
 | 15 | core | Defect | all | **Medium.** A finished survey shows 91% and "pristine" steps that its last answer closed. | verified | `skip-logic-survey / solo-user-no-follow-up`, `early-finish` |
@@ -75,18 +81,21 @@ One row per finding, most severe first. **Severity** is what a user of the libra
 | 33 | core, docs | Types and docs | TypeScript users | **Low.** `RouterContext`, `LoggerContext` and `ApiContext` do not compile as a wizard context, and the reference lists other members than the source. | verified with `tsc` | nothing |
 | 14 | core | Defect | all | **Low.** A second `{field}` in a message template is shown as it stands. | verified | nothing |
 | 1 | core | Docs | TypeScript users | **Low.** The JSDoc of `WizardData` shows an `interface` as wizard data; it does not compile. | verified with `tsc` | nothing |
+| 37 | core | Defect | all | **Low.** A plugin hook nobody awaits (`onInit`, `onDataChange`, `onReset`, `onComplete`) that fails after a reset is reported with the step and the data of the session after it, and after `destroy()` it still reaches `onError`. | verified by the script in the entry; found by the fix of group 1, not fixed there | nothing |
 
 `*` in a walkthrough id stands for `zod` and `valibot`: every walkthrough of `schema-registration` exists once per schema library. A "pin" is a dedicated test with `expectKnownMismatch`.
 
 **Kinds.** *Defect*: the behaviour contradicts what the library documents, or cannot be defended. *Defect or docs*: the code and a text contradict each other, and the decision named says which of them gives way. *Contract gap*: nothing documents the behaviour, the entry's "expected" is its author's choice, and a decision has to come before a fix. *Docs*, *Types and docs*: the code is right and a text, an example or a type is not.
 
-**Numbers.** 36 findings: 9 High, 21 Medium, 6 Low. By kind: 19 defects, 8 defect-or-docs, 5 contract gaps, 3 docs, 1 types-and-docs. 83 walkthrough steps carry a marker (80 in the catalog, 3 in the probes), for 23 findings. 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36); three of them are in React test files and run in both modes. Seven findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 35 is asserted as it is until its decision is taken.
+**Numbers.** 37 findings: 9 High, 21 Medium, 7 Low. By kind: 20 defects, 8 defect-or-docs, 5 contract gaps, 3 docs, 1 types-and-docs. At the closing pass 83 walkthrough steps carried a marker (80 in the catalog, 3 in the probes), for 23 findings, and there were 19 pins in dedicated tests, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 34, 36). After group 1 of the fixes: 80 steps carry a marker (77 in the catalog, 3 in the probes), for 20 findings (22, 23 and 24 have none left; the four steps of FINDING-22 carry the marker of FINDING-3), and there are 15 pins, for 10 findings (5, 19, 25, 26, 27, 29, 30, 31, 36 and, new, 3); three of them are in React test files and run in both modes. Seven open findings have neither: 1, 11, 14, 20 and 33 cannot be pinned by a scenario, 4 is the absence of something, and 37 was found by a fix and is recorded with its reproduction only.
 
-**Status.** All 36 are open. The order to fix them in, by root cause, is under "Proposed fix order".
+**Status.** 32 are open; 5 are fixed (34, 23, 35, 22, 24: group 1 of the fix order, see "Fixes" at the top). The order to fix the rest in, by root cause, is under "Proposed fix order".
 
 ## Decisions needed
 
 Places where an author had to guess the intended behaviour and wrote the walkthrough for one answer. For each: the options, what the catalog encodes today, and what changes if the other is chosen. Where "the marker goes" is the whole change, the item says so; everything else is a rewrite of the steps named.
+
+Items 6, 7, 13 and 15 are decided and fixed: they are under "Decisions taken", below this section, with their numbers.
 
 Items 1 to 15 are the ones the authors named. Each ends with the recommendation of the independent reviewer of this log, labelled as such: it is an input to the decision, not the decision. Items 16 to 21 are decisions the reviewer found missing; for those the reviewer named the question and gave no answer.
 
@@ -139,26 +148,6 @@ Five findings are contract gaps, not defects, until their item here is decided: 
 
 **Reviewer's recommendation (not a decision):** (a). Publish the failed verdict in the state, `isValid: false` with the general error that `validate()` already returns, and keep the exception itself in `onError`. The state and the return value of one call should not disagree.
 
-### 6. A machine that stays busy after `reset()` (FINDING-35)
-
-After a `reset()`, `cancel()` or `restore()` superseded a navigation, the machine refuses every move as "busy" until the abandoned call's own code returns, while a binding shows no busy flag and `onError` hears nothing.
-
-- **(a) The reset frees the machine** (`isTransitioning` is released; the generation check already keeps the abandoned call from writing).
-- **(b) The machine stays busy and says so**: a flag stays on until the abandoned call has returned.
-
-**Encoded: neither; today's behaviour is asserted as it is**, without a marker, in `flight-check-in / session-timeout-during-lookup` (after the reset a `next` is `refused` with no banner and `loading.isNavigating: false`) and in the dedicated test of the scenario (`reason: "busy"`, `machine.isBusy === true`). With (a) that step fails on the day of the fix and becomes a plain `next` to the passenger step. With (b) every expectation `loading: { isNavigating: false }` right after a reset during a pending action changes: the probe `superseded-navigation`, `loan-application / reset-while-scoring`, the `reset-while-…` walkthroughs of `flight-check-in`, and the headless `isBusy: true` next to them stays.
-
-**Reviewer's recommendation (not a decision):** (a). Release the lock of the old generation at once, and let each operation own its own lock, so that an abandoned call that returns late cannot release, or keep, the lock of the session after it. With (a) the five steps and the dedicated test listed under FINDING-35 change on the day of the fix.
-
-### 7. A second `cancel()`, and a `reset()`, while a cancel is pending (FINDING-23)
-
-- A second `cancel()`: **(a) joins the first** (returns its promise), or **(b) is refused**.
-- A `reset()` during a pending cancel: today it resets at once, and whatever is typed afterwards is wiped when the cancel finishes. This follows the documented order ("awaits the handler, then resets") and **may be intended**.
-
-**Encoded: (a)** for the second cancel: `workspace-onboarding / cancel-twice` awaits both as "went through" and marks only the number of discard requests. With (b) that `await` needs `refused: true`. The `reset` case is asserted as it is in `reset-while-cancelling`; if a fix makes the cancel hold the busy lock, that walkthrough changes with it. `finish-while-cancelling` expects the Finish during a pending cancel to be `refused`; a fix that queues it instead needs another expectation.
-
-**Reviewer's recommendation (not a decision):** a repeated `cancel()` joins the first (a). An explicit `reset()` supersedes the pending clean-up of a cancel, so that nothing typed after the reset is wiped when the cancel finishes; that changes `reset-while-cancelling`, which asserts today's wipe. Finish is refused while a cancel owns the session, which is what `finish-while-cancelling` expects.
-
 ### 8. 100% on a finished wizard (FINDING-16, and FINDING-15)
 
 - **(a) Behaviour**: a completed wizard reports 100, as three texts promise.
@@ -195,23 +184,11 @@ After a `reset()`, `cancel()` or `restore()` superseded a navigation, the machin
 
 **Reviewer's recommendation (not a decision):** (a): `false` for a veto and for a supersession, and by way of an explicit outcome that the core returns to the wrapper (moved, vetoed, superseded, refused), not by comparing `currentStepId` before and after.
 
-### 13. A wizard that is destroyed while it submits (FINDING-34)
-
-**(a)** every await of a navigation, a submit and a validation treats "destroyed" like "superseded", or **(b)** a submit that has reached `definition.onComplete` is allowed to finish and is stopped only before it (after the validator, after `onSubmit`). The author leaves this open. **Encoded: (a)**, since the closing pass: five pins expect a destroyed machine to do nothing more (no `onComplete`, not completed, no move, no data), one of them through actions a React component kept. With (b) the pin for the race (`destroy()` while `submit()` validates) keeps its expectation, because (b) still stops after the validator; a submit that had already reached `onComplete` is not pinned by anything.
-
-**Reviewer's recommendation (not a decision):** destruction is terminal: for every call made after it, and for the continuations of calls that were in flight (after each await, as the lazy-load sites already do). Document that a request the wizard had already dispatched may still complete on the server: the wizard can stop itself, not the network.
-
 ### 14. Which failed loads clear a stored draft (FINDING-26)
 
 The suggested fix clears the record when `load()` throws a `WizardRestoreError` and for no other error. **Encoded: exactly that**: `job-application / corrupt-draft` expects the non-JSON record to be gone, and `server-draft / load-fails` expects a draft on a server to survive a failed GET. A fix that clears on every load error breaks the second.
 
 **Reviewer's recommendation (not a decision):** exactly that. Clear only bytes that are known to be corrupt; keep a draft through an offline, an authorization or any other transient failure of the load.
-
-### 15. A late error of a superseded operation (FINDING-22)
-
-**(a)** silent: the promise resolves, nobody is told, as for a superseded validator; or **(b)** reported, but against the session it belongs to. **Encoded: (a)** (`dropped: true`, `banner: null`). With (b) the four steps need a new expectation and a way to see the report.
-
-**Reviewer's recommendation (not a decision):** both, by audience. The current UI state hears nothing of a stale session (a), and diagnostics may still get the error, with the context it came from: the step, the data and the session of the operation that failed, not those of the session that replaced it.
 
 ### 16. When a wizard is ready (FINDING-4)
 
@@ -271,15 +248,59 @@ Whatever item 2 decides, there is a moment after the failure in which the user c
 
 **Encoded:** the result, not the mechanism: `onboarding-funnel / resumed-session` expects the report to be on the wizard's step after the reload and after the reset, with the persistence plugin registered first. No walkthrough has the other order. The acceptance tests a fix needs are four: each order, after a restore and after a reset. The reviewer named this decision as missing and gave no recommendation.
 
+## Decisions taken
+
+Moved here from "Decisions needed" when their fix was made, with the numbers they had there. Each keeps what was written before the decision; the first paragraph says what was decided and what it changed in the catalog.
+
+### 6. A machine that stays busy after `reset()` (FINDING-35)
+
+**Decided (2026-12-03, fixed in group 1).** (a): `reset()`, `cancel()` and `restore()` free the machine at once, and each operation owns its own lock, so the late end of obsolete work can neither release nor hold the lock of newer work. In the catalog the five steps listed under FINDING-35 assert `isBusy: false`, `flight-check-in / session-timeout-during-lookup` moves the new session to its next step while the old lookup is still open, and the dedicated test is rewritten ("resolves the abandoned goNext(), and the reset frees the machine at once", plus one for a lookup that never returns).
+
+After a `reset()`, `cancel()` or `restore()` superseded a navigation, the machine refuses every move as "busy" until the abandoned call's own code returns, while a binding shows no busy flag and `onError` hears nothing.
+
+- **(a) The reset frees the machine** (`isTransitioning` is released; the generation check already keeps the abandoned call from writing).
+- **(b) The machine stays busy and says so**: a flag stays on until the abandoned call has returned.
+
+**Encoded: neither; today's behaviour is asserted as it is**, without a marker, in `flight-check-in / session-timeout-during-lookup` (after the reset a `next` is `refused` with no banner and `loading.isNavigating: false`) and in the dedicated test of the scenario (`reason: "busy"`, `machine.isBusy === true`). With (a) that step fails on the day of the fix and becomes a plain `next` to the passenger step. With (b) every expectation `loading: { isNavigating: false }` right after a reset during a pending action changes: the probe `superseded-navigation`, `loan-application / reset-while-scoring`, the `reset-while-…` walkthroughs of `flight-check-in`, and the headless `isBusy: true` next to them stays.
+
+**Reviewer's recommendation (not a decision):** (a). Release the lock of the old generation at once, and let each operation own its own lock, so that an abandoned call that returns late cannot release, or keep, the lock of the session after it. With (a) the five steps and the dedicated test listed under FINDING-35 change on the day of the fix.
+
+### 7. A second `cancel()`, and a `reset()`, while a cancel is pending (FINDING-23)
+
+**Decided (2026-12-03, fixed in group 1).** A second `cancel()` joins the first (the same promise, the handlers run once); navigation and `submit()` are refused as busy while a cancel is pending; an explicit `reset()` (or a `restore()`) during a pending cancel supersedes the cancel's own reset. In the catalog `cancel-twice` and `finish-while-cancelling` lost their markers and assert more (`isBusy`, the events, a third cancel, two more refused moves); `reset-while-cancelling` is rewritten: what is typed after the reset stays, and a navigation of the new session that is in flight when the cancel's handler answers keeps its lock and its flag.
+
+- A second `cancel()`: **(a) joins the first** (returns its promise), or **(b) is refused**.
+- A `reset()` during a pending cancel: today it resets at once, and whatever is typed afterwards is wiped when the cancel finishes. This follows the documented order ("awaits the handler, then resets") and **may be intended**.
+
+**Encoded: (a)** for the second cancel: `workspace-onboarding / cancel-twice` awaits both as "went through" and marks only the number of discard requests. With (b) that `await` needs `refused: true`. The `reset` case is asserted as it is in `reset-while-cancelling`; if a fix makes the cancel hold the busy lock, that walkthrough changes with it. `finish-while-cancelling` expects the Finish during a pending cancel to be `refused`; a fix that queues it instead needs another expectation.
+
+**Reviewer's recommendation (not a decision):** a repeated `cancel()` joins the first (a). An explicit `reset()` supersedes the pending clean-up of a cancel, so that nothing typed after the reset is wiped when the cancel finishes; that changes `reset-while-cancelling`, which asserts today's wipe. Finish is refused while a cancel owns the session, which is what `finish-while-cancelling` expects.
+
+### 13. A wizard that is destroyed while it submits (FINDING-34)
+
+**Decided (2026-12-03, fixed in group 1).** Terminal, (a) for the operations in flight. For calls made afterwards, per method: the commands (`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit`, `cancel`) reject with the new `WizardDestroyedError`, without user code and without `onError`; the questions are answered "no" without running a validator (`validate()` resolves the result of a superseded validation, `validateAll()` a summary with `valid: false` and no steps, `canSubmit()` `false`); the synchronous methods (`updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus`, `clearHistory`) do nothing; `preloadStep()` resolves; reads keep answering. Why the validations do not reject: under React StrictMode an effect runs once more with the actions of the manager the probe destroyed, and an effect that calls `validateAll()` (the product-configurator showcase has one) would raise an unhandled rejection on every mount. Why `cancel()` does: `definition.onCancel` did not run, and a cancel in the cleanup of an effect, which worked in 1.x on the half-dead machine, would otherwise lose its server-side half without a sign. A submit that had reached `definition.onComplete` is not interrupted (the request is out), and its completion is not committed. The five pins are plain assertions; the line `expect(outcome).toBe("resolved")` became a rejection with `WizardDestroyedError`.
+
+**(a)** every await of a navigation, a submit and a validation treats "destroyed" like "superseded", or **(b)** a submit that has reached `definition.onComplete` is allowed to finish and is stopped only before it (after the validator, after `onSubmit`). The author leaves this open. **Encoded: (a)**, since the closing pass: five pins expect a destroyed machine to do nothing more (no `onComplete`, not completed, no move, no data), one of them through actions a React component kept. With (b) the pin for the race (`destroy()` while `submit()` validates) keeps its expectation, because (b) still stops after the validator; a submit that had already reached `onComplete` is not pinned by anything.
+
+**Reviewer's recommendation (not a decision):** destruction is terminal: for every call made after it, and for the continuations of calls that were in flight (after each await, as the lazy-load sites already do). Document that a request the wizard had already dispatched may still complete on the server: the wizard can stop itself, not the network.
+
+### 15. A late error of a superseded operation (FINDING-22)
+
+**Decided (2026-12-03, fixed in group 1).** (a): silent. Not delivered to `onError`, to plugin `onError` or to a banner, and the machine's promise resolves. The reviewer's second half (diagnostics with the context of the session that failed) was not taken: an application that wants the error reports it from the hook. The four steps keep `dropped: true` and `banner: null` and lost the markers of FINDING-22; see FINDING-3 for the marker they carry instead.
+
+**(a)** silent: the promise resolves, nobody is told, as for a superseded validator; or **(b)** reported, but against the session it belongs to. **Encoded: (a)** (`dropped: true`, `banner: null`). With (b) the four steps need a new expectation and a way to see the report.
+
+**Reviewer's recommendation (not a decision):** both, by audience. The current UI state hears nothing of a stale session (a), and diagnostics may still get the error, with the context it came from: the step, the data and the session of the operation that failed, not those of the session that replaced it.
+
 ## Proposed fix order
 
 The reviewer's order, grouped by root cause, so that one change to the core does not have to be made three times. It was checked against the code; where that check added something, the item says so in a note.
 
-1. **Destruction, cancellation and supersession around side effects**: 34, 23, 35, 22. One mechanism decides whether a continuation may still act: the generation counter, the `isTransitioning` lock and `isDestroyed`. Today `destroy()` does not bump the generation and is checked at the load sites only (34), `cancel()` takes no lock (23), `reset()` does not release the one it supersedes (35), and the error of an abandoned operation is reported into the session after it (22). Decisions 6, 7, 13 and 15 first.
+1. **Done (2026-12-03): destruction, cancellation and supersession around side effects**: 34, 23, 35, 22, and 24 with them (the note under group 5 said it follows from 23). One mechanism decides whether a continuation may still act: the generation counter, the `isTransitioning` lock and `isDestroyed`. Today `destroy()` does not bump the generation and is checked at the load sites only (34), `cancel()` takes no lock (23), `reset()` does not release the one it supersedes (35), and the error of an abandoned operation is reported into the session after it (22). Decisions 6, 7, 13 and 15 first.
 2. **Coherent validation and submission**: 8, 6, 7, 10, 25, then 9 after decision 5. All of them are in `runValidation()` and its callers. The fix tracks four things separately that one generation number stands for today: the operation, the step it was started on, the session, and a revision of the data. *Note:* 10 is the same shape in miniature, one field of the machine (`validateAlreadyReported`) written by every validation in flight; it should become part of the result of the call in this change, not a patch of its own.
 3. **Speculative promise handling**: 5. `resolveNextStepSync()` and `evaluateGuardSync()` drop the promise of a resolver or a guard they only wanted to peek at. *Note:* the two pins on bare machines are the only tests that can see the fix; no walkthrough changes, because the harness handles those promises itself.
 4. **Plugin ownership across teardown and remount**: 29, 31, 36. `PluginHost.destroyAll()` empties its list first and then awaits one `destroy()` after the other. *Note:* 36 belongs to this group by its cause (a teardown that overlaps the next start, which a binding cannot await) and not by its fix: calling every `destroy()` synchronously repairs 29 and leaves 36, because the persistence plugin's own flush is asynchronous even over a synchronous adapter (`plugin.flush()` writes a microtask later). 36 needs a change in `plugins/persistence.ts` as well. Decision 18 first.
-5. **Navigation outcome and availability**: 2, 3, 21, 17, 18, 24. The bindings need the outcome of a navigation from the core (decision 12), not the mere fact that a promise fulfilled; 21 and 17 are about what the core commits and refuses; 18 and 24 are the slices of `WizardStateManager`. *Note:* what the loading slice should show during a cancel (24) follows from whether a cancel owns the session, which is group 1 (23): fix 24 after 23, not before.
+5. **Navigation outcome and availability**: 2, 3, 21, 17, 18 (24 was fixed with group 1). The bindings need the outcome of a navigation from the core (decision 12), not the mere fact that a promise fulfilled; 21 and 17 are about what the core commits and refuses; 18 and 24 are the slices of `WizardStateManager`. *Note:* what the loading slice should show during a cancel (24) followed from whether a cancel owns the session, which was group 1 (23): it does, and 24 was fixed there. *Note for this group:* the machine has an internal outcome for every navigation and submit since group 1 (`OperationOutcome`: `"done"`, `"vetoed"`, `"superseded"`), returned by `runOperation()` and dropped by the public methods; decision 12 can surface it.
 6. **Persistence and observer semantics**: 26, 28, 30, then 27 after decision 9. Decisions 14, 19 and 21 first.
 7. **Status and progress derivation**: 15, 19, 16, then 32 after decision 11. One function recalculates the skipped statuses and one computes the progress; 15 and 19 are two callers that do not ask the guards again (completion, `clearHistory()`).
 8. **Examples, types and small validator behaviour**: 20 first (a documented quick start that cannot finish), then 11, 33, 1, 14, and 12, 13 and 4 once decisions 3, 17 and 16 have given them a contract.
@@ -300,13 +321,12 @@ Assertions that state today's behaviour **without** a marker or a pin, in walkth
 | 17 | Nothing unmarked in the catalog. | `checkout/index.tsx`, `appointment-booking/index.tsx`, `job-application/index.tsx`, `product-configurator/index.tsx`: each takes Back away on a completed wizard. |
 | 19 | `scenarios/tests/review-and-edit.test.ts`, "what clearHistory() leaves of the skipped step is put right by the next navigation" (`"pristine"`, all five steps enabled). | none |
 | 21 | Nothing unmarked in the catalog. Showcase test `showcase-appointment-booking.test.tsx` covers the example's own retry. | `appointment-booking/use-booking-navigation.ts` (the step that failed to enter is kept in a ref, a move that failed there is retried by hand), `appointment-booking/index.tsx`, `appointment-booking/navigation-bar.tsx` (no Next on a step that failed to load). |
-| 23 | `workspace-onboarding / reset-while-cancelling`: a `reset()` during a pending cancel resets at once, and what is typed afterwards is wiped when the cancel finishes. `finish-while-cancelling` expects `refused`, which a fix that queues the Finish does not give. | none |
 | 26 | `scenarios/tests/job-application.test.ts`, "fails again on every page load while the record stays (FINDING-26)". Showcase test "starts clean over a draft that cannot be read, and removes it". | `job-application/draft-tracker.ts`: the example removes the unreadable record itself. |
 | 27 | Showcase test "asks before it continues a draft after a reload" (`showcase-job-application.test.tsx`): "the restored step was validated behind the user's back". | `job-application/wizard.ts` and `job-application/index.tsx` (`ErrorsShown`): the errors of a restored step are hidden until the user has tried to leave it. |
 | 29 | `scenarios/tests/onboarding-funnel.test.ts`, "destroys the plugins of the first machine after the second one initialised them (FINDING-29)": the whole order of the calls. In the catalog itself, two scenarios register their persistence plugin last because of it (`paywall-step/plugins.ts`, `price-calculator/index.ts`); the README rule that says so goes with the fix. | none |
 | 32 | `product-configurator / trade-in-joins-the-review`: a step that has become disabled keeps the `"error"` mark of the review before, until the wizard navigates. | `product-configurator/index.tsx`: the review does not let `validateAll()` mark the steps; the stepper draws its marks from the summary. |
-| 34 | `scenarios/tests/nested-wizard.test.ts`: `expect(outcome).toBe("resolved")` after `submit()` on a destroyed machine (a fix that rejects changes that line), and the host's own guard `machine !== inner`, which every application needs today and none after the fix. | none |
-| 35 | Headless `isBusy: true` right after a reset or a cancel that superseded a pending action: `flight-check-in / session-timeout-during-lookup` (step 3, and the `next` after it that is `refused` with no banner and no request), `reset-while-storing-document` (step 6), `reset-while-issuing` (step 11), `cancel-outruns-seat-check` (step 7), `workspace-onboarding / reset-during-save` (step 3). `scenarios/tests/flight-check-in.test.ts`, "resolves the abandoned goNext() and keeps the machine busy until then": `isBusy` is `true`, the next `goNext()` rejects with reason `"busy"`. Under decision 6 (b) instead: every `loading: { isNavigating: false }` right after such a reset. | none |
+
+Rewritten with their fix, and no longer in this index: 23, 34 and 35 (group 1). The steps and tests they listed state the fixed behaviour now; which ones they were is in the entries.
 
 ### Documented or undocumented behaviour that is no finding
 
@@ -536,7 +556,7 @@ It does not assert the silent refusal that follows the reset: that is FINDING-35
 | `onSubmit` | `flight-check-in / reset-while-holding-seat` | `flight-check-in / cancel-while-holding-seat` |
 | an async resolver | `loan-application / reset-while-scoring` | |
 | a plugin's async `beforeTransition` | `paywall-step / reset-during-licence-check` | |
-| `onLeave` | `flight-check-in / reset-while-storing-document`, `workspace-onboarding / reset-during-save` | |
+| `onLeave` | `flight-check-in / reset-while-storing-document`, `expired-session-hooks` (since the fix of FINDING-22, like the three below), `workspace-onboarding / reset-during-save` | |
 | the load of a lazy target | `fifty-steps / reset-while-loading` | |
 | the target's `onEnter` | `flight-check-in / reset-while-loading-seats` | `appointment-booking / cancel-while-reserving` |
 | `onComplete` inside `submit()` / `goNext()` | `flight-check-in / reset-while-issuing`, `payment-confirmation / reset-while-paying`, `eligibility-screener / reset-while-the-decision-is-saved` | `workspace-onboarding / cancel-during-create` |
@@ -544,6 +564,14 @@ It does not assert the silent refusal that follows the reset: that is FINDING-35
 What the session after the reset is not told, in every one of them: no validation error, no "error" status, no banner (unless the abandoned hook rejects, which is FINDING-22), and no `onStepLeave` / `onSubmit` / `onStepEnter` / `onComplete` event of the abandoned navigation.
 
 **The request of the abandoned operation still goes out.** `reset()` and `cancel()` drop the wizard's interest in a request, not the request: the airline stores a travel document, holds a seat and issues a boarding pass for sessions that are over, and in `payment-confirmation / reset-while-paying` the capture goes through after the reset, so the wizard that paid is an empty form whose `submit()` said `true`. See "Requests that outlive the operation that sent them" under Observations.
+
+**Revised (2026-12-03, with the fix of group 1).** Four more steps carry the marker, in a twentieth walkthrough: the four `await` steps of `flight-check-in / expired-session-hooks` (a reset during `onLeave`, the target's `onEnter`, `onSubmit` and `onComplete`, each followed by the late failure of the request). Until FINDING-22 was fixed the machine rejected there, and a binding resolves `false` for a rejection, which hid this finding on those steps. The machine resolves now, and the binding reports `true`: `observed: { result: "ok" }`, for the `dom` environment, as on the other nineteen. Nothing was changed in the marker of any other step.
+
+The same fix made it show in one more place, which is pinned: `examples/react-examples/tests/scenario-runner.test.tsx`, "FINDING-3: a Back that a Reset supersedes in the same task is logged as a move that was made" (expected `["1:previous:refused", "2:reset:ok"]`, observed `["1:previous:ok", "2:reset:ok"]`). Back on the first step followed by Reset in one task used to end with "No previous step available", reported into the session after the reset (FINDING-22); the Back is superseded without a word now, and the binding takes the call that resolved for a move that was made.
+
+The reproduction above has to be read differently since then: its second line prints `false false` (the reset frees the machine), and its third line, the `goNext()` of the new session, is no longer refused as busy: it starts a validation of its own, which the script never answers, so the script stops there. Without that line it prints `false false`, `true`, `a false`, `[]`, and the `true` is this finding (run on 2026-12-03 against the packages built with the fix of group 1).
+
+For the fix of this finding: the machine knows the outcome since group 1. `runOperation()` returns `"done"`, `"vetoed"` or `"superseded"` for every navigation and submit, and the public methods drop it.
 
 **Suggested fix.** The same as for finding 2, in the same place (`settled()` in `packages/state/src/actions.ts`): let the machine tell its caller whether a navigation was committed, and resolve `false` when it was vetoed or superseded. See decision 12.
 
@@ -2471,6 +2499,8 @@ A rollback (decision 2 (a)) puts back `currentStepId`, the history and the statu
 
 ## FINDING-22: a superseded operation reports the error of the request it abandoned
 
+**Status: fixed** (2026-12-03, group 1, decision 15). A superseded operation reports nothing and its promise resolves, whatever its request does afterwards. `runOperation()` in `packages/core/src/machine/wizard-machine.ts` (which replaces `withTransition()` and the hand-written lock of `submit()`) swallows an error of an operation whose session is over; so do the `catch` of the first step's entry and `runCancel()`. A refusal the operation was about to raise ("No previous step available" after a reset in the same task) is dropped the same way, a throwing guard found by the guard refresh is not reported once the session ended during `afterTransition`, and a plugin's `beforeTransition` / `afterTransition` of a superseded navigation is neither continued with the next plugin nor reported (`PluginHost.dispatchBeforeTransition` / `dispatchAfterTransition` take an `isSuperseded` callback). Tests: `packages/core/tests/superseded-operations.test.ts`, "a superseded operation whose request fails late": every awaited part of `goNext()`, `submit()`, `goTo()` and `goPrevious()`, superseded by `reset()`, `cancel()`, `restore()` and `destroy()`. In the catalog the two markers per step of `flight-check-in / expired-session-hooks` are gone, the steps assert the events, `isBusy` and the loading flags as well, and they carry the marker of FINDING-3 (see there). What is left of this family is FINDING-37: plugin hooks nobody awaits.
+
 **Reported as:** FINDING-E1 (author E, `flight-check-in`).
 
 **What I did.** A session times out while a request of the wizard is on its way: `goNext()` (or `submit()`) is waiting for a hook, the application calls `reset()`, and the server then rejects the request because its session is over (a 401). Tried for the request in a validator, in `onSubmit`, `onLeave`, the target step's `onEnter` and `onComplete`.
@@ -2576,6 +2606,8 @@ Before a step could carry several markers this was two walkthroughs that differe
 ---
 
 ## FINDING-23: `cancel()` takes no lock
+
+**Status: fixed** (2026-12-03, group 1, decision 7). `cancel()` is an operation that owns the wizard: it supersedes what is in flight, takes the lock, and holds it until it has reset. Navigation and `submit()` are refused as busy meanwhile (message "The wizard is being cancelled", reason `"busy"`, not reported, like every busy refusal). A second `cancel()` returns the promise of the first. A `reset()`, a `restore()` or a `destroy()` during a pending cancel supersedes it: the handler that has not started is not called, the cancel does not reset, a late failure of its handler is not reported, and its promise resolves. Point 3 of this entry was decided as a defect, not as the documented order. Tests: `packages/core/tests/cancel-lock.test.ts`. In the catalog: `finish-while-cancelling` and `cancel-twice` lost their markers and assert more; `reset-while-cancelling` is rewritten ("A reset calls off a cancel that is under way"); `cancel-discards-draft`, `flight-check-in / cancel-during-seat-check` and `cancel-outruns-seat-check` assert the lock of the cancel.
 
 **Reported as:** FINDING-E2 (author E, `workspace-onboarding`). Point 3 follows the documented order and may be intended; the author says so.
 
@@ -2689,6 +2721,8 @@ reset, typed, then the cancel finished: name = ""
 ---
 
 ## FINDING-24: `isNavigating` turns off while `cancel()` is still waiting
+
+**Status: fixed** (2026-12-03, group 1, with FINDING-23). `WizardStateManager.runCancel()` holds a counted reference on `isNavigating` for as long as the machine's `cancel()` is pending, recognises a second call that joined the pending cancel (the machine hands back the same promise) and changes no flag for it, and leaves the flags alone when a reset or a restore superseded the cancel meanwhile (it used to force every flag off when its handler answered, also the flag of a navigation the new session had started). Tests: `packages/state/tests/cancel-loading.test.ts`. In the catalog the marker of `workspace-onboarding / busy-while-cancelling` is gone and the walkthrough asserts more (the refused Next is not validated, a `validate` during the cancel leaves the flag on); `reset-while-cancelling` covers the superseded cancel in every runner. The vanilla reference runner got the same two rules in its own code.
 
 **Reported as:** FINDING-E3 (author E, `workspace-onboarding`).
 
@@ -3603,6 +3637,8 @@ Output (the file was `tests/url-synced-context.dev.test.ts`, deleted afterwards)
 
 ## FINDING-34: `destroy()` does not stop a wizard: not one that is validating or submitting, and not one that is called afterwards
 
+**Status: fixed** (2026-12-03, group 1, decision 13). `destroy()` ends the session (it bumps the generation and drops the lock) before it tears the plugins down, so every continuation of an operation in flight finds itself superseded and stops: no further hook, no `onComplete`, no event, and its promise resolves. Calls made afterwards are refused at the door: `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit` and `cancel` reject with the new `WizardDestroyedError` (not reported to `onError`); `validate()` and `validateAll()` run no validator and answer "not valid"; `updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus` and `clearHistory` do nothing; `canSubmit()` resolves `false`, `preloadStep()` resolves without loading; reads keep answering. Through a binding, navigation and `submit` of a retained action resolve `false`, and `cancel` rejects (also a `cancel()` in the cleanup of an effect, which runs after the wizard was destroyed: the migration guide says where to call it instead). Tests: `packages/core/tests/destroy-terminal.test.ts` (every method, every awaited part of an operation in flight, the analytics reproduction of this entry), `packages/state/tests/destroyed-actions.test.ts`, and `tests/destroyed.test.*` in `packages/react` (hook and provider, plain and StrictMode), `packages/vue` (composable and provider), `packages/svelte` (stores and runes, through a component that is unmounted) and `packages/solid` (a disposed owner): Vue, Svelte and Solid are tried now. In the catalog the five pins are plain assertions, the host of `examples/scenarios/tests/nested-wizard.test.ts` lost its `machine !== inner` guard, and `examples/scenarios/tests/paywall-step.test.ts`, "asks and tells no plugin anything after destroy()", which walked a destroyed machine past the paywall, asserts the refusal.
+
 **Reported as:** FINDING-H6 (author H, `nested-wizard`). The author marks one part as open to debate: whether a submit whose request is already on its way should still complete.
 
 **Found in:** scenario 24 (`nested-wizard`), the dedicated tests. `examples/scenarios/tests/nested-wizard.test.ts` ("a destroyed inner machine still finishes what it was doing: the host must ignore it") and `examples/react-examples/tests/nested-wizard.test.tsx` ("an inner wizard that is unmounted while it submits still writes its traveller") pin down what happens today.
@@ -3801,6 +3837,8 @@ One plain assertion states today's result of the call itself, `expect(outcome).t
 
 ## FINDING-35: a reset does not release the lock of the navigation it superseded
 
+**Status: fixed** (2026-12-03, group 1, decision 6 (a)). The lock is no longer a flag but a reference to the operation that holds it (`activeOperation`), and the session is the generation that operation started in. `reset()`, `cancel()`, `restore()` and `destroy()` end the session and drop the lock in one place (`supersedeOperations()`); an operation releases the lock only while it still holds it, so the `finally` of abandoned work that returns late cannot release the lock of an operation of the new session. Tests: `packages/core/tests/superseded-operations.test.ts`, "an operation superseded while user code is pending": every awaited part of `goNext()`, `submit()`, `goTo()` and `goPrevious()` × `reset()`, `cancel()`, `restore()`, a request that never returns, and the late end of old work against a newer lock. In the catalog the five steps assert `isBusy: false`, the `next` after the reset of `flight-check-in / session-timeout-during-lookup` goes through (to the passenger step, while the old lookup is open), `cancel-outruns-seat-check` moves the new session before the old seat check answers, and the dedicated test is rewritten.
+
 **Split from FINDING-3** in the closing pass, where it was "the second effect". Found in stage 1.3 by the reviewer of the pilot; shown at length by author E in `flight-check-in`. Kind: defect of the core. Which of two fixes is taken is decision 6.
 
 **What I did.** Started `goNext()` on a step whose validator waits for a service, and called `reset()` while it waited (a session timeout). Then tried to use the new session.
@@ -3896,6 +3934,97 @@ Two additions, run with it. The write lands exactly one microtask after `destroy
 - `examples/react-examples/tests/job-application-remount.test.tsx`, plain and StrictMode: "FINDING-36: the wizard that replaces another in the same task starts without its pending draft" (expected the name, observed `""`), next to a plain test of the same replacement with a task in between.
 
 **Verified.** The script run on 2026-12-02 against the built packages: the output above is what it printed, and it is the output the finder reported. Both pins hold on every run.
+
+---
+
+## FINDING-37: a plugin hook nobody awaits reports its late failure against a later session, and after `destroy()`
+
+**Found in:** the fix of group 1 (2026-12-03), while checking what is left of FINDING-22. Kind: defect of the core. Not fixed there: what a late failure of each of these hooks should become is a question about plugins, not about operations, and belongs with groups 4 and 6 of the fix order.
+
+**What I did.** Registered a plugin whose `onInit`, `onDataChange` and `onReset` each send a request and do not wait for the answer (they return its promise, which the machine does not await). Reset the wizard and went on in the new session, or destroyed the wizard, and let the three requests fail afterwards.
+
+**What happened.** After a reset: each failure was delivered to `onError` and to the plugins' `onError`, with the step and the data of the session that was current when the request failed, not of the one that sent it. After `destroy()`: each failure was delivered to `events.onError` of the destroyed wizard (the plugins, being gone, heard nothing).
+
+**What I expected.** At least the right context, or silence. Decision 15 made a superseded *operation* silent, and decision 13 says a destroyed wizard fires no events. These hooks are not part of an operation (the machine starts them and does not wait), so neither decision covers them as written, and they may not want the same answer: a failed `onInit` says something about the plugin, not about a session. `ErrorContext` is built when the error is reported (`handleError()` reads `this.state`), which is why the step and the data are those of the later session. A plugin's `destroy()` that fails must keep reaching `onError` (FINDING-31 is about who else should hear of it).
+
+**Reproduction.** Against the built packages, from `packages/state`, with `node --input-type=module`:
+
+```js
+import { createWizard, WizardMachine } from "@wizardkit/core";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function run(label, end) {
+	// The first call of each hook waits for the test; later calls answer at once.
+	const fail = {};
+	const firstCall = (name) =>
+		name in fail ? undefined : new Promise((_resolve, reject) => (fail[name] = reject));
+	const definition = createWizard("late-plugin-error")
+		.step("a", (step) => step.next("b"))
+		.step("b", (step) => step)
+		.build();
+	const errors = [];
+	const contexts = [];
+	const machine = new WizardMachine(
+		definition,
+		{},
+		{ name: "" },
+		{ onError: (error) => errors.push(error.message) },
+		[
+			{
+				// A plugin that reports to a server and does not wait for the answer.
+				name: "sync",
+				onInit: () => firstCall("onInit"),
+				onDataChange: () => firstCall("onDataChange"),
+				onReset: () => firstCall("onReset"),
+			},
+			{
+				name: "witness",
+				onError: (error, ctx) =>
+					void contexts.push(`${error.message}: ${ctx.phase} on "${ctx.stepId}" with ${JSON.stringify(ctx.data)}`),
+			},
+		],
+	);
+	await tick();
+	machine.updateField("name", "old session");
+	machine.reset(); // the plugin's onReset request goes out
+	machine.updateField("name", "second session");
+	await machine.goNext();
+
+	await end(machine);
+	await tick();
+	for (const name of ["onInit", "onDataChange", "onReset"]) {
+		fail[name](new Error(`401 from ${name}`));
+	}
+	await tick();
+	console.log(label, { isDestroyed: machine.isDestroyed }, errors, contexts);
+}
+
+await run("after a reset:", (machine) => {
+	machine.reset();
+	machine.updateField("name", "third session");
+});
+await run("after destroy():", (machine) => machine.destroy());
+```
+
+```
+after a reset: { isDestroyed: false } [ '401 from onInit', '401 from onDataChange', '401 from onReset' ] [
+  '401 from onInit: lifecycle on "a" with {"name":"third session"}',
+  '401 from onDataChange: data on "a" with {"name":"third session"}',
+  '401 from onReset: lifecycle on "a" with {"name":"third session"}'
+]
+after destroy(): { isDestroyed: true } [ '401 from onInit', '401 from onDataChange', '401 from onReset' ] []
+```
+
+The `onDataChange` that failed was the one for `"old session"`, two sessions earlier; the wizard had left step `b` for `a` by the time it was reported "on `a`".
+
+**Affected.** `WizardMachine` and every binding (the binding's `onError` is called after the component has unmounted). `onComplete` of a plugin is dispatched the same way and was not tried. The two hooks an operation awaits, `beforeTransition` and `afterTransition`, are silent once their operation is superseded (fixed in group 1).
+
+**Suggested fix.** Decide per hook. For `onDataChange`, `onReset` and `onComplete`: capture the session (the machine's generation) when the hook is dispatched, and drop a failure that arrives in another one, as for an operation. For `onInit`: probably report it whatever the session, but not on a destroyed wizard. Either way build the `ErrorContext` from what the hook was called with, not from the state at the time of the report.
+
+**Pinned by.** Nothing: recorded with its reproduction for the group that takes it.
+
+**Verified.** Run on 2026-12-03 against the packages built with the fix of group 1: the output above is what it printed.
 
 ---
 
@@ -4167,6 +4296,8 @@ Scenario 22 mirrors the step into the address bar from each step's `onEnter`, wh
 The same holds for a page that is reloaded (author F). A reload while a `save()` is in flight shows the draft from before that save, and the request still arrives, so the server is ahead of the page (`server-draft / reload-during-a-pending-save`); `destroy()` waits for a write that is still queued but returns at once when the only write is already in flight, and React and Vue do not wait for it at all. A reload while `onComplete` is running: the request arrives, nobody tells the new page, the draft is not cleared because the completion was never committed, and the restored wizard stands on the last step, where the user sends the application a second time (`job-application / reload-during-submit` ends with two submissions). Making the request idempotent is the application's job; the persistence recipe does not mention it.
 
 A signal per operation, aborted when the operation is superseded, would let a hook cancel its own request. See also FINDING-3, FINDING-22, FINDING-34 and FINDING-35.
+
+*Since group 1 of the fixes* the wizard's side of this is closed: a superseded or destroyed operation stops at its next step, blocks nobody and reports nothing. The request's side is as described here, and is documented as such ("the wizard stops itself, not the network"). The machine has an object per operation now (`Operation` in `wizard-machine.ts`), which is where a signal per operation would live.
 
 #### An aborted signal refuses everything, silently, and for good
 

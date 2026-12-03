@@ -218,7 +218,9 @@ A failed lazy-step load is reported once (with a `WizardStepLoadError` whose mes
 
 ### Re-entrancy / Busy Guard
 
-While any navigation (`goNext`, `goPrevious`, `goTo`) is in progress, the machine holds a busy lock. Attempting to call another navigation method from inside a plugin hook (e.g., calling `goNext()` inside `afterTransition`) throws a `WizardNavigationError` with `reason: "busy"`. Design plugins to be pure observers rather than initiators of navigation.
+While any navigation (`goNext`, `goPrevious`, `goTo`), a `submit()` or a `cancel()` is in progress, the machine holds a busy lock. Attempting to call another navigation method from inside a plugin hook (e.g., calling `goNext()` inside `afterTransition`) throws a `WizardNavigationError` with `reason: "busy"`. Design plugins to be pure observers rather than initiators of navigation.
+
+`reset()`, `restore()` and `destroy()` release the lock at once: the operation that held it is superseded and stops at its next step. A hook of that operation that is still awaited (`beforeTransition`, `afterTransition`) is not interrupted, but nothing follows it, and an error it throws late is not reported. After `destroy()` no hook of the plugin is called again, and the facade's `restore()` does nothing.
 
 ### `onInit` Fire-and-Forget
 

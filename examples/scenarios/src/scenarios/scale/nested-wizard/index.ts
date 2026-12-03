@@ -37,6 +37,7 @@ export const nestedWizard = defineScenario<
 		"WizardMachine.cancel",
 		"WizardMachine.updateData",
 		"WizardContext",
+		"WizardDestroyedError",
 		"createPersistencePlugin",
 		"reset with data",
 		"two machines",
@@ -55,11 +56,12 @@ export const nestedWizard = defineScenario<
 		{
 			features: [
 				"WizardMachine.updateData",
+				"WizardDestroyedError",
 				"createPersistencePlugin",
 				"two machines",
 			],
 			file: "scenarios/tests/nested-wizard.test.ts",
-			why: "The generic runner renders one wizard. The inner wizard, its result in the outer data, Back, reset and cancel across the two machines and the persistence of both need two machines side by side. Headless.",
+			why: "The generic runner renders one wizard. The inner wizard, its result in the outer data, Back, reset and cancel across the two machines and the persistence of both need two machines side by side. So does a wizard that is destroyed: an inner machine that was taken down while it submitted completes nothing, and one that is called afterwards refuses. Headless.",
 		},
 		{
 			features: ["WizardMachine.updateData", "two machines"],

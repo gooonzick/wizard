@@ -103,10 +103,21 @@ export class PluginHost<TData> {
 	/**
 	 * Sequentially awaits each beforeTransition. Returns `false` as soon as a
 	 * plugin vetoes (stops dispatching further). A THROW propagates to the caller
-	 * (navigateToStep rethrows it; withTransition's catch reports it once).
+	 * (navigateToStep rethrows it; runOperation's catch reports it once).
+	 *
+	 * `isSuperseded` says that the operation this dispatch belongs to is over
+	 * (a reset / cancel / restore started a new session while a plugin was
+	 * awaited): no further plugin is asked. The caller checks the same thing
+	 * and ignores the result.
 	 */
-	async dispatchBeforeTransition(e: TransitionEvent<TData>): Promise<boolean> {
+	async dispatchBeforeTransition(
+		e: TransitionEvent<TData>,
+		isSuperseded?: () => boolean,
+	): Promise<boolean> {
 		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				return true;
+			}
 			if (!plugin.beforeTransition || !this.isLive(plugin)) {
 				continue;
 			}
@@ -118,13 +129,32 @@ export class PluginHost<TData> {
 		return true;
 	}
 
-	/** Isolated: each throw is reported; remaining plugins still run. */
-	async dispatchAfterTransition(e: TransitionEvent<TData>): Promise<void> {
+	/**
+	 * Isolated: each throw is reported; remaining plugins still run.
+	 *
+	 * Once `isSuperseded` says that the operation this dispatch belongs to is
+	 * over, no further plugin is told, and a throw of the plugin that was
+	 * being awaited is not reported: the error would be delivered against the
+	 * state of the session after it.
+	 */
+	async dispatchAfterTransition(
+		e: TransitionEvent<TData>,
+		isSuperseded?: () => boolean,
+	): Promise<void> {
 		for (const plugin of [...this.plugins]) {
+			if (isSuperseded?.()) {
+				return;
+			}
 			if (!this.isLive(plugin)) {
 				continue;
 			}
-			await this.runIsolated(() => plugin.afterTransition?.(e));
+			try {
+				await plugin.afterTransition?.(e);
+			} catch (err) {
+				if (!isSuperseded?.()) {
+					this.reportError(err);
+				}
+			}
 		}
 	}
 

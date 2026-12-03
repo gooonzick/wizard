@@ -17,7 +17,7 @@ A group booking whose travellers step hosts a second wizard, one run per travell
 
 ## Features
 
-`createWizard`, `WizardBuilder.onComplete`, `StepBuilder.enabled`, `StepBuilder.required`, `requiredFields`, `createValidator`, `combineValidators`, `WizardMachine.validateAll`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `GoToOptions.skipValidation`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardMachine.updateData`, `WizardContext`, `createPersistencePlugin`, `reset with data`, `two machines`.
+`createWizard`, `WizardBuilder.onComplete`, `StepBuilder.enabled`, `StepBuilder.required`, `requiredFields`, `createValidator`, `combineValidators`, `WizardMachine.validateAll`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `GoToOptions.skipValidation`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardMachine.updateData`, `WizardContext`, `WizardDestroyedError`, `createPersistencePlugin`, `reset with data`, `two machines`.
 
 The [feature index](/examples/#find-an-example-by-feature) lists the other scenarios that show each of them.
 
@@ -55,7 +55,7 @@ pnpm exec vitest --run tests/walkthroughs.test.ts -t "nested-wizard /"
 
 Some features need more than a walkthrough can express. They have test files of their own:
 
-- [`examples/scenarios/tests/nested-wizard.test.ts`](https://github.com/gooonzick/wizardkit/blob/main/examples/scenarios/tests/nested-wizard.test.ts): `WizardMachine.updateData`, `createPersistencePlugin`, `two machines`
+- [`examples/scenarios/tests/nested-wizard.test.ts`](https://github.com/gooonzick/wizardkit/blob/main/examples/scenarios/tests/nested-wizard.test.ts): `WizardMachine.updateData`, `WizardDestroyedError`, `createPersistencePlugin`, `two machines`
 - [`examples/react-examples/tests/nested-wizard.test.tsx`](https://github.com/gooonzick/wizardkit/blob/main/examples/react-examples/tests/nested-wizard.test.tsx): `WizardMachine.updateData`, `two machines`
 
 ## Definition

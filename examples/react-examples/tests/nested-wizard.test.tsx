@@ -21,7 +21,6 @@ import {
 	type TripData,
 } from "@wizardkit/example-scenarios/scenarios/scale/nested-wizard/types";
 import {
-	expectKnownMismatch,
 	expectQuietConsole,
 	watchConsole,
 } from "@wizardkit/example-scenarios/testing";
@@ -427,12 +426,10 @@ describe.each(modes)("nested-wizard with two useWizard hooks ($mode)", ({
 		expect(outerStep()).toBe("travellers");
 	});
 
-	// FINDING-34. destroy() does not stop a wizard that is in the middle of a
-	// submit: the unmounted inner wizard validates, completes and calls
-	// onComplete. As it is today the traveller lands in a booking whose user
-	// has left the step, and an application has to keep a "still mounted"
-	// flag itself.
-	it("FINDING-34: an inner wizard that is unmounted while it submits still writes its traveller", async () => {
+	// destroy() is terminal: an inner wizard that is unmounted in the middle
+	// of a submit stops where it was waiting. It neither completes nor calls
+	// onComplete, so an application needs no "still mounted" flag of its own.
+	it("an inner wizard that is unmounted while it submits writes no traveller", async () => {
 		slowMeal = { answer: () => {} };
 		const slow = slowMeal;
 		mount(<BookingWizard />);
@@ -445,6 +442,7 @@ describe.each(modes)("nested-wizard with two useWizard hooks ($mode)", ({
 			submitting = inner().actions.submit();
 		});
 		await waitFor(() => expect(inner().loading.isSubmitting).toBe(true));
+		const kept = inner().actions;
 
 		// The user presses Back in the outer wizard meanwhile.
 		await act(async () => {
@@ -460,17 +458,16 @@ describe.each(modes)("nested-wizard with two useWizard hooks ($mode)", ({
 
 		// The user is on the trip step and added nobody.
 		expect(outerStep()).toBe("trip");
-		expectKnownMismatch(
-			"FINDING-34: destroy() does not stop a wizard that is validating or submitting",
-			{ expected: [], observed: [ada], actual: travellersOnPage() },
-		);
+		expect(travellersOnPage()).toEqual([]);
+		expect(kept.serialize().isCompleted).toBe(false);
 	});
 
-	// FINDING-34 without a race: an application that kept the actions of a
+	// The same without a race: an application that kept the actions of a
 	// wizard (in a ref, a closure, a toast with a button) calls one of them
 	// after the wizard was unmounted. The binding documents `true` for "the
-	// wizard completed" and `false` for everything else.
-	it("FINDING-34: submit() of an unmounted wizard, called through actions that were kept, completes it", async () => {
+	// wizard completed" and `false` for everything else, and a wizard that is
+	// gone completes nothing.
+	it("submit() of an unmounted wizard, called through actions that were kept, resolves false and submits nothing", async () => {
 		mount(<BookingWizard />);
 		await toTravellers();
 		await identify(ada);
@@ -490,16 +487,18 @@ describe.each(modes)("nested-wizard with two useWizard hooks ($mode)", ({
 		let result: boolean | undefined;
 		await act(async () => {
 			result = await kept.submit();
+			// Nor does it take data, or start over.
+			kept.updateField("firstName", "Grace");
+			kept.reset();
 		});
 
+		expect(result).toBe(false);
 		expect(outerStep()).toBe("trip");
-		expectKnownMismatch(
-			"FINDING-34: destroy() does not stop a wizard: a destroyed machine still submits",
-			{
-				expected: { result: false, travellers: [] },
-				observed: { result: true, travellers: [ada] },
-				actual: { result, travellers: travellersOnPage() },
-			},
-		);
+		expect(travellersOnPage()).toEqual([]);
+		expect(kept.serialize()).toMatchObject({
+			currentStepId: "meal",
+			isCompleted: false,
+			data: { firstName: ada.firstName, meal: ada.meal },
+		});
 	});
 });

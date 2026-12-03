@@ -45,35 +45,6 @@ const supersededReportedAsMoved: KnownIssue = {
 	observed: { result: "ok" },
 };
 
-// FINDING-23. cancel() takes no lock. While the cancel handler runs, the
-// wizard still navigates and can even complete, and a second cancel() calls
-// the handler again.
-const completesWhileCancelling: KnownIssue = {
-	finding:
-		"FINDING-23: cancel() takes no lock, so the wizard completes while it is being cancelled",
-	observed: {
-		result: "ok",
-		completed: true,
-		"fixture.created": ["Acme Robotics"],
-	},
-};
-const cancelHandlerCalledTwice: KnownIssue = {
-	finding:
-		"FINDING-23: cancel() takes no lock, so a second cancel() calls the cancel handler again",
-	observed: { "fixture.discardRequests": 2 },
-};
-
-// FINDING-24. A binding holds `isNavigating` during cancel() without a
-// reference: a navigation that settles meanwhile turns the flag off. The bug
-// is in `WizardStateManager`, so the marker names the bindings: the vanilla
-// reference runner keeps its own flags and must pass the step.
-const flagDroppedWhileCancelling: KnownIssue = {
-	finding:
-		"FINDING-24: isNavigating turns off while cancel() is still waiting for its handler",
-	runners: ["bindings"],
-	observed: { "loading.isNavigating": false },
-};
-
 // FINDING-17. goNext(), goTo() and submit() refuse to move a completed
 // wizard; goPrevious() moves it.
 const completedWizardGoesBack: KnownIssue = {
@@ -339,9 +310,10 @@ const cancelDiscardsDraft: OnboardingWalkthrough = {
 				busy: ["leaving", "onCancel"],
 				fixture: { discardRequests: 1, draftName: "Acme Robotics" },
 				events: [],
-				// cancel() is not a navigation for the machine…
-				isBusy: false,
-				// …and is one for a binding.
+				// cancel() owns the wizard while its handler runs: the machine is
+				// busy…
+				isBusy: true,
+				// …and a binding shows it.
 				loading: { isNavigating: true, isSubmitting: false },
 			},
 		},
@@ -362,6 +334,7 @@ const cancelDiscardsDraft: OnboardingWalkthrough = {
 				fixture: { draftName: null, discardRequests: 1, created: [] },
 				// The handler of the definition, then the event, then the reset.
 				events: ["cancel", "reset", "enter:workspace"],
+				isBusy: false,
 				loading: { isNavigating: false },
 				navigation: { canGoPrevious: false, isFirstStep: true },
 			},
@@ -720,10 +693,10 @@ const resetDuringSave: OnboardingWalkthrough = {
 				step: "workspace",
 				data: initialOnboardingData,
 				banner: null,
-				// The save is still on its way. The machine stays busy until it
-				// returns; the binding's flag was forced off.
+				// The save is still on its way. The wizard does not wait for it:
+				// the reset has freed the machine, and a binding shows no flag.
 				busy: ["moving", "onLeave:workspace"],
-				isBusy: true,
+				isBusy: false,
 				loading: { isNavigating: false },
 				events: ["reset", "enter:workspace"],
 			},
@@ -838,20 +811,53 @@ const finishWhileCancelling: OnboardingWalkthrough = {
 				step: "finish",
 				busy: ["leaving", "onCancel"],
 				fixture: { discardRequests: 1, created: [] },
+				isBusy: true,
+				loading: { isNavigating: true },
 			},
 		},
 		{
 			// The user has cancelled; the server is discarding the draft. A
-			// wizard in that state must not create the workspace.
+			// wizard in that state must not create the workspace: the cancel
+			// owns it, and Finish is refused as busy. Like every busy refusal it
+			// validates nothing and reports nothing.
 			do: "next",
 			refused: true,
 			expect: {
 				step: "finish",
 				completed: false,
+				banner: null,
+				errors: [],
+				statuses: { finish: "active" },
 				busy: ["leaving", "onCancel"],
-				fixture: { created: [] },
+				fixture: { created: [], discardRequests: 1 },
+				events: [],
+				isBusy: true,
+				loading: { isNavigating: true, isSubmitting: false },
 			},
-			knownIssue: completesWhileCancelling,
+		},
+		{
+			// So is every other move.
+			do: "previous",
+			refused: true,
+			expect: {
+				step: "finish",
+				banner: null,
+				busy: ["leaving", "onCancel"],
+				events: [],
+				loading: { isNavigating: true },
+			},
+		},
+		{
+			do: "goTo",
+			step: "team",
+			refused: true,
+			expect: {
+				step: "finish",
+				banner: null,
+				busy: ["leaving", "onCancel"],
+				events: [],
+				loading: { isNavigating: true },
+			},
 		},
 		{ do: "release", gate: "discard" },
 		{
@@ -863,9 +869,14 @@ const finishWhileCancelling: OnboardingWalkthrough = {
 				progress: 0,
 				data: demoOnboardingData,
 				statuses: untouched,
-				fixture: { discardRequests: 1 },
+				fixture: { discardRequests: 1, created: [] },
+				events: ["cancel", "reset", "enter:workspace"],
+				isBusy: false,
+				loading: { isNavigating: false },
 			},
 		},
+		// The cancel is over: the wizard moves again.
+		{ do: "next", expect: { step: "team" } },
 	],
 };
 
@@ -883,23 +894,38 @@ const cancelTwice: OnboardingWalkthrough = {
 				step: "team",
 				busy: ["first", "onCancel"],
 				fixture: { discardRequests: 1 },
+				isBusy: true,
+				loading: { isNavigating: true },
 			},
 		},
 		{
+			// The second click joins the cancel that is under way: one request
+			// to the server, one handler running.
 			do: "cancel",
 			pending: "second",
 			expect: {
 				step: "team",
 				busy: ["first", "second", "onCancel"],
 				fixture: { discardRequests: 1 },
+				events: [],
+				isBusy: true,
+				loading: { isNavigating: true },
 			},
-			knownIssue: cancelHandlerCalledTwice,
 		},
 		{ do: "release", gate: "discard" },
 		{
+			// Both clicks end with the one cancel: one "cancel", one "reset".
 			do: "await",
 			pending: "first",
-			expect: { step: "workspace", data: initialOnboardingData, busy: [] },
+			expect: {
+				step: "workspace",
+				data: initialOnboardingData,
+				busy: [],
+				fixture: { discardRequests: 1 },
+				events: ["cancel", "reset", "enter:workspace"],
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
 		},
 		{
 			do: "await",
@@ -909,7 +935,18 @@ const cancelTwice: OnboardingWalkthrough = {
 				banner: null,
 				data: initialOnboardingData,
 				statuses: untouched,
-				fixture: { draftName: null },
+				fixture: { draftName: null, discardRequests: 1 },
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+		},
+		{
+			// A click after the cancel has ended is a new cancel.
+			do: "cancel",
+			expect: {
+				step: "workspace",
+				fixture: { discardRequests: 2 },
+				events: ["cancel", "reset", "enter:workspace"],
 			},
 		},
 	],
@@ -926,21 +963,36 @@ const busyWhileCancelling: OnboardingWalkthrough = {
 			expect: {
 				step: "workspace",
 				busy: ["leaving", "onCancel"],
+				isBusy: true,
 				loading: { isNavigating: true },
 			},
 		},
 		{
-			// Refused either way: there is nothing to validate with. The cancel
-			// is still running, so the flag must still be on.
+			// Refused as busy, so the empty step is not even validated. The
+			// cancel is still running, and the flag is still on.
 			do: "next",
 			refused: true,
 			expect: {
 				step: "workspace",
 				banner: null,
+				errors: [],
+				statuses: untouched,
 				busy: ["leaving", "onCancel"],
+				isBusy: true,
 				loading: { isNavigating: true },
 			},
-			knownIssue: flagDroppedWhileCancelling,
+		},
+		{
+			// A validation is not a move: it runs, and its end does not turn
+			// the cancel's flag off either.
+			do: "validate",
+			expect: {
+				step: "workspace",
+				errors: ["workspaceName", "workspaceUrl"],
+				busy: ["leaving", "onCancel"],
+				isBusy: true,
+				loading: { isNavigating: true, isValidating: false },
+			},
 		},
 		{ do: "release", gate: "discard" },
 		{
@@ -949,7 +1001,9 @@ const busyWhileCancelling: OnboardingWalkthrough = {
 			expect: {
 				step: "workspace",
 				errors: [],
+				isValid: true,
 				statuses: untouched,
+				isBusy: false,
 				loading: { isNavigating: false },
 			},
 		},
@@ -958,7 +1012,7 @@ const busyWhileCancelling: OnboardingWalkthrough = {
 
 const resetWhileCancelling: OnboardingWalkthrough = {
 	id: "reset-while-cancelling",
-	title: "A reset does not call off a cancel that is under way",
+	title: "A reset calls off a cancel that is under way",
 	options: { hold: ["discard"] },
 	steps: [
 		{ do: "fill", data: acme },
@@ -966,9 +1020,17 @@ const resetWhileCancelling: OnboardingWalkthrough = {
 		{
 			do: "cancel",
 			pending: "leaving",
-			expect: { step: "team", busy: ["leaving", "onCancel"] },
+			expect: {
+				step: "team",
+				busy: ["leaving", "onCancel"],
+				fixture: { discardRequests: 1 },
+				isBusy: true,
+				loading: { isNavigating: true },
+			},
 		},
 		{
+			// The reset takes the wizard over from the cancel: it is free at
+			// once, while the discard request is still on its way.
 			do: "reset",
 			expect: {
 				step: "workspace",
@@ -977,29 +1039,67 @@ const resetWhileCancelling: OnboardingWalkthrough = {
 				busy: ["leaving", "onCancel"],
 				fixture: { draftName: "Acme Robotics" },
 				events: ["reset", "enter:workspace"],
+				isBusy: false,
+				loading: { isNavigating: false },
 			},
 		},
 		{
 			do: "fill",
-			data: { workspaceName: "Second try" },
+			data: { workspaceName: "Second try", workspaceUrl: "second" },
 			expect: {
 				data: { workspaceName: "Second try" },
 				busy: ["leaving", "onCancel"],
 			},
 		},
+		{ do: "hold", gate: "save" },
+		{
+			// The new session moves: its draft is being saved while the discard
+			// request of the cancel is still on its way.
+			do: "next",
+			pending: "moving",
+			expect: {
+				step: "workspace",
+				busy: ["leaving", "moving", "onCancel", "onLeave:workspace"],
+				isBusy: true,
+				loading: { isNavigating: true },
+			},
+		},
 		{ do: "release", gate: "discard" },
 		{
-			// cancel() resets when its handler is done, as it says. What was
-			// typed after the reset is gone with it.
+			// The cancel that was called off ends without a trace in the wizard:
+			// no second reset, no "cancel" event, and what was typed after the
+			// reset is still there. It does not end the navigation of the new
+			// session either: that one still owns the wizard and its flag.
+			// The request of the cancel had been sent, though, and the server
+			// did what it was asked: the draft of the old session is gone. The
+			// wizard can call off its own part of a cancel, not the request.
 			do: "await",
 			pending: "leaving",
 			expect: {
 				step: "workspace",
 				banner: null,
-				data: initialOnboardingData,
-				statuses: untouched,
+				data: { workspaceName: "Second try", workspaceUrl: "second" },
+				busy: ["moving", "onLeave:workspace"],
 				fixture: { draftName: null, discardRequests: 1 },
-				events: ["cancel", "reset", "enter:workspace"],
+				events: [],
+				isBusy: true,
+				loading: { isNavigating: true },
+			},
+		},
+		{ do: "release", gate: "save" },
+		{
+			do: "await",
+			pending: "moving",
+			expect: {
+				step: "team",
+				banner: null,
+				data: { workspaceName: "Second try", workspaceUrl: "second" },
+				statuses: { workspace: "completed", team: "active" },
+				history: ["workspace", "team"],
+				fixture: { draftName: "Second try", discardRequests: 1 },
+				events: ["leave:workspace", "enter:team"],
+				isBusy: false,
+				loading: { isNavigating: false },
 			},
 		},
 	],

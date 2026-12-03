@@ -1,5 +1,5 @@
 import type { KnownIssue, Walkthrough, WalkthroughStep } from "../../../types";
-import { LOOKUP_TIMEOUT, SEATS, SESSION_EXPIRED, TAKEN_SEAT } from "./airline";
+import { LOOKUP_TIMEOUT, SEATS, TAKEN_SEAT } from "./airline";
 import {
 	type CheckInData,
 	type CheckInOptions,
@@ -67,27 +67,6 @@ const supersededReportedAsMoved: KnownIssue = {
 	environments: ["dom"],
 	observed: { result: "ok" },
 };
-
-// FINDING-22. The request of a superseded operation fails after the reset.
-// A superseded operation is a silent no-op, and its error belongs to a
-// session that is over. The machine reports it all the same: through
-// `onError`, and by rejecting. A binding resolves `false` then, which is
-// what it owes a dropped move, so only the banner gives it away there: one
-// bug, one marker per environment.
-const STALE_ERROR_REPORTED =
-	"FINDING-22: a superseded operation reports the error of the request it abandoned";
-const staleErrorReported: KnownIssue[] = [
-	{
-		finding: STALE_ERROR_REPORTED,
-		environments: ["machine"],
-		observed: { result: "refused", banner: SESSION_EXPIRED },
-	},
-	{
-		finding: STALE_ERROR_REPORTED,
-		environments: ["dom"],
-		observed: { banner: SESSION_EXPIRED },
-	},
-];
 
 // FINDING-7. validate() commits its result to whatever step is current
 // when the validator answers.
@@ -493,81 +472,55 @@ const sessionTimeoutDuringLookup: CheckInWalkthrough = {
 				busy: ["lookup", "validate:booking"],
 				fixture: { session: 2, lookups: [REFERENCE] },
 				events: ["reset", "enter:booking"],
-				// The machine stays busy until the abandoned call returns, and a
-				// binding has forced its flags off (FINDING-35, asserted as it is).
-				isBusy: true,
+				// The reset has freed the wizard: the machine is not busy, and a
+				// binding shows no flag. Neither waits for the abandoned lookup.
+				isBusy: false,
 				loading: { isNavigating: false, isValidating: false },
 			},
 		},
 		{ do: "fill", data: { bookingRef: OTHER_REFERENCE, lastName: "Hoper" } },
 		{
-			// So the new session cannot move: refused as "another navigation is
-			// in flight", with no error and no request, on a wizard that shows
-			// no sign of being busy (FINDING-35, asserted as it is: the step
-			// becomes a plain `next` when the reset releases the lock).
+			// The new session moves on its own terms while the old lookup is
+			// still on its way: its Next asks the airline about its own booking
+			// and is refused for its own reason, a misspelt name.
 			do: "next",
 			refused: true,
 			expect: {
 				step: "booking",
 				banner: null,
-				errors: [],
-				statuses: { booking: "active" },
+				errors: { bookingRef: NOT_FOUND },
+				isValid: false,
+				statuses: { booking: "error" },
 				busy: ["lookup", "validate:booking"],
-				fixture: { lookups: [REFERENCE] },
+				fixture: { lookups: [REFERENCE, OTHER_REFERENCE] },
+				events: ["error:WizardValidationError"],
+				isBusy: false,
 				loading: { isNavigating: false },
 			},
 		},
 		{
-			// validate() is not a navigation and is not held up: the new session
-			// is validated while the old lookup is still running.
+			// validate() is not held up either.
 			do: "validate",
 			expect: {
 				step: "booking",
 				errors: { bookingRef: NOT_FOUND },
 				isValid: false,
-				statuses: { booking: "active" },
-				busy: ["lookup", "validate:booking"],
-				fixture: { lookups: [REFERENCE, OTHER_REFERENCE] },
-			},
-		},
-		{ do: "fill", data: { lastName: "Hopper" } },
-		{
-			do: "validate",
-			expect: {
-				errors: [],
-				isValid: true,
 				busy: ["lookup", "validate:booking"],
 				fixture: { lookups: [REFERENCE, OTHER_REFERENCE, OTHER_REFERENCE] },
 			},
 		},
-		{ do: "release", gate: `lookup:${REFERENCE}` },
+		{ do: "fill", data: { lastName: "Hopper" } },
 		{
-			// The old lookup found its booking. That is no reason for the new
-			// session to move.
-			do: "await",
-			pending: "lookup",
-			dropped: true,
-			expect: {
-				step: "booking",
-				completed: false,
-				banner: null,
-				errors: [],
-				isValid: true,
-				data: { bookingRef: OTHER_REFERENCE, lastName: "Hopper" },
-				statuses: untouched,
-				history: ["booking"],
-				visited: ["booking"],
-				events: [],
-				isBusy: false,
-				loading: { isNavigating: false },
-			},
-			knownIssue: supersededReportedAsMoved,
-		},
-		{
+			// With the name put right the new session goes to its next step.
+			// The lookup of the old session has still not been answered.
 			do: "next",
 			expect: {
 				step: "passengers",
-				statuses: { booking: "completed" },
+				banner: null,
+				errors: [],
+				statuses: { booking: "completed", passengers: "active" },
+				history: ["booking", "passengers"],
+				busy: ["lookup", "validate:booking"],
 				fixture: {
 					session: 2,
 					lookups: [
@@ -577,7 +530,39 @@ const sessionTimeoutDuringLookup: CheckInWalkthrough = {
 						OTHER_REFERENCE,
 					],
 				},
+				events: ["leave:booking", "enter:passengers"],
+				isBusy: false,
+				loading: { isNavigating: false },
 			},
+		},
+		{ do: "release", gate: `lookup:${REFERENCE}` },
+		{
+			// The old lookup found its booking. That is no reason for the new
+			// session to move a second time, or to hear of it at all.
+			do: "await",
+			pending: "lookup",
+			dropped: true,
+			expect: {
+				step: "passengers",
+				completed: false,
+				banner: null,
+				errors: [],
+				isValid: true,
+				data: { bookingRef: OTHER_REFERENCE, lastName: "Hopper" },
+				statuses: { booking: "completed", passengers: "active" },
+				history: ["booking", "passengers"],
+				visited: ["booking", "passengers"],
+				// Still the events of the move above, and nothing after them.
+				events: ["leave:booking", "enter:passengers"],
+				isBusy: false,
+				loading: { isNavigating: false },
+			},
+			knownIssue: supersededReportedAsMoved,
+		},
+		{ do: "fill", data: passport },
+		{
+			do: "next",
+			expect: { step: "seats", fixture: { session: 2 } },
 		},
 	],
 };
@@ -704,8 +689,11 @@ const expiredSessionLookup: CheckInWalkthrough = {
 /**
  * The same as `expired-session-lookup` for every hook of a navigation: the
  * session ends while the hook's request is on its way, and the request
- * fails. The bug shows differently headless and in a runner, so the marked
- * steps carry one marker per environment (see `staleErrorReported`).
+ * fails. A superseded operation is a silent no-op, and its error belongs to
+ * a session that is over: the machine's promise resolves, `onError` is not
+ * called and no banner appears. (Until the machine kept the error to itself,
+ * a binding resolved `false` for its rejection, which hid FINDING-3 on these
+ * four steps. They carry its marker now, like every other superseded move.)
  */
 function expiredSessionHooks(): CheckInWalkthrough {
 	/** A reset during the pending `next`, then the late failure. */
@@ -730,6 +718,8 @@ function expiredSessionHooks(): CheckInWalkthrough {
 				banner: null,
 				data: initialCheckInData,
 				busy: [name, hook],
+				// The reset has freed the wizard: it does not wait for the request.
+				isBusy: false,
 			},
 		},
 		{ do: "release", gate },
@@ -744,8 +734,13 @@ function expiredSessionHooks(): CheckInWalkthrough {
 				errors: [],
 				data: initialCheckInData,
 				statuses: untouched,
+				// Nothing was reported: the wizard has heard of its reset and of
+				// nothing else.
+				events: ["reset", "enter:booking"],
+				isBusy: false,
+				loading: { isNavigating: false, isSubmitting: false },
 			},
-			knownIssue: staleErrorReported,
+			knownIssue: supersededReportedAsMoved,
 		},
 	];
 
@@ -829,7 +824,8 @@ const resetWhileStoringDocument: CheckInWalkthrough = {
 				step: "booking",
 				data: initialCheckInData,
 				busy: ["storing", "onLeave:passengers"],
-				isBusy: true,
+				// Free at once: the wizard does not wait for the document.
+				isBusy: false,
 				loading: { isNavigating: false },
 			},
 		},
@@ -993,7 +989,8 @@ const resetWhileIssuing: CheckInWalkthrough = {
 				completed: false,
 				data: initialCheckInData,
 				busy: ["issuing", "onComplete"],
-				isBusy: true,
+				// Free at once: the wizard does not wait for the boarding pass.
+				isBusy: false,
 				loading: { isSubmitting: false },
 			},
 		},
@@ -1038,7 +1035,7 @@ const cancelDuringSeatCheck: CheckInWalkthrough = {
 		},
 		{
 			// cancel() supersedes the navigation at once, before its handler
-			// has given the seats back.
+			// has given the seats back, and owns the wizard from then on.
 			do: "cancel",
 			pending: "leaving",
 			expect: {
@@ -1063,11 +1060,25 @@ const cancelDuringSeatCheck: CheckInWalkthrough = {
 				busy: ["leaving", "onCancel"],
 				fixture: { seatChecks: 1, heldSeats: [] },
 				events: [],
-				isBusy: false,
-				// The cancel still holds the flag.
+				// The end of the navigation it superseded takes nothing from the
+				// cancel: the machine is still busy, and the flag is still on.
+				isBusy: true,
 				loading: { isNavigating: true },
 			},
 			knownIssue: supersededReportedAsMoved,
+		},
+		{
+			// A move during the cancel is refused as busy, with no report.
+			do: "previous",
+			refused: true,
+			expect: {
+				step: "seats",
+				banner: null,
+				busy: ["leaving", "onCancel"],
+				events: [],
+				isBusy: true,
+				loading: { isNavigating: true },
+			},
 		},
 		{ do: "release", gate: "abandon" },
 		{
@@ -1081,6 +1092,7 @@ const cancelDuringSeatCheck: CheckInWalkthrough = {
 				history: ["booking"],
 				fixture: { releases: 1, heldSeats: [], session: 2 },
 				events: ["cancel", "reset", "enter:booking"],
+				isBusy: false,
 				loading: { isNavigating: false },
 			},
 		},
@@ -1108,8 +1120,21 @@ const cancelOutrunsSeatCheck: CheckInWalkthrough = {
 				busy: ["confirming", "validate:seats"],
 				fixture: { releases: 1, session: 2 },
 				events: ["cancel", "reset", "enter:booking"],
-				isBusy: true,
+				// The cancel is over, and with it the wizard is free. It does not
+				// wait for the seat check of the navigation it superseded.
+				isBusy: false,
 				loading: { isNavigating: false },
+			},
+		},
+		{ do: "fill", data: booking },
+		{
+			// The new session moves while that check is still on its way.
+			do: "next",
+			expect: {
+				step: "passengers",
+				busy: ["confirming", "validate:seats"],
+				events: ["leave:booking", "enter:passengers"],
+				isBusy: false,
 			},
 		},
 		{ do: "release", gate: "seat-check" },
@@ -1119,12 +1144,14 @@ const cancelOutrunsSeatCheck: CheckInWalkthrough = {
 			pending: "confirming",
 			dropped: true,
 			expect: {
-				step: "booking",
+				step: "passengers",
 				banner: null,
 				errors: [],
 				isValid: true,
-				statuses: untouched,
+				statuses: { booking: "completed", passengers: "active" },
 				fixture: { seatChecks: 1, heldSeats: [] },
+				// Still the events of the move above, and nothing after them.
+				events: ["leave:booking", "enter:passengers"],
 				isBusy: false,
 			},
 			knownIssue: supersededReportedAsMoved,

@@ -111,7 +111,17 @@ const all = await machine.validateAll(); // ValidationSummary for every enabled 
 await machine.cancel(); // onCancel handlers, then reset
 const snapshot = machine.serialize(); // JSON-safe runtime state
 machine.restore(snapshot);
+
+await machine.destroy(); // when the wizard is no longer needed
 ```
+
+`reset()`, `cancel()` and `restore()` supersede a navigation or a submit that is waiting
+for your code: it stops at its next step, the wizard is free at once, and an error its
+request raises later is not reported. `cancel()` holds the wizard (`isBusy`) until its
+handlers have answered. `destroy()` is terminal: operations in flight stop, and afterwards
+navigation, `submit` and `cancel` reject with `WizardDestroyedError`, `validate()` answers
+"not valid" without running a validator, and writes do nothing. See
+[Reset, cancel and destroy while the wizard is working](https://wizardkit.dev/guide/defining-wizards#reset-cancel-and-destroy-while-the-wizard-is-working).
 
 For automatic persistence (restore on init + debounced auto-save) use
 `createPersistencePlugin` instead of wiring `serialize` / `restore` by hand — see Plugins

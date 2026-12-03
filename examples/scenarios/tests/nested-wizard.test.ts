@@ -4,6 +4,7 @@ import {
 	type PersistencePlugin,
 	type ValidationResult,
 	type WizardDefinition,
+	WizardDestroyedError,
 	WizardMachine,
 	type WizardMachineReadonly,
 	type WizardPersistenceAdapter,
@@ -33,7 +34,6 @@ import {
 	type TravellerDraft,
 	type TripData,
 } from "../src/scenarios/scale/nested-wizard/types";
-import { expectKnownMismatch } from "../src/testing";
 
 // Dedicated test of the "nested-wizard" scenario: the two machines together.
 //
@@ -176,9 +176,9 @@ function hostTravellerWizard(options: HostOptions = {}): TravellerHost {
 		machine: WizardMachine<TravellerDraft>,
 		draft: TravellerDraft,
 	): void => {
-		// destroy() does not stop a machine: one that was submitting when the
-		// outer wizard left the step still completes and reports it.
-		if (machine !== inner || !outer) {
+		// A machine that close() destroyed never gets here: destroy() is
+		// terminal, also for a submit that was under way.
+		if (!outer) {
 			return;
 		}
 		const traveller = toTraveller(draft, needsPassport(trip().destination));
@@ -641,7 +641,7 @@ describe("nested-wizard: the outer wizard moves while the inner one is in the mi
 		await outer.destroy();
 	});
 
-	it("a destroyed inner machine still finishes what it was doing: the host must ignore it", async () => {
+	it("an inner machine that is destroyed while it submits stops there: the host has nothing to ignore", async () => {
 		// The last step of the inner wizard asks a server, which takes time.
 		let answer: (result: ValidationResult) => void = () => {};
 		const base = createTravellerDefinition();
@@ -669,28 +669,24 @@ describe("nested-wizard: the outer wizard moves while the inner one is in the mi
 		// The user presses Back in the outer wizard meanwhile.
 		await outer.goPrevious();
 		expect(inner.isDestroyed).toBe(true);
+		expect(inner.isBusy).toBe(false);
 		answer({ valid: true });
-		await submitting;
+		// The submit that was cut off resolves, like a superseded one.
+		await expect(submitting).resolves.toBeUndefined();
+		await settled();
 
-		// Only the host's own check keeps the traveller out of a step the user
-		// has left: the machine went on after destroy(), completed and fired
-		// onComplete (FINDING-34).
+		// destroy() is terminal: the machine did not go on to complete, so its
+		// onComplete never reached the host, which has no check of its own.
+		expect(inner.snapshot.isCompleted).toBe(false);
+		expect(inner.snapshot.currentStepId).toBe("meal");
 		expect(outer.snapshot.data.travellers).toEqual([]);
 		expect(outer.snapshot.currentStepId).toBe("trip");
-		expectKnownMismatch(
-			"FINDING-34: destroy() does not stop a wizard that is validating or submitting",
-			{
-				expected: { completed: false },
-				observed: { completed: true },
-				actual: { completed: inner.snapshot.isCompleted },
-			},
-		);
 		await outer.destroy();
 	});
 });
 
-// FINDING-34 without a race and without a host: `destroy()` destroys the
-// plugins of a machine and nothing else. Every method goes on working.
+// destroy() is terminal without a race and without a host as well: a
+// destroyed machine answers reads and refuses everything else.
 describe("nested-wizard: the inner machine after destroy()", () => {
 	/** A traveller wizard on its last step, filled in, then destroyed. */
 	async function destroyedOnTheLastStep() {
@@ -706,6 +702,8 @@ describe("nested-wizard: the inner machine after destroy()", () => {
 					calls.push(`data:${fields.join(",")}`),
 				onComplete: (data) => calls.push(`complete:${data.firstName}`),
 				onReset: () => calls.push("reset"),
+				onError: (error) => calls.push(`error:${error.name}`),
+				onStateChange: () => calls.push("state"),
 			},
 			[{ name: "witness", onComplete: () => void calls.push("plugin") }],
 		);
@@ -733,72 +731,44 @@ describe("nested-wizard: the inner machine after destroy()", () => {
 		await machine.goNext();
 	}
 
-	it("FINDING-34: submit() on a destroyed machine completes it and calls onComplete", async () => {
+	it("submit() on a destroyed machine is refused: nothing is completed and nobody is called", async () => {
 		const { machine, calls } = await destroyedOnTheLastStep();
 
-		// Whether the call itself resolves or rejects is for the fix to say.
-		const outcome = await machine.submit().then(
-			() => "resolved",
-			() => "rejected",
-		);
+		await expect(machine.submit()).rejects.toBeInstanceOf(WizardDestroyedError);
 		await settled();
 
 		expect(machine.isDestroyed).toBe(true);
-		expectKnownMismatch(
-			"FINDING-34: destroy() does not stop a wizard: a destroyed machine still submits",
-			{
-				expected: { completed: false, calls: [] },
-				// The plugins are gone ("plugin" is missing); the wizard is not.
-				observed: { completed: true, calls: ["complete:Ada"] },
-				actual: { completed: machine.snapshot.isCompleted, calls },
-			},
-		);
-		// As it is today the call resolves: this line changes with the fix if
-		// a destroyed machine is to reject.
-		expect(outcome).toBe("resolved");
+		expect(machine.snapshot.isCompleted).toBe(false);
+		// Not even onError: the refusal is the rejection and nothing else.
+		expect(calls).toEqual([]);
 	});
 
-	it("FINDING-34: a destroyed machine still navigates, takes data and resets", async () => {
+	it("a destroyed machine neither navigates nor takes data nor resets", async () => {
 		const { machine, calls } = await destroyedOnTheLastStep();
 
-		await machine.goPrevious().catch(() => {});
+		await expect(machine.goPrevious()).rejects.toBeInstanceOf(
+			WizardDestroyedError,
+		);
+		await expect(machine.goTo("identity")).rejects.toBeInstanceOf(
+			WizardDestroyedError,
+		);
+		// The synchronous methods do nothing, and do not throw.
 		machine.updateField("firstName", "Grace");
-		const afterTheMove = {
-			step: machine.snapshot.currentStepId,
-			firstName: machine.snapshot.data.firstName,
-		};
+		expect(machine.snapshot.currentStepId).toBe("meal");
+		expect(machine.snapshot.data.firstName).toBe("Ada");
 		machine.reset();
+		machine.reset({ ...blankTraveller });
 		await settled();
 
-		expectKnownMismatch(
-			"FINDING-34: destroy() does not stop a wizard: every method of a destroyed machine goes on working",
-			{
-				expected: {
-					afterTheMove: { step: "meal", firstName: "Ada" },
-					afterTheReset: { step: "meal", firstName: "Ada" },
-					calls: [],
-				},
-				observed: {
-					afterTheMove: { step: "identity", firstName: "Grace" },
-					afterTheReset: { step: "identity", firstName: "" },
-					calls: [
-						"leave:meal",
-						"enter:identity",
-						"data:firstName",
-						"reset",
-						"enter:identity",
-					],
-				},
-				actual: {
-					afterTheMove,
-					afterTheReset: {
-						step: machine.snapshot.currentStepId,
-						firstName: machine.snapshot.data.firstName,
-					},
-					calls,
-				},
-			},
-		);
+		expect(machine.snapshot.currentStepId).toBe("meal");
+		expect(machine.snapshot.data.firstName).toBe("Ada");
+		expect(machine.history).toEqual(["identity", "meal"]);
+		expect(calls).toEqual([]);
+		// What it was destroyed with can still be read.
+		expect(machine.serialize()).toMatchObject({
+			currentStepId: "meal",
+			isCompleted: false,
+		});
 	});
 });
 

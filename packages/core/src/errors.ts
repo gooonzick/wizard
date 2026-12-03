@@ -79,6 +79,19 @@ export class WizardAbortError extends WizardError {
 }
 
 /**
+ * Error a destroyed wizard rejects with. After `WizardMachine.destroy()` the
+ * commands (`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit`,
+ * `cancel`) reject with this error without running any user code, and
+ * without reporting it to `onError`.
+ */
+export class WizardDestroyedError extends WizardError {
+	constructor(message = "The wizard has been destroyed") {
+		super(message);
+		this.name = "WizardDestroyedError";
+	}
+}
+
+/**
  * Error thrown when a lazy step's `load()` rejects or resolves to something
  * that is not a step implementation object (WIZ-013). The original failure is
  * available as the native `cause`, and its message is appended to this

@@ -219,6 +219,7 @@ export const FEATURE_DETECTORS: Record<Feature, Detector> = {
 		),
 	},
 	WizardAbortError: named("WizardAbortError"),
+	WizardDestroyedError: named("WizardDestroyedError"),
 	WizardRestoreError: named("WizardRestoreError"),
 	WizardStepLoadError: named("WizardStepLoadError"),
 

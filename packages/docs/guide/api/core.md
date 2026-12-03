@@ -468,7 +468,15 @@ class WizardMachine<T> {
   snapshot: WizardState<T>; // getter
   visited: StepId[]; // getter
   history: StepId[]; // getter
+  /**
+   * True while a navigation, a submit() or a cancel() owns the wizard: another
+   * navigation or submit is refused with reason "busy". reset(), restore() and
+   * destroy() free the wizard at once; cancel() holds it until its handlers
+   * have answered.
+   */
   isBusy: boolean; // getter
+  /** True after destroy(). Terminal. */
+  isDestroyed: boolean; // getter
   currentStep: WizardStepDefinition<T>; // getter
 
   // Lazy steps (WIZ-013)
@@ -489,7 +497,10 @@ class WizardMachine<T> {
 
   // Persistence
   serialize(): WizardSerializedState<T>;
-  /** Like reset(), supersedes in-flight transitions and a pending initial-step onEnter. */
+  /**
+   * Like reset(), supersedes in-flight transitions, a pending cancel() and a
+   * pending initial-step onEnter, and frees the wizard at once.
+   */
   restore(state: WizardSerializedState<T>): void;
 
   // Data operations
@@ -527,7 +538,21 @@ class WizardMachine<T> {
   clearHistory(): void;
 
   // Reset / Cancel
+  /**
+   * Starts over. Whatever was in flight (a navigation, a submit(), a
+   * validate(), a cancel()) is superseded: it stops at its next step, its
+   * promise resolves, a late error of it is not reported, and the wizard is
+   * free at once.
+   */
   reset(data?: T): void;
+  /**
+   * Awaits definition.onCancel, then events.onCancel, then resets. Owns the
+   * wizard meanwhile: isBusy is true and navigation and submit() are refused
+   * as busy. A second cancel() while one is pending joins it (same promise,
+   * the handlers run once). A reset() or restore() while it is pending
+   * supersedes it: it does not reset again and its promise resolves. Rejects
+   * when a handler throws, after it has reset.
+   */
   cancel(): Promise<void>;
 
   // Step Status
@@ -546,10 +571,28 @@ class WizardMachine<T> {
   use(plugin: WizardPlugin<T>): this;
   /** Runs the plugin's destroy(), then removes it. No-op if absent. */
   removePlugin(name: string): Promise<void>;
-  /** Runs every plugin's destroy() in reverse registration order. */
+  /**
+   * Destroys the wizard and runs every plugin's destroy() in reverse
+   * registration order. Terminal, and effective from the call on: operations
+   * in flight stop at their next step, and every later call is refused (see
+   * "After destroy()" below).
+   */
   destroy(): Promise<void>;
 }
 ```
+
+### After `destroy()`
+
+`destroy()` ends the wizard, not only its plugins.
+
+- **Operations in flight** (a navigation, `submit()`, `validate()`, `cancel()`, the entry of the first step) stop where they are waiting: no further hook, no `onComplete`, no event, no `onError`. Their promises resolve. A request a hook has already sent is not taken back.
+- **`goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit`, `cancel`** reject with [`WizardDestroyedError`](#wizarddestroyederror). No user code runs and `onError` is not called.
+- **`validate()`, `validateAll()`** run no validator and answer "not valid": `validate()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, `validateAll()` resolves `{ valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }`.
+- **`updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus`, `clearHistory`** do nothing and do not throw.
+- **`canSubmit()`** resolves `false`; **`preloadStep()`** resolves without loading; **`watchField()`** returns an unsubscribe function and never calls the watcher.
+- **Reads keep answering** with the state the wizard was destroyed in: `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`, `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()`, `canNavigateToStep()`. `isBusy` is `false`.
+
+See [Reset, cancel and destroy while the wizard is working](../defining-wizards.md#reset-cancel-and-destroy-while-the-wizard-is-working).
 
 ### Constructor
 
@@ -857,6 +900,16 @@ class WizardConfigurationError extends WizardError {
 }
 ```
 
+### `WizardDestroyedError`
+
+What a destroyed wizard rejects with. After `destroy()`, `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit` and `cancel` reject with it, without running user code and without calling `onError`. In a binding, navigation and `submit` resolve `false` instead; `cancel` rejects there too.
+
+```ts
+class WizardDestroyedError extends WizardError {
+  constructor(message?: string); // "The wizard has been destroyed"
+}
+```
+
 ### `WizardRestoreError`
 
 Thrown by `restore()` when the serialized state is malformed or incompatible
@@ -1083,7 +1136,7 @@ interface WizardMachineReadonly<TData> {
   readonly snapshot: DeepReadonly<WizardState<TData>>;
   readonly currentStep: DeepReadonly<WizardStepDefinition<TData>>;
   getStepStatus(stepId: StepId): StepStatus;
-  /** True while a navigation/submit is in flight (WizardMachine.isBusy). */
+  /** True while a navigation, a submit or a cancel is in flight (WizardMachine.isBusy). */
   readonly isBusy?: boolean;
   /** JSON-safe snapshot of the runtime state (WizardMachine.serialize). */
   serialize?(): WizardSerializedState<TData>;

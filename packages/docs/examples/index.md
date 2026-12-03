@@ -119,9 +119,9 @@ A resolver that throws, a confirmation the bank refuses and a capture that fails
 
 ### [Workspace onboarding](/examples/workspace-onboarding)
 
-Cancel discards a server-side draft and may fail; reset() starts over, reset(data) starts over from a template.
+Cancel discards a server-side draft, may fail, and owns the wizard while it does; reset() starts over, reset(data) starts over from a template.
 
-5 steps, 14 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `WizardBuilder.onCancel`, `StepBuilder.onLeave`, `StepBuilder.enabled`, `requiredFields`, `createValidator`, `combineValidators`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `WizardMachine.reset`, `WizardMachine.cancel`, `loading.isNavigating`, `WizardContext`, `reset with data`.
+5 steps, 14 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `WizardBuilder.onCancel`, `StepBuilder.onLeave`, `StepBuilder.enabled`, `requiredFields`, `createValidator`, `combineValidators`, `WizardMachine.validate`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardMachine.isBusy`, `loading.isNavigating`, `WizardContext`, `reset with data`.
 
 ### [Flight check-in with timeout](/examples/flight-check-in)
 
@@ -191,7 +191,7 @@ A rental application in four sections and a review. A section can be opened agai
 
 A group booking whose travellers step hosts a second wizard, one run per traveller. The library has no sub-wizards, so two wizards work side by side: the walkthroughs run the booking, and tests of their own run the booking and a traveller's form together.
 
-4 steps, 5 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `StepBuilder.enabled`, `StepBuilder.required`, `requiredFields`, `createValidator`, `combineValidators`, `WizardMachine.validateAll`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `GoToOptions.skipValidation`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardMachine.updateData`, `WizardContext`, `createPersistencePlugin`, `reset with data`, `two machines`.
+4 steps, 5 walkthroughs. Features: `createWizard`, `WizardBuilder.onComplete`, `StepBuilder.enabled`, `StepBuilder.required`, `requiredFields`, `createValidator`, `combineValidators`, `WizardMachine.validateAll`, `WizardMachine.goPrevious`, `WizardMachine.goTo`, `GoToOptions.skipValidation`, `WizardMachine.reset`, `WizardMachine.cancel`, `WizardMachine.updateData`, `WizardContext`, `WizardDestroyedError`, `createPersistencePlugin`, `reset with data`, `two machines`.
 
 ## Find an example by feature
 
@@ -237,7 +237,7 @@ Every scenario names the library features it exercises, in one vocabulary: an ex
 | `createStandardSchemaValidator` | [Registration with Zod and Valibot](/examples/schema-registration) |
 | `StandardSchemaValidatorOptions.mapIssueToField` | [Registration with Zod and Valibot](/examples/schema-registration) |
 | `StandardSchemaValidatorOptions.formatMessage` | [Registration with Zod and Valibot](/examples/schema-registration) |
-| `WizardMachine.validate` | [Feedback form](/examples/feedback-form), [Registration with Zod and Valibot](/examples/schema-registration), [Identity verification](/examples/identity-verification), [Flight check-in with timeout](/examples/flight-check-in), [Product configurator](/examples/product-configurator), [50-step wizard](/examples/fifty-steps), [Edit from the review step](/examples/review-and-edit) |
+| `WizardMachine.validate` | [Feedback form](/examples/feedback-form), [Registration with Zod and Valibot](/examples/schema-registration), [Identity verification](/examples/identity-verification), [Workspace onboarding](/examples/workspace-onboarding), [Flight check-in with timeout](/examples/flight-check-in), [Product configurator](/examples/product-configurator), [50-step wizard](/examples/fifty-steps), [Edit from the review step](/examples/review-and-edit) |
 | `WizardMachine.validateAll` | [Feedback form](/examples/feedback-form), [Survey with skip logic](/examples/skip-logic-survey), [Identity verification](/examples/identity-verification), [Product configurator](/examples/product-configurator), [50-step wizard](/examples/fifty-steps), [Edit from the review step](/examples/review-and-edit), [Nested wizard on two machines](/examples/nested-wizard) |
 | `ValidationSummary` | [Product configurator](/examples/product-configurator) |
 | `WizardState.isValid` | [Feedback form](/examples/feedback-form), [Registration with Zod and Valibot](/examples/schema-registration) |
@@ -272,7 +272,7 @@ Every scenario names the library features it exercises, in one vocabulary: an ex
 | `WizardMachine.getStepStatus` | [Edit from the review step](/examples/review-and-edit) |
 | `WizardMachine.setStepStatus` | [Edit from the review step](/examples/review-and-edit) |
 | `WizardState.isLoadingStep` | [50-step wizard](/examples/fifty-steps) |
-| `WizardMachine.isBusy` | [Appointment booking](/examples/appointment-booking), [Identity verification](/examples/identity-verification), [Flight check-in with timeout](/examples/flight-check-in) |
+| `WizardMachine.isBusy` | [Appointment booking](/examples/appointment-booking), [Identity verification](/examples/identity-verification), [Workspace onboarding](/examples/workspace-onboarding), [Flight check-in with timeout](/examples/flight-check-in) |
 | `loading.isNavigating` | [Appointment booking](/examples/appointment-booking), [Workspace onboarding](/examples/workspace-onboarding), [Flight check-in with timeout](/examples/flight-check-in) |
 | `loading.isSubmitting` | [Identity verification](/examples/identity-verification), [Payment with confirmation](/examples/payment-confirmation), [Flight check-in with timeout](/examples/flight-check-in) |
 | `navigation.canGoNext` | [Loan application](/examples/loan-application), [Eligibility screener](/examples/eligibility-screener) |
@@ -301,6 +301,7 @@ Every scenario names the library features it exercises, in one vocabulary: an ex
 | `RouterContext` | [Step in the URL](/examples/url-synced) |
 | `WizardEvents.onError` | [Insurance quote](/examples/insurance-quote), [Identity verification](/examples/identity-verification) |
 | `WizardAbortError` | [Identity verification](/examples/identity-verification) |
+| `WizardDestroyedError` | [Nested wizard on two machines](/examples/nested-wizard) |
 | `WizardRestoreError` | [Draft stored on a server](/examples/server-draft) |
 | `WizardStepLoadError` | [50-step wizard](/examples/fifty-steps) |
 

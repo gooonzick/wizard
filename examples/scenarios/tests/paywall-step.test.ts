@@ -1,4 +1,8 @@
-import { type WizardData, WizardMachine } from "@wizardkit/core";
+import {
+	type WizardData,
+	WizardDestroyedError,
+	WizardMachine,
+} from "@wizardkit/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { paywallStep } from "../src/scenarios/state/paywall-step";
 import { createReportDefinition } from "../src/scenarios/state/paywall-step/definition";
@@ -91,25 +95,28 @@ describe("paywall-step: tearing the wizard down", () => {
 		).toHaveLength(3);
 	});
 
-	it("asks and tells no plugin anything after destroy()", async () => {
-		const { machine, fixture } = await mount();
-		const entered: string[] = [];
+	it("asks and tells no plugin anything after destroy(), because the wizard does nothing more", async () => {
+		const { machine, fixture, reported } = await mount();
 		await machine.destroy();
 
-		// The machine itself goes on working: the paywall is gone with it.
+		// The paywall is gone, and nothing can walk past where it stood: a
+		// destroyed machine takes no data and refuses to move.
 		machine.updateData((data) => ({
 			...data,
 			reportName: "Weekly sales",
 			dataset: "sales",
 			customise: true,
 		}));
-		await machine.goNext();
-		await machine.goNext();
-		entered.push(...machine.history);
+		await expect(machine.goNext()).rejects.toBeInstanceOf(WizardDestroyedError);
+		await expect(machine.goTo("advanced")).rejects.toBeInstanceOf(
+			WizardDestroyedError,
+		);
 		await settled();
 
-		expect(entered).toEqual(["source", "layout", "advanced"]);
+		expect(machine.history).toEqual(["source"]);
+		expect(machine.snapshot.data).toEqual(initialReportData);
 		expect(fixture.log).toEqual([]);
+		expect(reported).toEqual([]);
 	});
 
 	it("destroys the remaining plugins when one of them fails in destroy", async () => {

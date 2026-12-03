@@ -11,6 +11,7 @@ export {
 export {
 	WizardAbortError,
 	WizardConfigurationError,
+	WizardDestroyedError,
 	WizardError,
 	WizardNavigationError,
 	WizardRestoreError,

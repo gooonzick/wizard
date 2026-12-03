@@ -301,6 +301,17 @@ const handleCancel = async () => {
 </script>
 ```
 
+`reset()` does not wait for a navigation or a submit that is in flight. That call is
+dropped at its next step, the wizard can be used at once, and an error its request raises
+later is not reported.
+
+`cancel()` owns the wizard while its handlers run: `loading.isNavigating.value` is `true`, and
+navigation and `submit()` resolve `false` without validating anything, so a wizard that is
+being abandoned cannot complete. A second `cancel()` during that time joins the first: the
+handlers run once. A `reset()` during a pending cancel takes the wizard over, and the cancel
+does not reset a second time, so what the user enters after the reset stays. `cancel()`
+rejects if a handler throws; the wizard is reset all the same.
+
 Observe both via the `onReset` and `onCancel` event hooks:
 
 ```ts
@@ -499,8 +510,11 @@ demo and `.../state-persistence-example.vue` for the manual one.
 `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not:
 
 - Validation failed. The messages are in `validation.validationErrors.value`.
-- The move was refused: another navigation is in flight, there is no step to go to, or the target is disabled.
+- The move was refused: another navigation or a `cancel()` is in flight, there is no step to go to, or the target is disabled.
 - Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set.
+- The wizard was destroyed, which happens when its component unmounts. Nothing runs and nothing is reported.
+
+After unmount a wizard does nothing more. A `submit()` that was waiting for a validator when the component unmounted does not go on to `onSubmit` and `onComplete`, and actions you kept (in a ref, a timer, a toast) are inert: navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
 
 `onError` also receives validation failures, as a `WizardValidationError`. Skip those when you show a failure message:
 

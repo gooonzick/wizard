@@ -305,8 +305,8 @@ Without a flag an action must go through. Two flags say otherwise:
 
 | Flag | Meaning | A binding | `WizardMachine` |
 | --- | --- | --- | --- |
-| `refused: true` | The wizard says no: validation failed, there is no step to go to, another navigation is in flight, something threw. For `cancel`: a cancel handler threw. | resolves `false` (`cancel()` rejects) | rejects |
-| `dropped: true` | The move is silently not made: a plugin vetoed it, or a `reset()` / `cancel()` superseded it. | must resolve `false` | resolves |
+| `refused: true` | The wizard says no: validation failed, there is no step to go to, another navigation or a cancel is in flight, something threw. For `cancel`: a cancel handler threw. | resolves `false` (`cancel()` rejects) | rejects |
+| `dropped: true` | The move is silently not made: a plugin vetoed it, or a `reset()` / `cancel()` superseded it. A superseded move is dropped whatever its request does afterwards: when that fails, nobody is told and the call still resolves. | must resolve `false` | resolves |
 
 `dropped` is the one ending that differs between the environments, and the interpreter knows it. Write it once:
 
@@ -315,6 +315,8 @@ Without a flag an action must go through. Two flags say otherwise:
 ```
 
 The bindings currently resolve `true` in both cases (FINDING-2, FINDING-3). See "Library bugs" for the marker such a step carries.
+
+A `cancel` goes through when its handlers have answered and it has reset the wizard. A second `cancel` while one is pending joins it and ends with it, the same way. A `cancel` that a `reset` superseded goes through as well (its promise resolves), without having reset anything: assert what it left alone (`data`, `events`), not how it ended.
 
 For `validate` and `validateAll`, `refused` means the call rejected: the wizard was aborted (`WizardAbortError`). An invalid step is not a refusal: the action goes through and `errors`, `isValid` or `summary` say what was found. `preload` never fails as an action, in a binding and headless: the navigation that needs the step reports the failure. `dropped` has no meaning for `cancel`, `validate`, `validateAll` and `preload`.
 
@@ -339,7 +341,7 @@ For `validate` and `validateAll`, `refused` means the call rejected: the wizard 
 | `busy` | What is still running, exactly (see "A wizard at work") | both |
 | `history`, `visited` | Navigation history and visited steps | headless |
 | `events` | Machine events since the last action started: `enter:<step>`, `leave:<step>`, `submit:<step>`, `complete`, `cancel`, `reset`, `error:<ErrorName>` | headless |
-| `isBusy` | `machine.isBusy` | headless |
+| `isBusy` | `machine.isBusy`: a navigation, a submit or a cancel owns the wizard | headless |
 | `loading` | The binding's loading slice: `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, only the listed flags | runners |
 | `navigation` | The binding's navigation slice: `canGoNext`, `canGoPrevious`, `isFirstStep`, `isLastStep`, `availableSteps`, only the listed ones | runners |
 
@@ -563,13 +565,16 @@ A marker can only announce what the step asserts where the marker applies. `hist
 One bug that shows differently in different runners gets one marker per face, as a list. Their scopes must not overlap: at most one marker applies wherever the step runs.
 
 ```ts
-// A superseded request that fails: the machine rejects where it should
-// resolve; a binding resolves false either way, and only the banner tells.
+// How FINDING-22 was pinned until it was fixed. A superseded request that
+// failed: the machine rejected where it should resolve; a binding resolved
+// false either way, and only the banner told.
 knownIssue: [
 	{ finding: "FINDING-22: …", environments: ["machine"], observed: { result: "refused", banner: SESSION_EXPIRED } },
 	{ finding: "FINDING-22: …", environments: ["dom"], observed: { banner: SESSION_EXPIRED } },
 ],
 ```
+
+One face of a bug can hide another bug. While the machine rejected there, the binding's `false` for a rejection hid that it reports a superseded move as made (FINDING-3). When FINDING-22 was fixed, those steps began to fail on `result`, and they carry the marker of FINDING-3 now. A fix that makes a marked step fail in a new way is not done until the new way has its own finding and marker.
 
 #### The steps after a marked step
 

@@ -11,6 +11,7 @@ import { createDomDriver } from "@wizardkit/example-scenarios/dom";
 import {
 	assertWalkthrough,
 	type DriverFactory,
+	expectKnownMismatch,
 	expectQuietConsole,
 	probeCases,
 	probeFailureCases,
@@ -199,12 +200,57 @@ describe.each(modes)("ScenarioRunner ($mode)", ({ mode, runner, mount }) => {
 					].join(":"),
 			);
 
+		// There is no step before the first one.
 		click(TEST_IDS.previous);
+		await waitFor(() => {
+			expect(log()).toEqual(["1:previous:refused"]);
+		});
 		click(TEST_IDS.reset);
 
 		await waitFor(() => {
 			expect(log()).toEqual(["1:previous:refused", "2:reset:ok"]);
 		});
+	});
+
+	// FINDING-3. Back and Reset in one task: the reset supersedes the Back
+	// before the wizard has found out that there is no step to go back to.
+	// The machine drops the Back without a word (it used to report "No
+	// previous step available" into the session after the reset), and the
+	// binding takes a call that resolved for a move that was made.
+	it("FINDING-3: a Back that a Reset supersedes in the same task is logged as a move that was made", async () => {
+		mount(<ScenarioRunner scenario={newsletter} />);
+		const click = (testId: string): void =>
+			root().querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.click();
+		const log = (): string[] =>
+			Array.from(
+				root().querySelectorAll(`[data-testid="${TEST_IDS.action}"]`),
+				(entry) =>
+					[
+						entry.getAttribute("data-action-id"),
+						entry.getAttribute("data-action-kind"),
+						entry.getAttribute("data-action-state"),
+					].join(":"),
+			);
+
+		click(TEST_IDS.previous);
+		click(TEST_IDS.reset);
+
+		await waitFor(() => {
+			expect(log()).toHaveLength(2);
+			expect(log().filter((entry) => entry.endsWith(":pending"))).toEqual([]);
+		});
+		expect(root().getAttribute("data-step")).toBe("email");
+		expect(
+			root().querySelector(`[data-testid="${TEST_IDS.errorBanner}"]`),
+		).toBeNull();
+		expectKnownMismatch(
+			"FINDING-3: a binding's navigation resolves true after a reset superseded it",
+			{
+				expected: ["1:previous:refused", "2:reset:ok"],
+				observed: ["1:previous:ok", "2:reset:ok"],
+				actual: log(),
+			},
+		);
 	});
 
 	it("starts with no action logged and every goTo option unticked", () => {

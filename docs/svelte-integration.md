@@ -235,10 +235,12 @@ can pass `wizard.goNext` straight to `onclick`. They resolve `true` when the wiz
 (or submitted, or completed) and `false` when it did not:
 
 - Validation failed. The messages are in `validationErrors`.
-- The move was refused: another navigation is in flight, there is no step to go to, or the
-  target is disabled.
+- The move was refused: another navigation or a `cancel()` is in flight, there is no step to
+  go to, or the target is disabled.
 - Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error
   goes to your `onError` callback, or to `console.error` when no `onError` is set.
+- The wizard was destroyed (see [Lifecycle](#lifecycle-autodestroy-and-destroy)). Nothing runs
+  and nothing is reported.
 
 ```typescript
 if (await wizard.goNext()) {
@@ -284,6 +286,14 @@ Loading flags are owned by `WizardStateManager`, the same model React uses:
 navigation method toggles `isNavigating`, and `reset` / `cancel` / `restore` run through
 `manager.runReset` / `runCancel` / `runRestore` so `wizard.loading` stays accurate for them
 too.
+
+`reset()` does not wait for a navigation or a submit that is in flight: that call is dropped
+at its next step, the wizard can be used at once, and an error its request raises later is
+not reported. `cancel()` owns the wizard while its handlers run: `isNavigating` is `true`
+and navigation and `submit()` resolve `false` without validating anything. A second
+`cancel()` during that time joins the first (the handlers run once), and a `reset()` during
+it takes the wizard over, so the cancel does not reset a second time. `cancel()` rejects if
+a handler throws; the wizard is reset all the same.
 
 `isLoadingStep` is the one loading flag the manager does not track: it mirrors the machine's `isLoadingStep` (`true` while a lazy step's implementation loads) and is never set by `actions.preloadStep`, which never rejects. See [Lazy Steps](./defining-wizards.md#lazy-steps).
 
@@ -345,6 +355,14 @@ await wizard.destroy();
 `destroy()` is idempotent and safe to fire-and-forget (`void wizard.destroy()`), which is
 what the `onDestroy` registration does because Svelte's `onDestroy` is synchronous-only.
 Plugin `destroy()` hooks are async and their rejections are isolated inside the plugin host.
+
+A destroyed wizard does nothing more, from the call on. A `submit()` that was waiting for a
+validator does not go on to `onSubmit` and `onComplete`, and whatever you kept of the wizard
+is inert: `goNext` / `goPrevious` / `goTo` and `actions.submit` resolve `false`, the data
+actions, `reset`, `restore` and a field's `set` / `value` do nothing, `actions.validate` and
+`validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no
+steps), and `actions.cancel` rejects with `WizardDestroyedError`, because the cancel handlers
+did not run. The stores and getters keep their last values.
 
 ## Sharing a wizard through context
 

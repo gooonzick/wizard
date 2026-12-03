@@ -81,7 +81,7 @@ Navigation and `actions.submit()` resolve `true` when the wizard moved (or submi
 | `canSubmit` | `() => Promise<boolean>` | |
 | `submit` | `() => Promise<boolean>` | Toggles `isSubmitting`. Resolves `false` when the step was not submitted. |
 | `reset` | `(data?: T) => void` | Fire-and-forget; errors → `onError` (else `console.error`). |
-| `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. |
+| `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. Holds `isNavigating` and refuses navigation and `submit` (they resolve `false`) until then. A second call joins the pending one; a `reset()` during it supersedes it. Rejects if `onCancel` throws. |
 | `serialize` | `() => WizardSerializedState<T>` | |
 | `restore` | `(state: WizardSerializedState<T>) => void` | Fire-and-forget; `WizardRestoreError` → `onError` (else `console.error`). |
 | `preloadStep` | `(stepId: StepId) => Promise<void>` | Prefetches a lazy step's implementation (WIZ-013). Does not set `isLoadingStep`; never rejects (safe to fire and forget — failures are reported by the navigation that needs the step). |
@@ -93,7 +93,7 @@ Navigation and `actions.submit()` resolve `true` when the wizard moved (or submi
 | `field(key)` | `<K extends keyof T>(key: K) => WizardField<T[K]>` | Stable per key. |
 | `getMachine()` | `WizardMachine<T>` | |
 | `getManager()` | `WizardStateManager<T>` | |
-| `destroy()` | `Promise<void>` | Idempotent. |
+| `destroy()` | `Promise<void>` | Idempotent. Terminal: afterwards navigation, `submit` and `canSubmit` resolve `false`, the data actions, `reset`, `restore` and a field's setter do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`. |
 | `isDestroyed` | `boolean` | |
 
 ### `WizardField<V>`

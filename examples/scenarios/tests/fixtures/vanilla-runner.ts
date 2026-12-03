@@ -87,8 +87,11 @@ function h<K extends keyof HTMLElementTagNameMap>(
  *   runner and a binding: a step that asserts them while a guard or a
  *   resolver is in flight is marked for the bindings, or asserts only what
  *   both show.
- * - `isNavigating` is counted for the whole of `cancel()`, also when another
- *   navigation settles meanwhile (FINDING-24).
+ *
+ * Where it does the same as the manager, in its own code: `isNavigating` is
+ * on for the whole of a `cancel()`, whatever settles meanwhile; a second
+ * `cancel()` joins the one that is pending; and a cancel that a `reset()`
+ * superseded leaves the flags of the session after it alone.
  *
  * Where it copies the bindings, bug included: a navigation that the machine
  * resolves is reported as `true`, also after a veto or a reset (FINDING-2,
@@ -154,6 +157,8 @@ export function mountVanillaRunner(
 	// cancel() force them off and forget the calls that were in flight.
 	const inFlight = { isValidating: 0, isSubmitting: 0, isNavigating: 0 };
 	let epoch = 0;
+	/** The machine's cancel() this runner is waiting for, to tell a join. */
+	let pendingCancel: Promise<void> | null = null;
 	const track = async <R>(
 		flagName: keyof typeof inFlight,
 		operation: () => Promise<R>,
@@ -245,15 +250,34 @@ export function mountVanillaRunner(
 			machine.reset(data);
 		},
 		cancel: async () => {
+			let cancelling: Promise<void> | undefined;
+			if (pendingCancel) {
+				// The machine hands back the promise of its pending cancel to a
+				// call that joins it: that cancel holds the flag already.
+				cancelling = machine.cancel();
+				if (cancelling === pendingCancel) {
+					return cancelling;
+				}
+			}
 			epoch += 1;
+			const startedIn = epoch;
 			inFlight.isValidating = 0;
 			inFlight.isSubmitting = 0;
 			inFlight.isNavigating = 1;
 			update();
+			cancelling ??= machine.cancel();
+			pendingCancel = cancelling;
 			try {
-				await machine.cancel();
+				await cancelling;
 			} finally {
-				forceIdle();
+				if (pendingCancel === cancelling) {
+					pendingCancel = null;
+				}
+				// After a reset during the cancel the flags belong to the new
+				// session: a cancel that was superseded leaves them alone.
+				if (startedIn === epoch) {
+					forceIdle();
+				}
 			}
 		},
 		validate: () =>

@@ -111,6 +111,7 @@ export const FEATURE_GROUPS = {
 		"RouterContext",
 		"WizardEvents.onError",
 		"WizardAbortError",
+		"WizardDestroyedError",
 		"WizardRestoreError",
 		"WizardStepLoadError",
 	],

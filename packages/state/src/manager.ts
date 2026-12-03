@@ -42,6 +42,9 @@ export class WizardStateManager<T extends WizardData> {
 		isSubmitting: 0,
 		isNavigating: 0,
 	};
+	// The promise of the machine's cancel() that runCancel() is waiting for, so
+	// a second runCancel() can tell that it joined that cancel.
+	private pendingCancel: Promise<void> | null = null;
 	// Bumped whenever the flags are forced off (reset/restore/cancel). A tracked
 	// operation that started in an older epoch was aborted by that force-off, so
 	// its later release is ignored instead of stealing a newer operation's count.
@@ -632,25 +635,57 @@ export class WizardStateManager<T extends WizardData> {
 	/**
 	 * Cancel the wizard.
 	 *
-	 * Sets isNavigating + notifies "loading", awaits the machine's cancel()
-	 * (which always resets, then rejects if a cancel handler threw), then clears
-	 * the loading flags + notifies "loading". Rejections from the machine
-	 * propagate to the caller.
+	 * `isNavigating` is on for as long as the machine's cancel() is pending:
+	 * the cancel holds a counted reference on the flag, like a navigation does
+	 * through trackLoading(), so a navigation that is refused meanwhile (the
+	 * machine is busy while it cancels), or a validate() that settles, cannot
+	 * turn the flag off under it. When the cancel has ended (it always resets,
+	 * then rejects if a cancel handler threw) every loading flag is forced off.
+	 * Rejections from the machine propagate to the caller.
 	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 *
+	 * A second runCancel() while one is pending joins it, as the machine's
+	 * cancel() does: it resolves or rejects with the first and changes no flag.
+	 *
+	 * A runReset() / runRestore() during a pending cancel supersedes it in the
+	 * machine and forces the flags off; the superseded cancel then leaves the
+	 * flags alone when its handler answers, so it cannot clear the flag of an
+	 * operation the new session has started meanwhile.
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
 	 * machine's onStateChange auto-routing.
 	 */
 	async runCancel(): Promise<void> {
+		let cancelling: Promise<void> | undefined;
+		if (this.pendingCancel) {
+			// The machine hands back the promise of its pending cancel when this
+			// call joins it. Anything else is a new cancel: the pending one was
+			// superseded (a reset or a restore) and has nothing left to do.
+			cancelling = this.machine.cancel();
+			if (cancelling === this.pendingCancel) {
+				return cancelling;
+			}
+		}
 		// machine.cancel() supersedes any in-flight transition immediately, so
 		// release their references now: one settling while the cancel handlers
 		// run must not clear the isNavigating flag cancel() is holding.
 		this.discardLoadingRefs();
+		const epoch = this.loadingEpoch;
+		this.loadingCounts.isNavigating += 1;
 		this.setLoadingState({ isNavigating: true });
+		cancelling ??= this.machine.cancel();
+		this.pendingCancel = cancelling;
 		try {
-			await this.machine.cancel();
+			await cancelling;
 		} finally {
-			this.forceLoadingOff();
+			if (this.pendingCancel === cancelling) {
+				this.pendingCancel = null;
+			}
+			// A newer epoch means a reset, a restore or a later cancel forced the
+			// flags off meanwhile and owns them now.
+			if (epoch === this.loadingEpoch) {
+				this.forceLoadingOff();
+			}
 		}
 	}
 

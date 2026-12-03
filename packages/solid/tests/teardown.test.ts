@@ -72,27 +72,20 @@ describe("teardown", () => {
 		expect(destroyPlugin).toHaveBeenCalledTimes(1);
 	});
 
-	it("T5: after destroy() the binding stops following the machine", async () => {
+	it("T5: after destroy() neither the machine nor the binding takes a write", async () => {
 		const wizard = makeWizard();
 		await flush();
 
 		await wizard.destroy();
 		expect(wizard.isDestroyed).toBe(true);
 
-		// core's destroy() only tears down plugins: the machine itself still
-		// accepts writes. The binding must no longer mirror them.
-		let accepted = true;
-		try {
-			wizard.getMachine().updateField("name", "x");
-		} catch {
-			accepted = false;
-		}
+		// A destroyed machine refuses writes without throwing, so there is
+		// nothing below the binding it could fail to mirror.
+		expect(() => wizard.getMachine().updateField("name", "x")).not.toThrow();
+		wizard.actions.updateField("name", "y");
 		await flush();
 
 		expect(wizard.data.name).toBe("");
-		if (accepted) {
-			// Proves the write really happened below the binding.
-			expect(wizard.getMachine().snapshot.data.name).toBe("x");
-		}
+		expect(wizard.getMachine().snapshot.data.name).toBe("");
 	});
 });

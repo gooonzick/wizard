@@ -121,6 +121,10 @@ interface UseWizardActions<T> {
 
 **Navigation results.** `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set.
 
+**`cancel()`.** `cancel()` owns the wizard while its handlers run: `isNavigating` is `true`, navigation and `submit` resolve `false`, a second `cancel()` joins the first (the handlers run once), and a `reset()` during it takes the wizard over (the cancel does not reset a second time).
+
+**After unmount.** After the wizard is destroyed (its component unmounted) the actions are inert: navigation, `submit` and `canSubmit` resolve `false`, the data actions, `reset` and `restore` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
+
 **Loading flags** mirror the shared `WizardStateManager` (the same manager every binding uses). Flags are reference-counted: a flag stays `true` until the last tracked operation holding it settles. So when a double-clicked Next is refused as busy (the second call resolves `false`), `isNavigating` stays `true` until the first navigation finishes. `reset()`, `restore()` and `cancel()` clear all flags.
 
 **`reset(data?)`** passes `data` to the machine with Vue reactivity stripped (see **Reactive inputs** above). `reset(X)` makes `X` the new reset baseline, so a later `reset()` returns to `X`. `reset()` and `restore()` do not throw. A failure, such as a `WizardRestoreError` from a malformed snapshot, is sent to `onError` on the next microtask, or logged with `console.error` when there is no `onError`.

@@ -421,7 +421,7 @@ Every loaded hook must be a function — a non-function `validate`, `onEnter`, `
 
 **When it loads.** The first time the implementation is needed: navigating into or out of the step (before `beforeTransition`, `onLeave` and any state change; a never-entered initial step is not loaded when left — see **Initial lazy step** below), validating or submitting it, or entering it as the initial step. `validateAll()` loads every enabled lazy step. A successful load is cached for the lifetime of the machine (it survives `reset()`); `goTo(id, { skipLifecycle: true })` does not load the target step; the current step is still loaded for validation unless `skipValidation` is also set.
 
-**Loading state.** `snapshot.isLoadingStep` (and `isLoadingStep` in every binding's loading slice) is `true` while the current or target step loads in the foreground (navigation, `submit()`, the initial step) — show a spinner with it. Background loads (`preloadStep()`, `validateAll()`, `canSubmit()`) never set it. If the user moves to another step (for example with `goTo(id, { skipLifecycle: true })`) while the load for the step they left is still pending, that load's result is dropped, and `isLoadingStep` can stay `true` until the abandoned load settles. After `destroy()` no loading flag flips and a navigation that still needs a load is a silent no-op (loaders may still run after `destroy()`; navigation into already-loaded or eager steps behaves as before).
+**Loading state.** `snapshot.isLoadingStep` (and `isLoadingStep` in every binding's loading slice) is `true` while the current or target step loads in the foreground (navigation, `submit()`, the initial step) — show a spinner with it. Background loads (`preloadStep()`, `validateAll()`, `canSubmit()`) never set it. If the user moves to another step (for example with `goTo(id, { skipLifecycle: true })`) while the load for the step they left is still pending, that load's result is dropped, and `isLoadingStep` can stay `true` until the abandoned load settles. After `destroy()` no loading flag flips, and a navigation that was waiting for a load stops there (a loader that has started still runs to its end). A destroyed wizard starts no new load: see [Reset, cancel and destroy while the wizard is working](#reset-cancel-and-destroy-while-the-wizard-is-working).
 
 **Prefetching.** `machine.preloadStep("documents")` starts the load without navigating — e.g. on hover of "Next". It does not set `isLoadingStep`, is not reported through `onError`, and **rejects** with `WizardStepLoadError` when the load fails (or `WizardNavigationError` for an unknown step id), so a fire-and-forget call on the machine must handle the rejection. In a binding, `actions.preloadStep(id)` is meant for exactly that use and **never rejects**: failures are swallowed there and reported by the navigation that needs the step.
 
@@ -439,6 +439,46 @@ When a background load (`preloadStep()` or `validateAll()`) replaces the definit
 **Initial lazy step.** If the initial step's load fails, its `onEnter` and `events.onStepEnter` have not run — the step has not been entered. They run once, the next time the step is used — validated by `validate()`, `canSubmit()`, or the validation in `goNext()`, `goTo()` and `submit()` — while it is still the current step. Operations that use the step while that entry is running (another `validate()`, `goNext()`, `submit()`, leaving the step unless `skipLifecycle` is set) wait for its `onEnter` to finish instead of running it again. Lifecycle hooks of a step run only if the step was entered, so leaving it without validation (`goPrevious()`, `goTo(id, { skipValidation: true })`) does not load it and skips its `onLeave` and `events.onStepLeave` (a skeleton `onLeave` on that step does not run either); `beforeTransition` / `afterTransition`, history and statuses behave as usual. Coming back to it later loads it as the target and enters it normally. The same applies while the initial step's first load is still in flight: leaving it (without validation) does not wait for that load and skips its leave hooks, and when the load settles the step is not entered (a failure is not reported). `reset()`, `cancel()` and `restore()` discard the pending entry.
 
 **Validation.** `validate()` on an unloaded lazy step resolves `{ valid: false, errors: { general: "Failed to load step" } }` when the load fails; `validateAll()` marks the step invalid with `errors._error`. If the user moves to another step while `validate()` is waiting for the load, the step they left is neither validated nor reported — `validate()` validates the **new** current step instead. A `validate()` superseded by `reset()` / `cancel()` / `restore()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`. The `AbortSignal` is checked only when `validate()` is called: aborting while it waits for the load does not reject it.
+
+### Reset, cancel and destroy while the wizard is working
+
+A navigation (`goNext`, `goPrevious`, `goBack`, `goTo`) and a `submit()` own the wizard while they run. `machine.isBusy` is `true`, and a second navigation or submit is refused with a `WizardNavigationError` whose `reason` is `"busy"` (a binding resolves `false`). A busy refusal is not reported to `onError`.
+
+Such an operation spends most of its time waiting for your code: a validator, `onSubmit`, a transition resolver, a plugin's `beforeTransition`, `onLeave`, a lazy load, `onEnter`, `onComplete`. This section says what happens when the wizard is reset, cancelled, restored or destroyed during that wait.
+
+**`reset()`, `cancel()` and `restore()` start a new session.** The operation that was waiting is *superseded*:
+
+- **The wizard is free at once.** After `reset()` or `restore()` returns, `isBusy` is `false` and the new session can navigate, whether the abandoned request answers a second later or never. (`cancel()` then holds the wizard itself, see below.)
+- **The abandoned operation stops at its next step.** When its request answers, nothing more runs: no further hook, no `onComplete`, no event, no state change. The promise of the machine's method resolves.
+- **A late failure reaches nobody.** When the abandoned request fails instead (a `401` because the session it belonged to is over), `onError` and the plugins' `onError` are not called and the promise still resolves. The error belongs to a session that no longer exists.
+- **The request itself is not taken back.** A hook that had already asked a server gets its answer. The wizard stops itself, not the network: make such requests safe to arrive late (an idempotency key, a session id the server checks), or pass an `AbortSignal` of your own to `fetch`.
+
+`validate()` is not a navigation. It takes no lock and is not refused while the wizard is busy; one that is superseded writes nothing.
+
+**`cancel()` owns the wizard while its handlers run.** It supersedes whatever was in flight, awaits `definition.onCancel` and then `events.onCancel`, and resets.
+
+- Until it has reset, `isBusy` is `true` and every navigation and `submit()` is refused as busy: a wizard that is being abandoned neither moves nor completes. Data can still be written and `validate()` still runs; the reset discards both.
+- A second `cancel()` while one is pending **joins** it. It returns the same promise, and no handler runs twice.
+- A `reset()` or a `restore()` while it is pending **supersedes** it, like any other operation: a handler that has not started is not called, the cancel does not reset a second time, a handler that fails late is not reported, and the promise resolves. What is entered after the reset stays.
+- A handler that throws does not stop the reset. The error is reported (phase `"lifecycle"`) and `cancel()` rejects with it.
+
+**`destroy()` is terminal.** A binding calls it when the component that created the wizard unmounts. It takes effect with the call, before the returned promise settles and before the plugins have finished their teardown.
+
+| | After `destroy()` |
+| --- | --- |
+| An operation in flight (a navigation, `submit()`, `validate()`, `cancel()`, the entry of the first step) | Stops where it is waiting: no further hook, no `onComplete`, no event, no `onError`. Its promise resolves. A request it had sent is not taken back. |
+| `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep`, `submit`, `cancel` | Reject with `WizardDestroyedError`: a command says that it was not carried out. No validator, hook, guard or handler runs, and `onError` is not called. |
+| `validate()`, `validateAll()` | Answer "not valid" without running a validator: `validate()` resolves `{ valid: false, errors: { general: "Validation error occurred" } }`, `validateAll()` resolves `{ valid: false, steps: [], firstInvalidStepId: null, invalidStepIds: [] }`. Nothing is written. |
+| `updateData`, `updateField`, `setData`, `reset`, `restore`, `setStepStatus`, `clearHistory` | Do nothing and do not throw. An `updateData` updater is not called. |
+| `canSubmit()` | Resolves `false`. |
+| `preloadStep()` | Resolves without loading anything. |
+| `watchField()` | Returns an unsubscribe function; the watcher is never called. |
+| `snapshot`, `currentStep`, `serialize()`, `getStepStatus()`, `visited`, `history`, `getNextStepId()`, `getPreviousStepId()`, `getAvailableSteps()`, `canNavigateToStep()` | Keep answering, with the state the wizard was destroyed in. `isBusy` is `false`, `isDestroyed` is `true`. |
+| `use()` | Throws `WizardConfigurationError`. |
+
+So an order is not placed for a user who has left the page: a `submit()` that was waiting for its validator when the component unmounted does not go on to `onSubmit` and `onComplete`. And actions that outlive their wizard (kept in a ref, a closure of a timer, a toast) are inert: in a binding, navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
+
+The commands reject and the validations do not for a reason. An effect that validates when the data changes can run once more with the actions of a wizard that is gone (React StrictMode does exactly that), and nothing is lost when it gets "not valid" for an answer. A `cancel()` that arrives too late has lost something: `definition.onCancel`, the server-side half of the cancel, did not run, and the rejection says so. To cancel a wizard when its component goes away, call `cancel()` in the handler that closes it, before the unmount, not in the cleanup of an effect: by then the wizard is destroyed.
 
 ### Using Context in Validation
 

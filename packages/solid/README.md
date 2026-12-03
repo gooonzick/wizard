@@ -98,7 +98,7 @@ export function Signup() {
 
 ## Lifecycle
 
-Created inside a component or `createRoot`, the wizard is destroyed with its owner (`autoDestroy: true` by default). Created elsewhere (module scope, a shared store), call `await wizard.destroy()` yourself.
+Created inside a component or `createRoot`, the wizard is destroyed with its owner (`autoDestroy: true` by default). Created elsewhere (module scope, a shared store), call `await wizard.destroy()` yourself. A destroyed wizard does nothing more: navigation and `submit` resolve `false`, data actions and `reset` do nothing, `validate` and `validateAll` run no validator, and `cancel` rejects with `WizardDestroyedError`.
 
 ## Errors
 

@@ -38,7 +38,7 @@ function startCheckIn(options: CheckInOptions = {}) {
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("flight-check-in: a lookup superseded by a reset", () => {
-	it("resolves the abandoned goNext() and keeps the machine busy until then", async () => {
+	it("resolves the abandoned goNext(), and the reset frees the machine at once", async () => {
 		const { machine, fixture, errors, fillBooking } = startCheckIn({
 			hold: [LOOKUP],
 		});
@@ -51,32 +51,65 @@ describe("flight-check-in: a lookup superseded by a reset", () => {
 
 		// The session timeout.
 		machine.reset();
+		expect(machine.isBusy).toBe(false);
 		await settled();
 		expect(machine.snapshot.currentStepId).toBe("booking");
-		// FINDING-35, as it is today: the lock still belongs to the abandoned
-		// navigation, so the new session cannot move, and the refusal says
-		// "busy". These three assertions change when the reset releases it.
-		expect(machine.isBusy).toBe(true);
-		fillBooking();
-		await expect(machine.goNext()).rejects.toMatchObject({
-			name: "WizardNavigationError",
-			reason: "busy",
-		});
-		expect(fixture.lookups).toEqual([REFERENCE]);
+
+		// The lock belonged to the navigation that was abandoned, and went
+		// with it: the new session moves while the old lookup is still open.
+		machine.updateField("bookingRef", "H4T9XZ");
+		machine.updateField("lastName", "Hopper");
+		await machine.goNext();
+		expect(machine.snapshot.currentStepId).toBe("passengers");
+		expect(fixture.lookups).toEqual([REFERENCE, "H4T9XZ"]);
+		expect(fixture.gates.waiting()).toEqual([LOOKUP]);
+		expect(machine.isBusy).toBe(false);
 
 		fixture.gates.release(LOOKUP);
-		// A superseded navigation is a silent no-op: it resolves.
+		// A superseded navigation is a silent no-op: it resolves, and the
+		// session after it hears nothing of the booking it found.
 		await expect(moving).resolves.toBeUndefined();
+		await settled();
 		expect(machine.isBusy).toBe(false);
-		expect(machine.snapshot.currentStepId).toBe("booking");
+		expect(machine.snapshot.currentStepId).toBe("passengers");
+		expect(machine.snapshot.data).toMatchObject({
+			bookingRef: "H4T9XZ",
+			lastName: "Hopper",
+		});
 		expect(machine.snapshot.isValid).toBe(true);
 		expect(machine.snapshot.validationErrors).toBeUndefined();
 		expect(errors).toEqual([]);
-
-		// The lock is free again.
-		await machine.goNext();
-		expect(machine.snapshot.currentStepId).toBe("passengers");
 		await machine.destroy();
+	});
+
+	it("a lookup that never returns does not keep the new session busy", async () => {
+		const { machine, fixture, errors, fillBooking } = startCheckIn({
+			hold: [LOOKUP],
+		});
+		await settled();
+		const untouched = machine.serialize();
+		fillBooking();
+		void machine.goNext();
+		await settled();
+
+		for (const supersede of [
+			() => machine.reset(),
+			() => machine.cancel(),
+			() => machine.restore(untouched),
+		]) {
+			// Each of the three ends the session of whatever is in flight.
+			await supersede();
+			expect(machine.isBusy).toBe(false);
+			machine.updateField("bookingRef", "H4T9XZ");
+			machine.updateField("lastName", "Hopper");
+			await machine.goNext();
+			expect(machine.snapshot.currentStepId).toBe("passengers");
+		}
+		// The first lookup is still waiting for its answer.
+		expect(fixture.gates.waiting()).toEqual([LOOKUP]);
+		expect(errors).toEqual([]);
+		await machine.destroy();
+		fixture.gates.release(LOOKUP);
 	});
 
 	it("writes nothing when a superseded validate() comes back", async () => {
