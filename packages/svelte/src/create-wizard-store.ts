@@ -1,5 +1,9 @@
 import type { WizardData } from "@wizardkit/core";
-import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+import {
+	createMachineAndManager,
+	createWizardActions,
+	toError,
+} from "@wizardkit/state";
 import { onDestroy } from "svelte";
 import type { Writable } from "svelte/store";
 import { createChannelStore } from "./internal/channel-store";
@@ -81,9 +85,7 @@ export function createWizardStore<T extends WizardData>(
 	// malformed snapshot raising WizardRestoreError) surface on `onError`.
 	const { goNext, goPrevious, goBack, goTo, goToStep, ...actions } =
 		createWizardActions(manager, (error: unknown): void => {
-			callbacks.onError?.(
-				error instanceof Error ? error : new Error(String(error)),
-			);
+			callbacks.onError?.(toError(error));
 		});
 
 	// ---- field stores ----

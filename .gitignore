@@ -32,6 +32,10 @@ dist-ssr
 *.sln
 *.sw?
 **/coverage
+# Throwaway test files for a scenario that is not registered yet
+# (examples/scenarios/README.md, "While a scenario is not registered yet").
+*.dev.test.ts
+*.dev.test.tsx
 .pnpm-store
 .agent
 .devcontainer/

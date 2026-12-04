@@ -6,6 +6,7 @@ A deliberately minimal Vite + Solid app demonstrating
 ```bash
 pnpm --filter @wizardkit/solid-example dev
 pnpm --filter @wizardkit/solid-example build
+pnpm --filter @wizardkit/solid-example test   # needs built packages: run `pnpm build` first
 ```
 
 ## What it shows
@@ -14,6 +15,7 @@ pnpm --filter @wizardkit/solid-example build
 | --- | ---- | ------ |
 | **createWizard** | `src/BasicExample.tsx` | `createWizard`, reactive getters, `field()` two-way binding, `<Switch>/<Match>` on `currentStepId`, progress, validation errors, `isNavigating`, `submit()`, `reset()` |
 | **Context** | `src/ContextExample.tsx` + `src/ContextChild.tsx` | `<WizardProvider>` / `useWizardContext()` — the child binds a field without receiving a single prop |
+| **Scenarios** | `src/scenarios/ScenariosExample.tsx` + `src/scenarios/ScenarioRunner.tsx` | The catalog of [`@wizardkit/example-scenarios`](../scenarios): one generic runner renders every scenario from its field specs. `tests/` runs each scenario's walkthroughs and the runner probes through it |
 
 The wizard definition itself is framework-agnostic and lives in `src/wizard/` (identical to the Svelte example).
 

@@ -99,6 +99,8 @@ interface UseWizardLoading {
   isNavigating: ComputedRef<boolean>;
   /** True while a lazy step's implementation loads (WIZ-013). Mirrored from the machine. */
   isLoadingStep: ComputedRef<boolean>;
+  /** True while the first step is entered (after mount, reset, cancel): its onEnter or lazy load is pending. Mirrored from the machine; a flag, not a lock. */
+  isEntering: ComputedRef<boolean>;
 }
 
 interface UseWizardActions<T> {
@@ -119,7 +121,11 @@ interface UseWizardActions<T> {
 }
 ```
 
-**Navigation results.** `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set.
+**Navigation results.** `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: also for a move a plugin vetoed, a move a `reset()` / `cancel()` / `restore()` superseded or a change of the data dropped, a target whose `onEnter` threw (the wizard stays where it was) and Back on a completed wizard. They never reject. On a validation failure the messages are in `validationErrors`. A thrown error (from the definition's `onComplete`, a hook, a resolver or a lazy step load) goes to `onError`, or to `console.error` when no `onError` is set. A callback that throws (`onStepEnter`, `onComplete`, …) is reported there too, and the move or the completion stands.
+
+**`cancel()`.** `cancel()` owns the wizard while its handlers run: `isNavigating` is `true`, navigation and `submit` resolve `false`, a second `cancel()` joins the first (the handlers run once), and a `reset()` during it takes the wizard over (the cancel does not reset a second time).
+
+**After unmount.** After the wizard is destroyed (its component unmounted) the actions are inert: navigation, `submit` and `canSubmit` resolve `false`, the data actions, `reset` and `restore` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
 
 **Loading flags** mirror the shared `WizardStateManager` (the same manager every binding uses). Flags are reference-counted: a flag stays `true` until the last tracked operation holding it settles. So when a double-clicked Next is refused as busy (the second call resolves `false`), `isNavigating` stays `true` until the first navigation finishes. `reset()`, `restore()` and `cancel()` clear all flags.
 
@@ -178,7 +184,7 @@ For fine-grained subscriptions, use `WizardProvider` with these composables:
 const { data, currentStepId, currentStep, isCompleted } = useWizardData<T>();
 const { canGoNext, canGoPrevious, canGoBack, goNext, goPrevious, goTo, ... } = useWizardNavigation();
 const { isValid, validationErrors } = useWizardValidation();
-const { isValidating, isSubmitting, isNavigating, isLoadingStep } = useWizardLoading();
+const { isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering } = useWizardLoading();
 const {
   updateField,
   updateData,

@@ -86,6 +86,8 @@ interface UseWizardLoading {
   isNavigating: boolean;
   /** True while a lazy step's implementation loads (WIZ-013). Not an operation flag: mirrored from the machine. */
   isLoadingStep: boolean;
+  /** True while the first step is entered (after mount, reset, cancel): its onEnter or lazy load is pending. Mirrored from the machine; a flag, not a lock. */
+  isEntering: boolean;
 }
 
 interface UseWizardActions<T> {
@@ -137,7 +139,7 @@ const { canGoNext, canGoPrevious, goNext, goPrevious, goTo, ... } = useWizardNav
 const { isValid, validationErrors } = useWizardValidation();
 
 // Only subscribes to loading changes
-const { isValidating, isSubmitting, isNavigating, isLoadingStep } = useWizardLoading();
+const { isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering } = useWizardLoading();
 
 // Actions (stable, doesn't cause re-renders)
 const {

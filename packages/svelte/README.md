@@ -183,7 +183,7 @@ creation — they are not reactive; recreate the store to reconfigure):
 | `state` | `Readable<WizardStoreState<T>>` | `currentStepId`, `currentStep`, `data`, `isCompleted`, `stepStatuses`, `progress` |
 | `validation` | `Readable<WizardStoreValidation>` | `isValid`, `validationErrors` |
 | `navigation` | `Readable<WizardStoreNavigation>` | `canGoNext`, `canGoPrevious`, `canGoBack`, `isFirstStep`, `isLastStep`, `visitedSteps`, `availableSteps`, `stepHistory` |
-| `loading` | `Readable<WizardStoreLoading>` | `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep` |
+| `loading` | `Readable<WizardStoreLoading>` | `isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, `isEntering` |
 | `actions` | `WizardStoreActions<T>` | see below |
 | `goNext` / `goPrevious` / `goTo` | `() => Promise<boolean>` | flat navigation methods; resolve `false` when the wizard did not move, never reject |
 | `goBack` / `goToStep` | deprecated | use `goPrevious()` / `goTo(stepId)` |
@@ -228,7 +228,7 @@ creation and on every step change), so they are correct on first paint for synch
 The seed is conservative: a step whose `next` is an async resolver starts as "not last". The
 authoritative values land one microtask later, once `getNextStepId()` / `getPreviousStepId()` /
 `getAvailableSteps()` resolve; until then `canGoPrevious` is `false` and `availableSteps` is
-empty on the first snapshot. This is identical in React, Vue and Solid. In tests, `await` a
+empty on the first snapshot. Every change starts a new computation and the latest wins: an answer that belongs to a step the wizard has left, or to a session a `reset()` ended, is dropped. A slow `next` resolver holds up only `canGoNext` and `isLastStep`; `canGoPrevious` and `availableSteps` land a task after they are answered. On a completed wizard `canGoNext` and `canGoPrevious` are `false`: every move is refused there. This is identical in React, Vue and Solid. In tests, `await` a
 macrotask (`new Promise((r) => setTimeout(r, 0))`) before asserting `canGoPrevious` or
 `availableSteps`.
 
@@ -237,10 +237,15 @@ macrotask (`new Promise((r) => setTimeout(r, 0))`) before asserting `canGoPrevio
 Setting a field to its current value produces no state change, no `onDataChange`, and no
 store emission. Do not assume `field.set(v)` always emits.
 
-### `restore()` emits twice
+### Data that changes while Next or Finish is working
 
-The machine writes the restored state synchronously and then fires a fire-and-forget
-`validate()`, producing a second, asynchronous emission.
+A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the completion handler has been called (the user types during a slow check), the wizard drops the move: nothing further runs, nothing is reported, and it stays on its step. Lock a step's inputs while `isNavigating` or `isSubmitting` is on. A validator that throws shows as `isValid: false` with `validationErrors` set to `{ general: "Validation error occurred" }`, next to the error `onError` receives. See [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
+
+### `restore()` emits once
+
+The machine writes the restored state synchronously, its validation state included, and
+runs no validator afterwards: one emission per restore. Only a lazy step that is restored
+before it was loaded emits again, when `isLoadingStep` turns on and off for its load.
 
 ### Lifetime is not tied to subscribers
 

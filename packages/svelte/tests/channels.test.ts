@@ -50,6 +50,7 @@ describe("channel sub-stores", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
 	});
 
@@ -108,7 +109,36 @@ describe("channel sub-stores", () => {
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: false,
+			isEntering: false,
 		});
+		unsubscribe();
+	});
+
+	it("C5: restore() emits the validation store once, with the serialized state (FINDING-27)", async () => {
+		const wizard = makeStore();
+		await flush();
+		// Saved on the first step before anybody pressed Next: the name is
+		// empty, the step is valid and has no errors.
+		const saved = wizard.actions.serialize();
+		wizard.actions.updateField("name", "Ada");
+		await flush();
+
+		const seen: WizardStoreValidation[] = [];
+		const unsubscribe = wizard.validation.subscribe((v) => {
+			seen.push(v);
+		});
+		seen.length = 0;
+
+		wizard.actions.restore(saved);
+		await flush();
+		await flush();
+
+		expect(seen).toHaveLength(1);
+		expect(seen[0]).toMatchObject({
+			isValid: true,
+			validationErrors: undefined,
+		});
+		expect(wizard.actions.serialize()).toEqual(saved);
 		unsubscribe();
 	});
 });

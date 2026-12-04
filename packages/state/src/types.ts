@@ -40,7 +40,7 @@ export interface ValidationState {
 
 /**
  * Loading flags. `isValidating` / `isSubmitting` / `isNavigating` are UI flags
- * owned by the manager; `isLoadingStep` mirrors the machine.
+ * owned by the manager; `isLoadingStep` and `isEntering` mirror the machine.
  */
 export interface LoadingState {
 	isValidating: boolean;
@@ -52,10 +52,22 @@ export interface LoadingState {
 	 * `trackLoading()`).
 	 */
 	isLoadingStep: boolean;
+	/**
+	 * The wizard is entering the step a session starts on: after it was
+	 * built, a `reset()` or a `cancel()`, until that step's `onEnter` (and the
+	 * load of a lazy initial step) has settled. Mirrors
+	 * `machine.snapshot.isEntering` (owned by the machine, not by
+	 * `trackLoading()`). A flag, not a lock: nothing is refused while it is
+	 * on. A `restore()` during the entry turns it off.
+	 */
+	isEntering: boolean;
 }
 
 /** Loading flags owned by the manager's reference-counted `trackLoading()`. */
-export type TrackedLoadingFlag = Exclude<keyof LoadingState, "isLoadingStep">;
+export type TrackedLoadingFlag = Exclude<
+	keyof LoadingState,
+	"isLoadingStep" | "isEntering"
+>;
 
 /**
  * State snapshot interface for wizard state

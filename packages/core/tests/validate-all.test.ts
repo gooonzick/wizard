@@ -205,6 +205,178 @@ describe("WizardMachine.validateAll", () => {
 		expect(pluginOnError).not.toHaveBeenCalled();
 	});
 
+	describe("a failing enabled guard (FINDING-38)", () => {
+		type Data = { n: number };
+		const rulesMissing = (): boolean => {
+			throw new Error("Underwriting rules are unavailable");
+		};
+		const rulesRejected = (): Promise<boolean> =>
+			Promise.reject(new Error("Underwriting rules are unavailable"));
+
+		/** `a → b → c`; the guard of `b` fails while `broken.on`. */
+		function setup(
+			how: "throws" | "rejects",
+			options: { lazy?: "b" | "c" } = {},
+		) {
+			const broken = { on: true };
+			const validateB = vi.fn(() => ({
+				valid: false,
+				errors: { n: "b is invalid" },
+			}));
+			const loads: string[] = [];
+			const lazily = (id: string) => ({
+				load: async () => {
+					loads.push(id);
+					return {};
+				},
+			});
+			const definition: WizardDefinition<Data> = {
+				id: "guarded",
+				initialStepId: "a",
+				steps: {
+					a: { id: "a", next: { type: "static", to: "b" } },
+					b: {
+						id: "b",
+						next: { type: "static", to: "c" },
+						enabled: (data) =>
+							broken.on
+								? how === "throws"
+									? rulesMissing()
+									: rulesRejected()
+								: data.n >= 0,
+						validate: validateB,
+						...(options.lazy === "b" ? lazily("b") : {}),
+					},
+					c: {
+						id: "c",
+						...(options.lazy === "c" ? lazily("c") : {}),
+					},
+				},
+			};
+			const onError = vi.fn();
+			const pluginOnError = vi.fn();
+			const onStateChange = vi.fn();
+			const machine = new WizardMachine(
+				definition,
+				defaultContext,
+				{ n: 0 },
+				{ onError, onStateChange },
+				[{ name: "spy", onError: pluginOnError }],
+			);
+			return {
+				machine,
+				broken,
+				validateB,
+				loads,
+				onError,
+				pluginOnError,
+				onStateChange,
+			};
+		}
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+		for (const how of ["throws", "rejects"] as const) {
+			it(`counts the step invalid with the guard's message, like a thrown validator: a guard that ${how}`, async () => {
+				const { machine, validateB, onError, pluginOnError } = setup(how);
+				await settle();
+				// The entry of the first step and the progress calculation may
+				// have reported the guard on their own; validateAll adds nothing.
+				onError.mockClear();
+				pluginOnError.mockClear();
+
+				const summary = await machine.validateAll();
+
+				expect(summary).toEqual({
+					valid: false,
+					steps: [
+						{ stepId: "a", valid: true, errors: undefined },
+						{
+							stepId: "b",
+							valid: false,
+							errors: { _error: "Underwriting rules are unavailable" },
+						},
+						{ stepId: "c", valid: true, errors: undefined },
+					],
+					firstInvalidStepId: "b",
+					invalidStepIds: ["b"],
+				});
+				// A step whose guard cannot answer is not validated.
+				expect(validateB).not.toHaveBeenCalled();
+				await settle();
+				expect(onError).not.toHaveBeenCalled();
+				expect(pluginOnError).not.toHaveBeenCalled();
+			});
+		}
+
+		it("writes the error mark with updateStatuses: true, in one state change", async () => {
+			const { machine, onStateChange } = setup("throws");
+			await settle();
+			onStateChange.mockClear();
+
+			const summary = await machine.validateAll({ updateStatuses: true });
+
+			expect(summary.invalidStepIds).toEqual(["b"]);
+			expect(machine.getStepStatus("b")).toBe("error");
+			expect(onStateChange).toHaveBeenCalledTimes(1);
+		});
+
+		it("lets the step's own validator decide once the guard answers again", async () => {
+			const { machine, broken, validateB } = setup("throws");
+			await settle();
+			await machine.validateAll({ updateStatuses: true });
+
+			broken.on = false;
+			const summary = await machine.validateAll({ updateStatuses: true });
+
+			expect(validateB).toHaveBeenCalledTimes(1);
+			expect(summary.steps[1]).toEqual({
+				stepId: "b",
+				valid: false,
+				errors: { n: "b is invalid" },
+			});
+			expect(machine.getStepStatus("b")).toBe("error");
+		});
+
+		it("takes the mark off when the guard answers no", async () => {
+			const { machine, broken } = setup("rejects");
+			await settle();
+			await machine.validateAll({ updateStatuses: true });
+			expect(machine.getStepStatus("b")).toBe("error");
+
+			broken.on = false;
+			machine.updateField("n", -1); // b is disabled now
+			const summary = await machine.validateAll({ updateStatuses: true });
+
+			expect(summary.valid).toBe(true);
+			expect(summary.steps.map((step) => step.stepId)).toEqual(["a", "c"]);
+			expect(machine.getStepStatus("b")).toBe("skipped");
+		});
+
+		it("does the same with unloaded lazy steps, and does not load a step whose guard failed", async () => {
+			for (const lazy of ["b", "c"] as const) {
+				const { machine, validateB, loads, onError } = setup("throws", {
+					lazy,
+				});
+				await settle();
+				onError.mockClear();
+
+				const summary = await machine.validateAll({ updateStatuses: true });
+
+				expect(summary.invalidStepIds).toEqual(["b"]);
+				expect(summary.steps[1].errors).toEqual({
+					_error: "Underwriting rules are unavailable",
+				});
+				expect(validateB).not.toHaveBeenCalled();
+				// The lazy step behind the broken guard is loaded and validated;
+				// the broken one is not loaded.
+				expect(loads).toEqual(lazy === "c" ? ["c"] : []);
+				expect(machine.getStepStatus("b")).toBe("error");
+				await settle();
+				expect(onError).not.toHaveBeenCalled();
+			}
+		});
+	});
+
 	it("returns an empty summary when all steps are disabled (case 11)", async () => {
 		const definition: WizardDefinition<Record<string, unknown>> = {
 			id: "all-disabled",

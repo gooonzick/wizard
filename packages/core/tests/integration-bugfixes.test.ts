@@ -203,7 +203,7 @@ describe("BUG 1 — function enabled guards produce 'skipped'", () => {
 		expect(onError).not.toHaveBeenCalled();
 
 		m.updateField("explode", true);
-		await expect(m.goNext()).resolves.toBeUndefined();
+		await expect(m.goNext()).resolves.toBe("done");
 
 		expect(m.snapshot.currentStepId).toBe("b");
 		expect(m.snapshot.stepStatuses.side).toBe("skipped"); // unchanged
@@ -345,7 +345,7 @@ describe("BUG 2 — completion notifies plugins before events.onComplete", () =>
 		);
 		await m.goNext();
 		await m.goNext();
-		await expect(m.goNext()).resolves.toBeUndefined();
+		await expect(m.goNext()).resolves.toBe("done");
 		await flush();
 
 		expect(last).toHaveBeenCalledTimes(1);

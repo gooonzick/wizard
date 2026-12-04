@@ -59,6 +59,7 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 | `isSubmitting` | `boolean` | loading |
 | `isNavigating` | `boolean` | loading |
 | `isLoadingStep` | `boolean` | loading — `true` while a lazy step's implementation loads (WIZ-013) |
+| `isEntering` | `boolean` | loading — `true` while the first step is entered (after creation, `reset`, `cancel`): its `onEnter` or lazy load is pending. A flag, not a lock; `restore` turns it off |
 | `state` | `WizardStoreState<T>` | state |
 | `validation` | `WizardStoreValidation` | validation |
 | `navigation` | `WizardStoreNavigation` | navigation |
@@ -72,7 +73,7 @@ Creates a `WizardMachine` and a `WizardStateManager` and mirrors the manager's f
 | `goPrevious()` | `Promise<boolean>` | Toggles `isNavigating`. |
 | `goTo(stepId, options?)` | `Promise<boolean>` | `GoToOptions`: `skipValidation`, `skipLifecycle`, `skipGuards`. |
 
-Navigation and `actions.submit()` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not. They never reject. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.
+Navigation and `actions.submit()` resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not: also for a move a plugin vetoed, a move a `reset()` / `cancel()` / `restore()` superseded or a change of the data dropped, a target whose `onEnter` threw (the wizard stays where it was) and Back on a completed wizard. They never reject. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.
 
 **`actions: WizardStoreActions<T>`**
 
@@ -82,11 +83,11 @@ Navigation and `actions.submit()` resolve `true` when the wizard moved (or submi
 | `updateData` | `(updater: (data: T) => T) => void` | |
 | `setData` | `(data: T) => void` | |
 | `validate` | `() => Promise<void>` | Toggles `isValidating`. Resolves on an invalid step; rejects only if aborted. |
-| `validateAll` | `(options?: { updateStatuses?: boolean }) => Promise<ValidationSummary>` | Toggles `isValidating`. Resolves even with invalid steps (a throwing validator counts as invalid); rejects if aborted or if a step's `enabled` guard throws. With `updateStatuses: true`, statuses are not written if `reset()` / `cancel()` / `restore()` / `destroy()` happened while it was running. |
+| `validateAll` | `(options?: { updateStatuses?: boolean }) => Promise<ValidationSummary>` | Toggles `isValidating`. Resolves even with invalid steps (a throwing validator counts as invalid); so does a step whose `enabled` guard throws or rejects (`errors._error`); rejects only if aborted. With `updateStatuses: true`, statuses are not written if `reset()` / `cancel()` / `restore()` / `destroy()` happened while it was running. |
 | `canSubmit` | `() => Promise<boolean>` | |
 | `submit` | `() => Promise<boolean>` | Toggles `isSubmitting`. Resolves `false` when the step was not submitted. |
 | `reset` | `(data?: T) => void` | Fire-and-forget; errors → `onError` (else `console.error`). |
-| `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. |
+| `cancel` | `() => Promise<void>` | Calls `onCancel`, then resets. Holds `isNavigating` and refuses navigation and `submit` (they resolve `false`) until then. A second call joins the pending one; a `reset()` during it supersedes it. Rejects if the definition's `onCancel` throws; an `onCancel` callback that throws is reported to `onError` and the cancel resolves. |
 | `serialize` | `() => WizardSerializedState<T>` | |
 | `restore` | `(state: WizardSerializedState<T>) => void` | Fire-and-forget; `WizardRestoreError` → `onError` (else `console.error`). |
 | `preloadStep` | `(stepId: StepId) => Promise<void>` | Prefetches a lazy step's implementation (WIZ-013). Does not set `isLoadingStep`; never rejects (safe to fire and forget — failures are reported by the navigation that needs the step). |
@@ -98,7 +99,7 @@ Navigation and `actions.submit()` resolve `true` when the wizard moved (or submi
 | `field(key)` | `<K extends keyof T>(key: K) => WizardField<T[K]>` | Stable per key. |
 | `getMachine()` | `WizardMachine<T>` | |
 | `getManager()` | `WizardStateManager<T>` | |
-| `destroy()` | `Promise<void>` | Idempotent. |
+| `destroy()` | `Promise<void>` | Idempotent. Terminal: afterwards navigation, `submit` and `canSubmit` resolve `false`, the data actions, `reset`, `restore` and a field's setter do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`. |
 | `isDestroyed` | `boolean` | |
 
 ### `WizardField<V>`

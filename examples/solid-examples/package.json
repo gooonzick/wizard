@@ -8,19 +8,26 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"test": "vitest --run",
+		"test:watch": "vitest --watch",
 		"lint": "biome check .",
 		"lint:fix": "biome check . --write"
 	},
 	"dependencies": {
 		"@wizardkit/core": "workspace:*",
+		"@wizardkit/example-scenarios": "workspace:*",
 		"@wizardkit/solid": "workspace:*",
 		"solid-js": "^1.9.15"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.3",
+		"@solidjs/testing-library": "^0.8.10",
 		"@types/node": "^26.1.1",
+		"@vitest/coverage-v8": "^4.1.10",
+		"jsdom": "^29.1.1",
 		"typescript": "^6.0.3",
 		"vite": "^8.1.4",
-		"vite-plugin-solid": "^2.11.14"
+		"vite-plugin-solid": "^2.11.14",
+		"vitest": "^4.1.10"
 	}
 }

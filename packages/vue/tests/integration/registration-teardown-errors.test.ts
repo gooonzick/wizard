@@ -140,7 +140,7 @@ describe.each(
 		expect(page.currentStep()).toBe("account");
 	});
 
-	it("a throwing onEnter keeps the committed step rendered and reports the error", async () => {
+	it("a throwing onEnter takes the move back, reports the error, and the same click retries", async () => {
 		const enterError = new Error("review onEnter failed");
 		const definition = createRegistrationDefinition();
 		definition.steps.review = {
@@ -162,10 +162,18 @@ describe.each(
 		await page.chooseAccount("personal");
 		await page.click("next");
 
-		expect(page.currentStep()).toBe("review");
+		// The personal account goes from "account" straight to "review".
+		const left = page.currentStep();
+		expect(left).toBe("account");
 		expect(page.errorMessages()).toEqual(["review onEnter failed"]);
 		expect(onError).toHaveBeenCalledWith(enterError);
 		expect(onStepEnter).not.toHaveBeenCalledWith("review", expect.anything());
 		expect(page.isDisabled("next")).toBe(false);
+
+		// The same click is a real retry: it fails again, and the wizard is
+		// still where it was.
+		await page.click("next");
+		expect(page.currentStep()).toBe(left);
+		expect(onError).toHaveBeenCalledTimes(2);
 	});
 });

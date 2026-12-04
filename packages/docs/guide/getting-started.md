@@ -490,6 +490,7 @@ Learn more about these in the [Core Concepts](./core-concepts) guide.
 2. Explore [Defining Wizards](./defining-wizards) to learn about different definition patterns
 3. Check the integration guide for your framework: [React](./react-integration), [Vue](./vue-integration), [Svelte](./svelte-integration) or [Solid](./solid-integration)
 4. Review [API Reference](./api/core) for detailed type information
+5. Browse the [Examples](/examples/): complete wizards with branching, async steps, persistence and plugins, each with its definition and the walkthroughs that test it
 
 ## Common Questions
 

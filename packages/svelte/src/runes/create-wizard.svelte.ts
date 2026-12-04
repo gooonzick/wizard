@@ -5,7 +5,11 @@
 // references. Shared wiring comes from the `@wizardkit/state` package.
 
 import type { WizardData } from "@wizardkit/core";
-import { createMachineAndManager, createWizardActions } from "@wizardkit/state";
+import {
+	createMachineAndManager,
+	createWizardActions,
+	toError,
+} from "@wizardkit/state";
 import { onDestroy } from "svelte";
 import type { CreateWizardOptions, Wizard, WizardField } from "./types";
 
@@ -67,9 +71,7 @@ export function createWizard<T extends WizardData>(
 	// snapshot raising WizardRestoreError) surface on `onError`.
 	const { goNext, goPrevious, goBack, goTo, goToStep, ...actions } =
 		createWizardActions(manager, (error: unknown): void => {
-			callbacks.onError?.(
-				error instanceof Error ? error : new Error(String(error)),
-			);
+			callbacks.onError?.(toError(error));
 		});
 
 	const fields = new Map<keyof T, unknown>();
@@ -167,6 +169,9 @@ export function createWizard<T extends WizardData>(
 		},
 		get isLoadingStep() {
 			return loadingSnapshot.isLoadingStep;
+		},
+		get isEntering() {
+			return loadingSnapshot.isEntering;
 		},
 		get state() {
 			return stateSnapshot;

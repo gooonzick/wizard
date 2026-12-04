@@ -6,6 +6,7 @@ import type {
 	WizardContext,
 	WizardData,
 	WizardDefinition,
+	WizardMachine,
 	WizardPlugin,
 	WizardProgress,
 	WizardSerializedState,
@@ -15,6 +16,7 @@ import type {
 import {
 	createMachineAndManager,
 	createWizardActions,
+	toError,
 	type WizardBindingActions,
 	type WizardStateManager,
 } from "@wizardkit/state";
@@ -26,6 +28,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { useCommitPlugins } from "./commit-plugins";
 
 /**
  * React hook options
@@ -58,12 +61,22 @@ export interface UseWizardOptions<T extends WizardData> {
 	onError?: (error: Error) => void;
 	onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
 	/**
-	 * Plugins registered once at machine creation (reference-stable — read once,
-	 * NOT reactive). Define them outside render or memoize them.
+	 * Plugins registered once per machine, at its commit (reference-stable — read once,
+	 * NOT reactive). Memoize them (`useMemo` / `useState`) for a plugin object
+	 * per mounted wizard, or define them outside render when only one wizard
+	 * at a time uses them: a plugin object serves one wizard at a time, and a
+	 * second wizard that is built from the same objects takes them over from
+	 * the first (see `WizardPlugin`).
 	 *
-	 * `onInit` may run for a manager that is later discarded/recreated under React
-	 * StrictMode or concurrent rendering, so `onInit` must be idempotent and any
-	 * resource it acquires must be released in `destroy()`.
+	 * The plugins are attached when the component commits (a layout effect),
+	 * not while it renders: React builds wizards it never shows (a render
+	 * that suspends, is discarded or throws), and those take no plugin from
+	 * the wizard on screen. StrictMode mounts, unmounts and mounts again, so
+	 * a plugin sees `onInit`, `destroy`, `onInit`, …: each wizard ends the
+	 * plugin's life (`destroy()`) before the next one begins it, whatever the
+	 * plugin's place in the list. Start from a clean state in `onInit` and
+	 * release in `destroy()` what `onInit` acquired. Plugins are not
+	 * initialised during a server render.
 	 */
 	plugins?: WizardPlugin<T>[];
 }
@@ -130,6 +143,12 @@ export interface UseWizardLoading {
 	isNavigating: boolean;
 	/** A lazy step implementation is loading (WIZ-013). */
 	isLoadingStep: boolean;
+	/**
+	 * The step a session starts on is being entered (after mount, a reset
+	 * or a cancel): its `onEnter` or lazy load is pending. A flag, not a
+	 * lock; a `restore()` during the entry turns it off.
+	 */
+	isEntering: boolean;
 }
 
 /**
@@ -288,17 +307,21 @@ export function useWizard<T extends WizardData>(
 	const pluginsRef = useRef(plugins);
 
 	// Ref-guarded lazy creation. useRef persists across StrictMode's double
-	// render (same fiber) and across a discarded-then-retried render, so the
-	// side-effecting `new WizardMachine(...)` (plugin onInit) runs exactly once
-	// per live manager. Never construct in a useState initializer (double-invoked)
-	// or unconditionally in render.
-	// React 18 caveat: its dev-only StrictMode double render does NOT share refs
-	// between the two mount renders, so the first render's manager is orphaned
-	// (one extra plugin onInit, no destroy). Production and React 19 are unaffected.
-	const managerRef = useRef<WizardStateManager<T> | null>(null);
-	if (managerRef.current === null || managerRef.current.isDestroyed) {
+	// render (same fiber) and across a discarded-then-retried render, so one
+	// machine is built per live manager. Never construct in a useState
+	// initializer (double-invoked) or unconditionally in render.
+	// The machine is built WITHOUT its plugins: they are attached when this
+	// component commits (`useCommitPlugins`), so a render that React does not
+	// commit (it suspends, is discarded or throws; the first render of a
+	// StrictMode mount under React 18, whose refs are not shared) builds a
+	// machine that has nothing and takes nothing from the wizard on screen.
+	const managerRef = useRef<{
+		machine: WizardMachine<T>;
+		manager: WizardStateManager<T>;
+	} | null>(null);
+	if (managerRef.current === null || managerRef.current.manager.isDestroyed) {
 		// isDestroyed is only true after the StrictMode mount->unmount->remount
-		// probe tore the previous manager down; recreate re-applies the plugins.
+		// probe tore the previous manager down; the recreated machine gets the plugins at its commit.
 		// `getCallbacks` reads the ref at event time, so callbacks swapped on a
 		// later render are the ones invoked.
 		managerRef.current = createMachineAndManager<T>({
@@ -306,12 +329,14 @@ export function useWizard<T extends WizardData>(
 			context: contextRef.current,
 			initialData: initialDataRef.current,
 			getCallbacks: () => callbacksRef.current,
-			plugins: pluginsRef.current,
-		}).manager;
+		});
 	}
 	// `useState` holds the identity so a recreate triggers a re-render + resubscribe.
 	const [, forceRerender] = useState(0);
-	const manager = managerRef.current;
+	const { machine, manager } = managerRef.current;
+	useCommitPlugins(machine, manager, pluginsRef.current, () =>
+		forceRerender((n) => n + 1),
+	);
 
 	// WIZ-007: tear down plugins on unmount. Cleanup must be synchronous; we
 	// deliberately do NOT await the Promise<void> (destroy isolates its own
@@ -319,7 +344,7 @@ export function useWizard<T extends WizardData>(
 	useEffect(() => {
 		return () => {
 			void manager.destroy();
-			if (managerRef.current === manager) {
+			if (managerRef.current?.manager === manager) {
 				// Drop the destroyed instance so the next render recreates it
 				// (StrictMode remount, or a future live remount).
 				managerRef.current = null;
@@ -373,9 +398,7 @@ export function useWizard<T extends WizardData>(
 	// `callbacksRef.current` at call time, so the empty dependency array cannot
 	// go stale.
 	const reportError = useCallback((error: unknown) => {
-		callbacksRef.current.onError?.(
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		callbacksRef.current.onError?.(toError(error));
 	}, []);
 
 	// One action set per manager: identities are stable until a StrictMode-driven
@@ -446,12 +469,14 @@ export function useWizard<T extends WizardData>(
 			isSubmitting: loadingSnapshot.isSubmitting,
 			isNavigating: loadingSnapshot.isNavigating,
 			isLoadingStep: loadingSnapshot.isLoadingStep,
+			isEntering: loadingSnapshot.isEntering,
 		}),
 		[
 			loadingSnapshot.isValidating,
 			loadingSnapshot.isSubmitting,
 			loadingSnapshot.isNavigating,
 			loadingSnapshot.isLoadingStep,
+			loadingSnapshot.isEntering,
 		],
 	);
 

@@ -135,6 +135,8 @@ next: {
 
 Use when: You need to make an async call to determine the next step.
 
+A resolver is called more often than the user presses Next, and before they do: the wizard also asks it to describe the state it is in. Keep it free of side effects. See [When the wizard asks on its own](#when-the-wizard-asks-on-its-own).
+
 ## 5. Validation
 
 Validation ensures data is correct before moving forward. Every step can have a validator:
@@ -219,6 +221,30 @@ const summary = await machine.validateAll();
 await machine.validateAll({ updateStatuses: true });
 ```
 
+**The marks follow the run.** `validateAll({ updateStatuses: true })` marks every
+invalid step `"error"`, and it takes a mark of an earlier run off again when the step
+is valid now, or is no longer validated because its `enabled` guard says no. A review
+page can call it after every change and render `stepStatuses`: no step stays red under
+a summary that says everything is fine.
+
+| The step, when it was marked | What it gets back |
+| --- | --- |
+| Completed | `"completed"` (the progress returns with it) |
+| Left with Back or a jump | `"visited"` |
+| Never visited | `"pristine"` |
+| The current step | What it had: `"active"`, or `"completed"` when the user is back on a completed step |
+| Any, and its guard says no now | `"skipped"`, at once and without a navigation (never the current step) |
+| `"skipped"` when it was marked, and its guard says yes now | `"pristine"` |
+
+It only takes off its **own** marks. An `"error"` that a refused `goNext()` /
+`goTo()` / `submit()` put on the current step, one you set with `setStepStatus()`, and
+one that came with a `restore()`d state are not its own and stay. A mark stops being its
+own as soon as anything else writes the status of the step: the wizard enters or leaves
+it (entering a step that is marked `"error"` makes it `"active"`), a navigation's guard
+refresh skips it, or you call `setStepStatus()` for it; `reset()`, `restore()` and
+`clearHistory()` forget the marks altogether. `validate()` on the current step takes a
+mark of `validateAll` off the same way, giving the step back what it had.
+
 In React/Vue, `validateAll` lives on the `actions` slice:
 
 ```ts
@@ -247,6 +273,9 @@ Guards can be:
 - **Predicate**: `enabled: (data) => data.isDeveloper`
 - **Async**: `enabled: async (data, ctx) => await ctx.api.checkAccess()`
 
+A guard must have no side effects: the wizard asks it more often than the user
+navigates. See [When the wizard asks on its own](#when-the-wizard-asks-on-its-own).
+
 ### Guard Combinators
 
 Combine multiple guards:
@@ -267,6 +296,50 @@ enabled: orGuards(isPremium, (data) => data.plan === "enterprise");
 enabled: notGuard((data) => data.testMode);
 ```
 
+The guards are asked in order, and no further than the one that decides. A combined
+guard is **as synchronous as its parts**: built from plain functions it returns a
+boolean at once, and it returns a promise from the first guard on that returns one.
+A wizard whose guards are combinators of plain functions therefore keeps a
+synchronous graph: `progress.isLastStep` can tell that a step is the last one, as it
+can for a guard written as one function. A guard that throws inside a combinator throws
+(behind an asynchronous guard it rejects); the wizard reports both the same way.
+
+### When the wizard asks on its own
+
+A transition and a guard are not only asked when the user navigates:
+
+- **For `progress.isLastStep`**, when the state is read, the wizard calls the `next`
+  transition of the current step and the `enabled` guard of the step it leads to,
+  without waiting. It does so **once for a step and the data it holds**: reading the
+  state again, and a state change that touched neither (a validation verdict, a step
+  status), calls nothing a second time. A transition or a guard that returns a promise
+  cannot be waited for there, so `isLastStep` is `false` (not known) and
+  `await getNextStepId()` gives the answer.
+- **For the step statuses**, the `enabled` guards of all steps are asked at navigation
+  time (see [Step Status Tracking](#12-step-status-tracking)).
+- **In a binding**, the navigation slice (`canGoNext`, `canGoPrevious`, `isLastStep`,
+  `availableSteps`) is computed in the background after every change of the data, the
+  step, the statuses or the history, by asking the transitions and the guards again.
+
+So a resolver that asks your API is called several times per step, and before anybody
+presses Next. Keep guards and resolvers free of side effects, and let a service they
+ask remember its answers.
+
+**When one of them fails** while the wizard asks on its own, by throwing or by returning
+a promise that rejects, nothing is thrown at you and nothing is left as an unhandled
+rejection:
+
+- the failure is reported through `onError` (plugins: phase `"transition"`), outside the
+  read that found it, **once for the step and the data it failed for**;
+- a rejection that arrives when the wizard is no longer in that state (another step,
+  other data, after `reset()` / `cancel()` / `restore()` / `destroy()`) is dropped;
+- `isLastStep` is `false` meanwhile;
+- the navigation that needs the answer asks again and reports its own failure:
+  `goNext()` rejects (a binding's `goNext()` resolves `false`) and `onError` is called;
+- a binding's navigation slice reports a failure of its own background computation
+  through the same `onError`. It asks separately from the machine, so in a binding a
+  resolver that fails is reported once by each for a change of the data.
+
 ## 7. Lifecycle Hooks
 
 Steps can execute code at key moments:
@@ -283,6 +356,8 @@ onEnter: async (data, ctx) => {
   ctx.logger?.log(`Entered step ${data.step}`);
 };
 ```
+
+**An `onEnter` that fails** (it throws or rejects) means the step was not entered: the move is taken back, and the wizard stays on the step it came from, with its status, history and validation state. The navigation is refused (`machine.goNext()` rejects with the error, a binding's `goNext()` resolves `false`), the error goes to `onError`, and the same button tries again. The step that was left has run its `onSubmit` and `onLeave` by then, and runs them again on the retry: keep them safe to run twice.
 
 ### onLeave
 
@@ -305,6 +380,17 @@ onSubmit: async (data, ctx) => {
   await ctx.api.submitStep(data);
 };
 ```
+
+`onSubmit` may **return a patch** of the wizard data, made with `patchData()` from `@wizardkit/core`: what its request produced and the wizard should keep, such as the id of a record it created. Anything else it returns is ignored.
+
+```typescript
+onSubmit: async (data, ctx) => {
+  const order = await ctx.api.createOrder(data);
+  return patchData({ orderId: order.id });
+};
+```
+
+The wizard applies the patch itself, if the data is still what it validated, and moves on with the result. This is the one way for a hook to change the data of the move it belongs to: a write with `updateField()` from a validator, a guard, a resolver, `onLeave` or `onSubmit` counts like the user typing and drops the move. See [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
 
 **Important**: Lifecycle order is: **onEnter → validation/submission → onLeave**
 
@@ -397,6 +483,8 @@ const machine = new WizardMachine(definition, context, initialData, {
 
 `WizardState` carries `isLoadingStep: boolean` — `true` while a lazy step's implementation loads (WIZ-013). It is transient, never serialized, and flips back to `false` once the load settles. Only foreground loads (navigation, `submit()`, the initial step) set it; background loads (`preloadStep()`, `validateAll()`, `canSubmit()`) do not, but a background load that replaces the **current** step's definition emits one `onStateChange` so bindings refresh `currentStep`. See [Lazy Steps](./defining-wizards.md#lazy-steps).
 
+`WizardState` also carries `isEntering: boolean` — `true` while the step a session starts on is being entered: after the machine was built, after `reset()` and after the reset that ends a `cancel()`, until that step's `onEnter` (and the load of a lazy initial step) has settled. Show a spinner for the first step with it. It is a flag, not a lock: nothing is refused while it is on. See [When the wizard is ready](./defining-wizards.md#when-the-wizard-is-ready).
+
 ### Reacting to data changes
 
 `onDataChange` fires after any data mutation (`updateField`, `updateData`, or `setData`) that actually changes at least one top-level field, with the previous data, the next data, and the list of changed keys. It fires **after** `onStateChange`, and is **not** fired by `reset()`, `restore()`, or navigation. A no-op update (setting a field to its current value) fires nothing.
@@ -412,7 +500,17 @@ const machine = new WizardMachine(definition, context, initialData, {
 });
 ```
 
-For a single field, `watchField` subscribes to just that key and returns an unsubscribe function (core-only; not exposed through the React/Vue hooks):
+A write from `onDataChange` is how a dependent field is kept, and each such write is a change of its own:
+
+- **it is made at once.** `machine.snapshot.data` holds it when `updateField()` returns inside the listener, and `onStateChange` has fired for it;
+- **it is announced in its turn.** The wizard tells `onDataChange`, the field watchers and the plugins of one change at a time, in the order the changes were made: the write you make from inside a listener is announced after the change you are answering has reached every watcher and plugin, and after `updateField()` has returned to you. A flag that you set around the write (`cascading = true; machine.updateField(…); cascading = false`) is therefore off again when your listener hears of its own write;
+- **`prev` and `next` are the data before and after that one change**, also when the wizard has been written again meanwhile. `next` is the object the wizard committed for the change (for `updateData`, the object the updater returned), so a listener that has to know its own writes can remember that object and compare.
+
+Everything a chain of dependent fields writes has been written and announced when the first `updateField()` returns. Listeners that answer every change with another one never settle; a write that would be the 101st link of a chain of writes, each made in response to the one before (from `onDataChange`, a watcher, a plugin or `onStateChange`), is not made, and the loop is reported through `onError`. Every write that is made is announced, and a listener may make any number of writes side by side in response to one change.
+
+**An `updateData` updater should compute, and nothing else.** What it returns is the new data, whole, and the write is made when it returns. An updater that writes to the wizard itself (`machine.updateField()` from inside it) makes a write of its own, which is announced first; the updater's result, computed from the data it was handed, then replaces it, and that is announced as what it is: `prev` is the data with the inner write, and `changedFields` names every field that differs, the one the updater took back included. Return the field from the updater, or write it afterwards.
+
+For a single field, `watchField` subscribes to just that key and returns an unsubscribe function (core-only; not exposed through the React/Vue hooks). A watcher is called once per change of its field, in the order of the changes, after `onDataChange` and before the plugins hear of the same change, so its last call always carries the value the data holds:
 
 ```typescript
 const stop = machine.watchField("email", (newEmail, oldEmail) => {
@@ -500,7 +598,7 @@ machine.clearHistory(); // history: ["plan"] (keeps current step)
 - **`goNext()`** pushes the current step onto the stack before navigating
 - **`goPrevious()`** pops from the stack (history-first), falls back to `previous` transition if history is empty
 - **`goToStep(stepId)`** pushes the current step onto the stack
-- **`clearHistory()`** resets the stack to just the current step
+- **`clearHistory()`** resets the stack to just the current step, and the step statuses to their initial values (see [Step Status Tracking](#12-step-status-tracking))
 - **`canGoBack`** is `true` when the history stack has more than one entry
 
 ### React / Vue Integration
@@ -548,7 +646,27 @@ active ──(goPrevious / goBack / goTo)──▶ visited
 completed / error ──(goTo back)──▶ active
 * ──(guard enabled=false)──▶ skipped
 skipped ──(guard enabled=true)──▶ pristine
+active ──(wizard completes)──▶ completed      (final step; progress is 100%)
+error ──(validateAll({ updateStatuses: true }) finds the step valid or disabled)──▶ what its mark replaced
 ```
+
+**When guards are re-evaluated.** Static `enabled: true/false` guards are applied
+immediately. Function (sync or async) `enabled` guards are re-evaluated at
+**navigation time**: right after the initial step is entered (on construction and after
+`reset()`, asynchronously), after every committed `goNext` / `goPrevious` / `goTo`, and
+when the wizard completes, in the state change that announces the completion. A data
+change alone does not re-run them. `clearHistory()` resets the statuses to their initial
+values (a step whose function guard had closed it stays `skipped`) and then asks the
+function guards again, as after `reset()`.
+
+**Progress on a completed wizard.** `progress.percentage` is `100` on a completed
+wizard, however it was walked. The counts stay what the statuses say: a wizard that
+ended early (a step with no next step), jumped over steps with `goTo()`, or left a step
+with Back, completes with `completedSteps` below `enabledSteps`, and those steps keep
+`pristine` / `visited`. The converse does not hold: before completion the percentage is
+`completedSteps / enabledSteps`, which is 100 while the user is back on a step with
+every enabled step completed. Use `isCompleted` to tell that the wizard is finished.
+
 
 ### Using Step Statuses
 

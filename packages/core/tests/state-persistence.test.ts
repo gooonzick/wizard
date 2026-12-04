@@ -255,7 +255,7 @@ describe("WizardMachine state persistence", () => {
 		expect(machine.snapshot.data.profile.theme).toBe("dark");
 	});
 
-	it("does not raise an unhandled rejection when restore's fire-and-forget re-validate hits an aborted signal (M-b)", async () => {
+	it("does not throw or raise an unhandled rejection when restore() runs under an aborted signal (M-b)", async () => {
 		const controller = new AbortController();
 		const context = { signal: controller.signal };
 		const machine = new WizardMachine(
@@ -280,9 +280,9 @@ describe("WizardMachine state persistence", () => {
 		nodeProcess.on("unhandledRejection", onUnhandledRejection);
 		try {
 			controller.abort();
-			// restore() triggers `void this.validate().catch(() => {})`; validate()
-			// throws synchronously (checkAborted) which, unhandled, would surface as
-			// an unhandled promise rejection.
+			// restore() used to end with a fire-and-forget validate(), which
+			// rejects at once on an aborted signal (checkAborted). It validates
+			// nothing now (FINDING-27); neither may surface.
 			expect(() => machine.restore(serialized)).not.toThrow();
 			await flushAsync();
 			expect(onUnhandledRejection).not.toHaveBeenCalled();

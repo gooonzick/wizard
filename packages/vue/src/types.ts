@@ -60,7 +60,10 @@ export interface UseWizardOptions<T extends WizardData> {
 	onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
 	/**
 	 * Plugins registered once at machine creation (reference-stable — read once,
-	 * NOT reactive). Define them outside setup or hoist them.
+	 * NOT reactive). Create them in `setup` for a plugin object per mounted
+	 * wizard, or hoist them when only one wizard at a time uses them: a plugin
+	 * object serves one wizard at a time, and a second wizard that is built
+	 * from the same objects takes them over from the first (see `WizardPlugin`).
 	 */
 	plugins?: WizardPlugin<T>[];
 }
@@ -131,6 +134,12 @@ export interface UseWizardLoading {
 	isNavigating: ComputedRef<boolean>;
 	/** A lazy step implementation is loading (WIZ-013). */
 	isLoadingStep: ComputedRef<boolean>;
+	/**
+	 * The step a session starts on is being entered (after creation, a reset
+	 * or a cancel): its `onEnter` or lazy load is pending. A flag, not a
+	 * lock; a `restore()` during the entry turns it off.
+	 */
+	isEntering: ComputedRef<boolean>;
 }
 
 /**

@@ -15,6 +15,14 @@ interface StepResolutionConfig<T extends WizardData> {
 	getNextTransition: (
 		step: WizardStepDefinition<T>,
 	) => StepTransition<T> | undefined;
+	/**
+	 * Says that the caller has lost interest (its wizard was reset or
+	 * destroyed, or the operation it works for was dropped). Asked after
+	 * every transition and every guard: once it says yes, no further user
+	 * code is called and the result is `null`. The caller checks the same
+	 * thing before it uses the result.
+	 */
+	shouldStop?: () => boolean;
 }
 
 /**
@@ -43,10 +51,19 @@ export async function resolveStepInDirection<T extends WizardData>(
 		return null;
 	}
 
-	let stepId = await resolveTransition(initialTransition, data, ctx);
+	const { shouldStop } = config;
+	let stepId = await resolveTransition(
+		initialTransition,
+		data,
+		ctx,
+		shouldStop,
+	);
 
 	// Skip disabled steps (with circular dependency protection)
 	while (stepId) {
+		if (shouldStop?.()) {
+			return null;
+		}
 		// Check for circular dependency
 		if (visited.has(stepId)) {
 			throw new WizardNavigationError(
@@ -67,6 +84,9 @@ export async function resolveStepInDirection<T extends WizardData>(
 		}
 
 		const isEnabled = await evaluateGuard(step.enabled, data, ctx);
+		if (shouldStop?.()) {
+			return null;
+		}
 
 		if (isEnabled) {
 			return stepId;
@@ -75,7 +95,7 @@ export async function resolveStepInDirection<T extends WizardData>(
 		// Try to get the next step after the disabled one
 		const nextTransition = config.getNextTransition(step);
 		if (nextTransition) {
-			stepId = await resolveTransition(nextTransition, data, ctx);
+			stepId = await resolveTransition(nextTransition, data, ctx, shouldStop);
 		} else {
 			return null;
 		}

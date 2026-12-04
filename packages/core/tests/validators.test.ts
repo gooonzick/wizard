@@ -200,3 +200,216 @@ describe("createValidator", () => {
 		});
 	});
 });
+
+describe("several messages under one key (FINDING-12, FINDING-13, FINDING-14)", () => {
+	type Feedback = { rating: number | null; comment: string; blocker: boolean };
+	const needsRatingOrComment = createValidator<Feedback>(
+		(data) => data.rating !== null || data.comment !== "",
+		"Give a rating or write a comment",
+	);
+	const needsReplyForBlocker = createValidator<Feedback>(
+		(data) => !data.blocker,
+		"We need to reach you about a blocker",
+	);
+	const broken: Feedback = { rating: null, comment: "", blocker: true };
+
+	test("requiredFields replaces every {field} of the template", () => {
+		const validate = requiredFields<{ email: string }>("email", {
+			defaultMessage: "{field} is required. Enter your {field}.",
+		});
+		expect(validate({ email: "" }, {})).toEqual({
+			valid: false,
+			errors: { email: "email is required. Enter your email." },
+		});
+	});
+
+	test("requiredFields inserts the field name as it is, $ patterns included", () => {
+		const validate = requiredFields<{ $amount: string }>("$amount", {
+			defaultMessage: "{field}: {field}",
+		});
+		expect(validate({ $amount: "" }, {})).toEqual({
+			valid: false,
+			errors: { $amount: "$amount: $amount" },
+		});
+	});
+
+	test("combineValidators keeps two form-level errors, joined in the order of the validators", async () => {
+		expect(
+			await combineValidators(needsRatingOrComment, needsReplyForBlocker)(
+				broken,
+				{},
+			),
+		).toEqual({
+			valid: false,
+			errors: {
+				general:
+					"Give a rating or write a comment; We need to reach you about a blocker",
+			},
+		});
+		expect(
+			await combineValidators(needsReplyForBlocker, needsRatingOrComment)(
+				broken,
+				{},
+			),
+		).toEqual({
+			valid: false,
+			errors: {
+				general:
+					"We need to reach you about a blocker; Give a rating or write a comment",
+			},
+		});
+	});
+
+	test("combineValidators keeps the order of the validators when the first one answers last", async () => {
+		const slow: Validator<{ age: number }> = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			return { valid: false, errors: { age: "Must be adult" } };
+		};
+		const fast: Validator<{ age: number }> = () => ({
+			valid: false,
+			errors: { age: "Must be a whole number", other: "Elsewhere" },
+		});
+		expect(await combineValidators(slow, fast)({ age: 1.5 }, {})).toEqual({
+			valid: false,
+			errors: {
+				age: "Must be adult; Must be a whole number",
+				other: "Elsewhere",
+			},
+		});
+	});
+
+	test("combineValidators does not repeat a message that is already there", async () => {
+		const combined = combineValidators<{ name: string; email: string }>(
+			requiredFields("name"),
+			requiredFields("name", "email"),
+		);
+		expect(await combined({ name: "", email: "" }, {})).toEqual({
+			valid: false,
+			errors: { name: "name is required", email: "email is required" },
+		});
+	});
+
+	test("combineValidators ignores the errors of a validator that passes", async () => {
+		const passesWithNote: Validator<Feedback> = () => ({
+			valid: true,
+			errors: { general: "a note" },
+		});
+		expect(
+			await combineValidators(passesWithNote, needsReplyForBlocker)(broken, {}),
+		).toEqual({
+			valid: false,
+			errors: { general: "We need to reach you about a blocker" },
+		});
+	});
+
+	/** A schema that reports the issues it is given, in that order. */
+	const reporting = (
+		issues: StandardSchemaV1.Issue[],
+	): StandardSchemaV1<Record<string, unknown>> => ({
+		"~standard": {
+			version: 1,
+			vendor: "unit-test",
+			validate: () => ({ issues }),
+		},
+	});
+
+	test("the schema validator keeps every issue of a field, joined in the order of the issues", async () => {
+		const validator = createStandardSchemaValidator(
+			reporting([
+				{ message: "Use at least 8 characters", path: ["password"] },
+				{ message: "Include at least one digit", path: ["password"] },
+			]),
+		);
+		expect(await validator({}, {})).toEqual({
+			valid: false,
+			errors: {
+				password: "Use at least 8 characters; Include at least one digit",
+			},
+		});
+	});
+
+	test("the schema validator files a nested issue under the first segment of its path, Zod and Valibot alike", async () => {
+		const validator = createStandardSchemaValidator(
+			reporting([
+				// Zod reports keys...
+				{ message: "Enter the city", path: ["address", "city"] },
+				// ...Valibot objects with a key.
+				{
+					message: "Enter the postal code",
+					path: [{ key: "address" }, { key: "postalCode" }],
+				},
+				{ message: "Too long", path: [{ key: "name" }] },
+			]),
+		);
+		expect(await validator({}, {})).toEqual({
+			valid: false,
+			errors: {
+				address: "Enter the city; Enter the postal code",
+				name: "Too long",
+			},
+		});
+	});
+
+	test("the schema validator files issues without a path under general, joined", async () => {
+		const validator = createStandardSchemaValidator(
+			reporting([
+				{ message: "Give a rating or write a comment" },
+				{ message: "Name it", path: ["name"] },
+				{ message: "We need to reach you about a blocker", path: [] },
+			]),
+		);
+		expect(await validator({}, {})).toEqual({
+			valid: false,
+			errors: {
+				general:
+					"Give a rating or write a comment; We need to reach you about a blocker",
+				name: "Name it",
+			},
+		});
+	});
+
+	test("a mapIssueToField that returns undefined files the issue under general, not under the default key", async () => {
+		const validator = createStandardSchemaValidator(
+			reporting([
+				{ message: "Enter the city", path: ["address", "city"] },
+				{ message: "Name it", path: ["name"] },
+				{ message: "Too short", path: ["name"] },
+			]),
+			{
+				mapIssueToField: (issue) =>
+					issue.path?.length === 2 ? undefined : "person",
+			},
+		);
+		expect(await validator({}, {})).toEqual({
+			valid: false,
+			errors: { general: "Enter the city", person: "Name it; Too short" },
+		});
+	});
+
+	test("the documented mapIssueToField gives dotted paths for Zod and Valibot paths", async () => {
+		const validator = createStandardSchemaValidator(
+			reporting([
+				{ message: "Enter the city", path: ["address", "city"] },
+				{
+					message: "Enter the postal code",
+					path: [{ key: "address" }, { key: "postalCode" }],
+				},
+				{ message: "Form-level" },
+			]),
+			{
+				mapIssueToField: (issue) =>
+					issue.path
+						?.map((s) => String(typeof s === "object" ? s.key : s))
+						.join("."),
+			},
+		);
+		expect(await validator({}, {})).toEqual({
+			valid: false,
+			errors: {
+				"address.city": "Enter the city",
+				"address.postalCode": "Enter the postal code",
+				general: "Form-level",
+			},
+		});
+	});
+});

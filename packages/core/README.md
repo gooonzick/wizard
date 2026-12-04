@@ -111,7 +111,40 @@ const all = await machine.validateAll(); // ValidationSummary for every enabled 
 await machine.cancel(); // onCancel handlers, then reset
 const snapshot = machine.serialize(); // JSON-safe runtime state
 machine.restore(snapshot);
+
+await machine.destroy(); // when the wizard is no longer needed
 ```
+
+`reset()`, `cancel()` and `restore()` supersede a navigation or a submit that is waiting
+for your code: it stops at its next step, the wizard is free at once, and an error its
+request raises later is not reported. `cancel()` holds the wizard (`isBusy`) until its
+handlers have answered. `destroy()` is terminal: operations in flight stop, and afterwards
+navigation, `submit` and `cancel` reject with `WizardDestroyedError`, `validate()` answers
+"not valid" without running a validator, writes do nothing, and the questions that would
+call your guards (`getNextStepId()`, `getAvailableSteps()`, ...) answer "none". See
+[Reset, cancel and destroy while the wizard is working](https://wizardkit.dev/guide/defining-wizards#reset-cancel-and-destroy-while-the-wizard-is-working).
+
+`isValid` and `validationErrors` hold the verdict of the latest validation of the step the
+wizard is on: an answer that arrives after a newer validation was started, or after the
+wizard moved, is written nowhere, and a validator that throws leaves
+`{ general: "Validation error occurred" }` there (the exception goes to `onError`).
+`goNext()`, `goTo()` and `submit()` are decided on the data their validator was given: when
+the data changes before the step has been left or the completion handler has been called,
+the operation is dropped (its promise resolves `"outdated"`) and `onSubmit`, `onLeave` and `onComplete`
+are never handed data that was not validated. An `onSubmit` that has something to store
+returns it as a patch (`return { orderId }`), which the wizard applies as the operation's
+own write. Once `onComplete` has been called, the wizard is completed when it answers,
+whatever was typed meanwhile. A listener that resets, cancels or destroys the wizard from
+inside an event is obeyed at once: the operation that called it commits nothing more. See
+[Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
+
+The navigation methods and `submit()` resolve what became of the move, a
+`NavigationOutcome`: `"done"`, `"vetoed"` (a plugin's `beforeTransition` said no),
+`"superseded"` (a `reset()`, `cancel()`, `restore()` or `destroy()` came first) or
+`"outdated"` (the data changed meanwhile); a refusal or a failure rejects. A target whose
+`onEnter` fails is taken back: the wizard stays on the step it left and the call rejects, so
+the same click retries. A completed wizard refuses every move, Back included. See
+[When a navigation does not happen](https://wizardkit.dev/guide/defining-wizards#when-a-navigation-does-not-happen).
 
 For automatic persistence (restore on init + debounced auto-save) use
 `createPersistencePlugin` instead of wiring `serialize` / `restore` by hand — see Plugins
@@ -147,6 +180,8 @@ machine.use(
 );
 ```
 
+A plugin object serves one wizard at a time: its life on a wizard is `onInit` … `destroy()`, `machine.destroy()` has called every plugin's `destroy()` when it returns (the promise only waits for what they returned), and a wizard that is built from plugin objects another wizard still holds takes them over. A wizard that replaces another one over the same stored record starts from the draft the first had not written yet.
+
 See the [Plugins guide](https://wizardkit.dev/guide/plugins) for veto semantics and lifecycle hooks.
 
 ### Lazy Steps
@@ -165,6 +200,7 @@ createWizard<Application>("loan")
   .build();
 
 machine.snapshot.isLoadingStep; // true while the current/target step loads
+machine.snapshot.isEntering; // true while the first step's onEnter (or lazy load) is pending
 machine.preloadStep("documents").catch(() => {}); // prefetch, e.g. on hover of "Next"
 ```
 

@@ -131,7 +131,14 @@ describe("Edge Case: Data Mutations", () => {
 
 	test("should prevent external data mutations", () => {
 		const initialData = { value: 1, nested: { prop: "test" } };
-		const machine = new WizardMachine(definition, {}, initialData);
+		// The data type of a machine is that of its definition (a definition
+		// is invariant in it since `onSubmit` may return a patch).
+		const typed: WizardDefinition<typeof initialData> = {
+			id: "mutation",
+			initialStepId: "step1",
+			steps: { step1: { id: "step1" } },
+		};
+		const machine = new WizardMachine(typed, {}, initialData);
 
 		// Mutate original data
 		initialData.value = 999;

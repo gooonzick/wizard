@@ -11,12 +11,15 @@ export {
 export {
 	WizardAbortError,
 	WizardConfigurationError,
+	WizardDestroyedError,
 	WizardError,
 	WizardNavigationError,
 	WizardRestoreError,
 	WizardStepLoadError,
 	WizardValidationError,
 } from "./errors";
+// The patch an `onSubmit` returns
+export { type DataPatch, patchData } from "./machine/data-patch";
 // Transitions
 export {
 	andGuards,
@@ -39,6 +42,7 @@ export {
 // Machine
 export {
 	type GoToOptions,
+	type NavigationOutcome,
 	type WizardEvents,
 	WizardMachine,
 	type WizardSerializedState,

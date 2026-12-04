@@ -134,6 +134,8 @@ interface WizardStoreLoading {
   isNavigating: boolean;
   /** True while a lazy step's implementation loads (WIZ-013). Mirrored from the machine. */
   isLoadingStep: boolean;
+  /** True while the first step is entered (after creation, reset, cancel): its onEnter or lazy load is pending. Mirrored from the machine; a flag, not a lock. */
+  isEntering: boolean;
 }
 
 interface WizardSnapshot<T>
@@ -179,6 +181,15 @@ terminated: a malformed snapshot raises `WizardRestoreError`, which is forwarded
 `reset(data)` passes `data` through to the machine unchanged. `reset(X)` makes `X` the
 reset baseline, so a later `reset()` (or `cancel()`) returns to `X`, not to the original
 `initialData`. With no argument ever passed, the baseline is `initialData`.
+
+`cancel()` owns the wizard while its handlers run: `isNavigating` is `true`, navigation and
+`submit` resolve `false`, a second `cancel()` joins the first (the handlers run once), and a
+`reset()` during it takes the wizard over (the cancel does not reset a second time).
+
+After `destroy()` the actions are inert: navigation, `submit` and `canSubmit` resolve
+`false`, the data actions, `reset`, `restore` and a field's setter do nothing, `validate` and
+`validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no
+steps), and `cancel` rejects with `WizardDestroyedError`.
 
 Both entry points build their actions with `createWizardActions()` from
 `@wizardkit/state`, the helper every binding shares. Loading flags are owned by
@@ -249,6 +260,7 @@ interface Wizard<T> {
   readonly isSubmitting: boolean;
   readonly isNavigating: boolean;
   readonly isLoadingStep: boolean;
+  readonly isEntering: boolean;
 
   // Slice getters — parity with the store layer's sub-stores
   readonly state: WizardStoreState<T>;

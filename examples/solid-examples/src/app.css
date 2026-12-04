@@ -6,6 +6,7 @@
 	--muted: #98a0b3;
 	--accent: #7c6cff;
 	--danger: #ff6b6b;
+	--success: #4cc38a;
 
 	color-scheme: dark;
 	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -101,7 +102,8 @@ label > span {
 }
 
 input,
-select {
+select,
+textarea {
 	width: 100%;
 	box-sizing: border-box;
 	background: var(--bg);
@@ -175,4 +177,187 @@ dl.debug dd {
 	border-top: 1px solid var(--border);
 	font-size: 0.9rem;
 	color: var(--muted);
+}
+
+/* Scenarios tab: the catalog and the generic ScenarioRunner. */
+
+input[type="checkbox"],
+input[type="radio"] {
+	width: auto;
+	margin: 0 0.5rem 0 0;
+}
+
+.choices {
+	border: 0;
+	padding: 0;
+	margin: 0 0 1rem;
+}
+
+.choices legend {
+	padding: 0;
+	font-size: 0.85rem;
+	color: var(--muted);
+	margin-bottom: 0.35rem;
+}
+
+.choices label {
+	display: flex;
+	align-items: center;
+	margin-bottom: 0.35rem;
+}
+
+.jump-options {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 1rem;
+	font-size: 0.85rem;
+	color: var(--muted);
+}
+
+.steps {
+	list-style: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding: 0;
+	margin: 0 0 1rem;
+}
+
+.steps button {
+	background: transparent;
+	border: 1px solid var(--border);
+	border-radius: 0.5rem;
+	color: var(--muted);
+	padding: 0.35rem 0.7rem;
+	font: inherit;
+	font-size: 0.85rem;
+	text-align: left;
+	cursor: pointer;
+}
+
+.steps small {
+	display: block;
+	font-size: 0.7rem;
+}
+
+.steps button[data-status="active"] {
+	border-color: var(--accent);
+	color: var(--text);
+}
+
+.steps button[data-status="completed"] {
+	border-color: var(--success);
+}
+
+.steps button[data-status="error"] {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+.banner {
+	border: 1px solid var(--danger);
+	border-radius: 0.5rem;
+	padding: 0.5rem 0.75rem;
+	margin-top: 1rem;
+}
+
+pre.data {
+	margin: 1.5rem 0 0;
+	padding-top: 1rem;
+	border-top: 1px solid var(--border);
+	font-size: 0.8rem;
+	color: var(--muted);
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+/* The catalog is long: the list scrolls on its own, so the runner of the
+   selected scenario stays within reach. */
+.scenarios {
+	max-height: 60vh;
+	overflow-y: auto;
+	padding-right: 0.25rem;
+}
+
+.scenarios h2 {
+	margin: 0 0 0.5rem;
+	font-size: 0.85rem;
+	font-weight: 600;
+	color: var(--muted);
+}
+
+.scenarios ul {
+	list-style: none;
+	display: grid;
+	gap: 0.5rem;
+	padding: 0;
+	margin: 0 0 1rem;
+}
+
+.scenarios li {
+	background: var(--panel);
+	border: 1px solid var(--border);
+	border-radius: 0.75rem;
+	padding: 0.75rem 1rem;
+}
+
+.scenarios button {
+	background: transparent;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	color: var(--text);
+	padding: 0.3rem 0.9rem;
+	font: inherit;
+	cursor: pointer;
+}
+
+.scenarios button[aria-pressed="true"] {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #fff;
+}
+
+.scenarios p {
+	margin: 0.5rem 0 0;
+	font-size: 0.9rem;
+	color: var(--muted);
+}
+
+.scenarios code {
+	display: inline-block;
+	margin: 0 0.35rem 0.25rem 0;
+	border: 1px solid var(--border);
+	border-radius: 0.35rem;
+	padding: 0.05rem 0.35rem;
+	font-size: 0.75rem;
+}
+
+.running {
+	align-items: center;
+	margin: 1.5rem 0 0.75rem;
+	color: var(--muted);
+}
+
+/* Scenario runner: a step button with its "Preload" button, and the log of
+   the actions the runner's buttons started. */
+.steps li {
+	display: flex;
+	align-items: stretch;
+	gap: 0.25rem;
+}
+
+.controls + .controls {
+	margin-top: 0.5rem;
+}
+
+.actions {
+	margin: 0.5rem 0 0;
+	padding-left: 1.25rem;
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+
+.actions [data-action-state="refused"],
+.actions [data-action-state="error"] {
+	color: var(--danger);
 }

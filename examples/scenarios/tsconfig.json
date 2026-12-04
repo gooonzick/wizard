@@ -1,0 +1,20 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		// Source-only package: nothing is emitted, the example apps and Vitest
+		// consume `src/` directly.
+		"noEmit": true,
+		"composite": false,
+		"incremental": false,
+		"declaration": false,
+		"declarationMap": false,
+		// `src/` is compiled by all four example apps with THEIR compiler
+		// options. These are the strictest flags among them, so a scenario that
+		// typechecks here typechecks there (React: erasableSyntaxOnly,
+		// Vue/React: verbatimModuleSyntax, Vue: no Node types).
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true,
+		"types": []
+	},
+	"include": ["src/**/*", "tests/**/*"]
+}

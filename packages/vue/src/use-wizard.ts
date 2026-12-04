@@ -4,6 +4,7 @@ import {
 	createWizardActions,
 	type LoadingState,
 	type NavigationState,
+	toError,
 	type WizardCallbacks,
 } from "@wizardkit/state";
 import { type ComputedRef, computed, onScopeDispose, shallowRef } from "vue";
@@ -96,7 +97,7 @@ export function useWizard<T extends WizardData>(
 	// reset()/restore() failures (e.g. WizardRestoreError from a malformed
 	// snapshot) go to the user's onError, falling back to console.error.
 	const reportError = (error: unknown) => {
-		const err = error instanceof Error ? error : new Error(String(error));
+		const err = toError(error);
 		if (onError) {
 			onError(err);
 		} else {
@@ -124,11 +125,13 @@ export function useWizard<T extends WizardData>(
 
 	// Cleanup on scope dispose (component unmount)
 	onScopeDispose(() => {
+		// WIZ-007: tear down plugins (machine.destroy via the manager). Isolated
+		// rejections are handled internally — fire-and-forget here. Before the
+		// mirrors let go: the manager's last, all-idle loading snapshot must
+		// reach the refs this composable handed out (FINDING-74).
+		void manager.destroy();
 		unsubscribeNavigation();
 		unsubscribeLoading();
-		// WIZ-007: tear down plugins (machine.destroy via the manager). Isolated
-		// rejections are handled internally — fire-and-forget here.
-		void manager.destroy();
 	});
 
 	// Build organized return value
@@ -167,6 +170,7 @@ export function useWizard<T extends WizardData>(
 		isSubmitting: computed(() => loading.value.isSubmitting),
 		isNavigating: computed(() => loading.value.isNavigating),
 		isLoadingStep: computed(() => loading.value.isLoadingStep),
+		isEntering: computed(() => loading.value.isEntering),
 	};
 
 	const actionsSlice: UseWizardActions<T> = {

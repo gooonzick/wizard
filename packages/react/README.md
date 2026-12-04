@@ -160,6 +160,7 @@ loading.isValidating;
 loading.isSubmitting;
 loading.isNavigating;
 loading.isLoadingStep; // a lazy step's implementation is loading
+loading.isEntering; // the first step's onEnter (or lazy load) is still pending
 
 // Actions slice
 actions.updateField("name", "John");
@@ -177,13 +178,15 @@ actions.preloadStep("documents"); // prefetch a lazy step (never rejects)
 
 ### Plugins
 
-Pass a **reference-stable** `plugins` array (hoist or `useMemo`) — read once at machine creation:
+Pass a **reference-stable** `plugins` array — read once at machine creation. `useMemo` gives every mounted wizard plugin objects of its own:
 
 ```tsx
 const plugins = useMemo(() => [createLoggingPlugin({ level: "info" })], []);
 
 useWizard({ definition, initialData, plugins });
 ```
+
+A plugin object serves one wizard at a time. An array defined outside the component is fine as long as one wizard at a time uses it: a wizard that gets plugin objects another wizard still holds takes them over (the first wizard calls their `destroy()` and goes on without them). The plugins are attached when the component **commits** (a layout effect), not while it renders: a render that React does not commit (it suspends, is discarded or throws) takes nothing from the wizard on screen. Unmounting calls every plugin's `destroy()` before the cleanup returns, so a wizard that replaces another one in the same commit (a new `key`, StrictMode's remount) always finds its plugins torn down first, and the persistence plugin of the new wizard starts from the draft the old one had not written yet. A plugin that changes the wizard in `onInit` (a draft restored from `localStorage`) is in the first paint; plugins are not initialised during a server render.
 
 ## Hook API
 
@@ -254,6 +257,7 @@ interface UseWizardLoading {
   isSubmitting: boolean;
   isNavigating: boolean;
   isLoadingStep: boolean; // a lazy step's implementation is loading
+  isEntering: boolean; // the first step is still being entered (after mount, reset, cancel)
 }
 
 interface UseWizardActions<T> {
@@ -327,7 +331,7 @@ function MyWizardForm() {
 - **`useWizardData<T>()`** - Current step ID, step definition, data, completion status
 - **`useWizardNavigation()`** - Navigation state and methods (canGoNext, goNext, etc.)
 - **`useWizardValidation()`** - Validation status and field errors
-- **`useWizardLoading()`** - Loading flags (isValidating, isSubmitting, isNavigating, isLoadingStep)
+- **`useWizardLoading()`** - Loading flags (isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering)
 - **`useWizardActions<T>()`** - All wizard action methods (updateField, submit, reset, preloadStep, etc.)
 
 ### When to Use Granular Hooks
@@ -554,6 +558,8 @@ const handleNext = () => {
 <button onClick={() => navigation.goNext()}>Next</button>
 ```
 
+Lock the inputs of a step for the same time (`loading.isNavigating || loading.isSubmitting`). A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the completion handler has been called (the user types during a slow check), the wizard drops the move: nothing further runs, nothing is reported, and it stays on its step. Lock a step's inputs while `loading.isNavigating` or `loading.isSubmitting` is on. A validator that throws shows as `isValid: false` with `validationErrors` set to `{ general: "Validation error occurred" }`, next to the error `onError` receives. See [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
+
 ### 5. Use TypeScript
 
 ```tsx
@@ -581,7 +587,7 @@ For more details, see:
 
 - React 18.0+ or React 19
 
-**React 18 and StrictMode.** In development, React 18's `<StrictMode>` renders a component twice on mount and discards the first render together with its refs. The wizard machine created by that discarded render is never destroyed, so each plugin's `onInit` runs one extra time without a matching `destroy()`. This happens only in development under StrictMode: production builds and React 19 are not affected. The built-in plugins re-seed themselves on every `onInit`, so they are safe; a custom plugin that acquires a resource in `onInit` (a timer, a listener, a connection) should be idempotent on React 18.
+**React 18 and StrictMode.** In development, React 18's `<StrictMode>` renders a component twice on mount and discards the first render together with its refs. The wizard machine created by that discarded render is never destroyed, but it never had any plugin either: plugins are attached when the component commits, so they go to the wizard of the committed render only. A plugin that releases in `destroy()` what it acquired in `onInit` needs nothing else.
 - React-DOM 18.0+ or 19
 
 ## License

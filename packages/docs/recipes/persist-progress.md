@@ -58,7 +58,8 @@ export function SignupForm() {
 
 ## What the plugin does
 
-- **Restores on creation.** With `localStorage` the saved state is applied before the first render, so the user lands on the step they left, with their data and history. Back still works after a restore.
+- **Restores on creation.** With `localStorage` the saved state is applied before the first render, so the user lands on the step they left, with their data and history. Back still works after a restore. The step's validation state comes back as it was: a step the user had only arrived on shows no "required" messages, and one they had been refused on shows its messages again. Nothing is validated until the user tries to leave the step.
+- **Survives a broken record.** A saved value that is not JSON (a write cut off by a crash) is reported to `onRestoreError` and removed, and the wizard starts clean, so it does not fail on every page load. A custom adapter whose `load()` fails for another reason (the server cannot be reached) keeps the saved draft.
 - **Saves automatically.** Changes to the wizard's data are saved after a debounce (300 ms by default), and every step change is saved right away.
 - **Cleans up.** The saved record is removed when the wizard completes and when you call `actions.reset()`.
 - **Expires.** `maxAgeMs` discards a saved record older than the given age. Without it a record never expires.
@@ -74,6 +75,8 @@ In the react-hook-form recipe, a step's values enter the wizard only when the st
 To keep a step while it is being typed, write its fields into the wizard as they change: use controlled inputs with `actions.updateField`, as the [Next.js recipe](/recipes/nextjs-app-router) does, or copy react-hook-form's values with `updateData` from a `watch` subscription.
 
 Debounced saves can be lost if the tab closes within the debounce interval. `flushOnUnload: true`, used above, writes any pending save when the page is hidden.
+
+Unmounting the wizard writes a pending save at once, and a wizard that replaces another one in the same render (a new `key`, a route change, a "start over" button that remounts) starts from what the first one had not saved yet. For that the two wizards must be given the same storage and key, which `localStorageAdapter("wizard:signup")` does. If you wrap the storage, hand every mount the same wrapper object.
 
 ## Sensitive data
 

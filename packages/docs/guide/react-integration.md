@@ -123,7 +123,7 @@ interface UseWizardOptions<T> {
   onReset?: () => void;
   onError?: (error: Error) => void;
   onDataChange?: (prevData: T, nextData: T, changedFields: (keyof T)[]) => void;
-  /** Reference-stable — read once at machine creation. */
+  /** Reference-stable — read once, attached when the component commits. */
   plugins?: WizardPlugin<T>[];
 }
 ```
@@ -181,6 +181,7 @@ loading.isValidating; // Validation in progress?
 loading.isSubmitting; // Submission in progress?
 loading.isNavigating; // Navigation in progress?
 loading.isLoadingStep; // A lazy step's implementation is loading? (see Lazy Steps)
+loading.isEntering; // The first step is still being entered? (see When the wizard is ready)
 ```
 
 #### Actions Slice
@@ -205,6 +206,8 @@ const { actions } = useWizard({
   },
 });
 ```
+
+A write from `onDataChange` is made at once and announced as a change of its own, after the change you are answering has reached every listener and plugin: `onDataChange` is called again for `price`, after `actions.updateField()` has returned. See [Reacting to data changes](./core-concepts.md#reacting-to-data-changes).
 
 ```typescript
 // Validation
@@ -249,6 +252,18 @@ const handleCancel = async () => {
   await actions.cancel();
 };
 ```
+
+`reset()` does not wait for a navigation or a submit that is in flight. That call is
+dropped at its next step, the wizard can be used at once, and an error its request raises
+later is not reported.
+
+`cancel()` owns the wizard while its handlers run: `loading.isNavigating` is `true`, and
+navigation and `submit()` resolve `false` without validating anything, so a wizard that is
+being abandoned cannot complete. A second `cancel()` during that time joins the first: the
+handlers run once. A `reset()` during a pending cancel takes the wizard over, and the cancel
+does not reset a second time, so what the user enters after the reset stays. `cancel()`
+rejects if the definition's `onCancel` throws; the wizard is reset all the same. An `onCancel`
+callback that throws is reported to `onError`, and the cancel resolves.
 
 Observe both via the `onReset` and `onCancel` event hooks:
 
@@ -400,8 +415,9 @@ export function PersistentWizard() {
     [],
   );
 
-  // With the synchronous localStorage adapter the snapshot is applied inside
-  // `onInit`, i.e. before the first render — no restore flash, no extra effect.
+  // The plugins are attached when the component commits. With the synchronous
+  // localStorage adapter the snapshot is applied inside `onInit`, before the
+  // browser paints — no restore flash, no extra effect.
   const { state, actions, navigation } = useWizard({
     definition,
     initialData,
@@ -461,8 +477,16 @@ See `examples/react-examples` for working demos:
 `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` return `Promise<boolean>` and never reject. They resolve `true` when the wizard moved (or submitted, or completed) and `false` when it did not:
 
 - Validation failed. The messages are in `validation.validationErrors`.
-- The move was refused: another navigation is in flight, there is no step to go to, or the target is disabled.
-- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set.
+- The move was refused: another navigation or a `cancel()` is in flight, the wizard is completed (Back included), there is no step to go to, or the target is disabled.
+- A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it, or the data changed while it was being decided. Nothing is reported.
+- Something threw: the definition's `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error goes to `onError`, or to `console.error` when no `onError` is set. (A callback such as `onStepEnter` or `onComplete` that throws is reported the same way and does not count: the move or the completion stands.) When the `onEnter` of the target threw, the wizard is back on the step it left, and the same call tries again.
+- The wizard was destroyed, which happens when its component unmounts. Nothing runs and nothing is reported.
+
+After unmount a wizard does nothing more. A `submit()` that was waiting for a validator when the component unmounted does not go on to `onSubmit` and `onComplete`, and actions you kept (in a ref, a timer, a toast) are inert: navigation and `submit` resolve `false`, the data actions and `reset` do nothing, `validate` and `validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no steps), and `cancel` rejects with `WizardDestroyedError`, because the cancel handlers did not run.
+
+**While Next or Finish is working.** A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the completion handler has been called (the user keeps typing during a slow check), the wizard drops the move: nothing further runs (`onSubmit`, `onLeave` and `onComplete` are never handed data that was not validated), nothing is reported, and the wizard stays on its step until the button is pressed again. Disable the inputs of a step while `loading.isNavigating` or `loading.isSubmitting` is on, so that a keystroke does not cost the user the click. A hook must not write wizard data while its step is being left, for the same reason; an `onSubmit` that has something to store (the id of what it created) returns it as a patch, which the wizard applies itself.
+
+**The validation slice.** It shows the verdict of the latest validation of the step the wizard is on: an answer that arrives after a newer validation was started, or after the wizard moved to another step, is not written. A validator that throws is a failed validation: next to the error `onError` receives, `isValid` is `false` and `validation.validationErrors` is `{ general: "Validation error occurred" }`. See [Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
 
 ```tsx
 if (await navigation.goNext()) {
@@ -727,7 +751,7 @@ function MyWizardForm() {
 | `useWizardData<T>()`    | Current step, data, isCompleted          | Form inputs, step content |
 | `useWizardNavigation()` | canGoNext, goNext, goBack, etc.          | Navigation buttons        |
 | `useWizardValidation()` | isValid, validationErrors                | Error display             |
-| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep | Loading indicators        |
+| `useWizardLoading()`    | isValidating, isSubmitting, isNavigating, isLoadingStep, isEntering | Loading indicators        |
 | `useWizardActions<T>()` | updateField, validateAll, submit, reset, cancel, serialize, restore | Form handlers             |
 
 ### When to Use Granular Hooks

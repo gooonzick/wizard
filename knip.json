@@ -37,13 +37,16 @@
 			"entry": ["src/index.ts!"],
 			"project": ["src/**/*.ts", "tests/**/*.{ts,tsx}"]
 		},
+		"examples/scenarios": {
+			"project": ["src/**/*.ts", "tests/**/*.ts"]
+		},
 		"examples/react-examples": {
 			"entry": ["src/main.tsx"],
-			"project": ["src/**/*.{ts,tsx}"]
+			"project": ["src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"]
 		},
 		"examples/solid-examples": {
 			"entry": ["src/main.tsx"],
-			"project": ["src/**/*.{ts,tsx}"]
+			"project": ["src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"]
 		}
 	}
 }

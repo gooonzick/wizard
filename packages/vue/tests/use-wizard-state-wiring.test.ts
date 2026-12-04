@@ -162,20 +162,17 @@ describe("useWizard on the shared state helpers", () => {
 		expect(wizard.state.data.value.name).toBe("X");
 	});
 
-	it("updates reactive state after the async validate that follows restore()", async () => {
+	it("keeps the restored validation state until something validates (FINDING-27)", async () => {
+		const validate = vi.fn(async (data: D) => {
+			await new Promise((r) => setTimeout(r, 5));
+			return data.name
+				? { valid: true }
+				: { valid: false, errors: { name: "required" } };
+		});
 		const definition = createLinearWizard<D>({
-			id: "restore-revalidate",
+			id: "restore-keeps-validation",
 			steps: [
-				{
-					id: "step1",
-					title: "Step 1",
-					validate: async (data) => {
-						await new Promise((r) => setTimeout(r, 5));
-						return data.name
-							? { valid: true }
-							: { valid: false, errors: { name: "required" } };
-					},
-				},
+				{ id: "step1", title: "Step 1", validate },
 				{ id: "step2", title: "Step 2" },
 			],
 		});
@@ -186,7 +183,8 @@ describe("useWizard on the shared state helpers", () => {
 		await new Promise((r) => setTimeout(r, 20));
 		expect(wizard.validation.isValid.value).toBe(true);
 
-		// A snapshot that claims isValid:true on data that is actually invalid.
+		// A snapshot that says isValid:true on data its validator refuses: the
+		// user had not tried to leave the step when it was saved.
 		const serialized = {
 			...wizard.actions.serialize(),
 			data: { name: "" },
@@ -195,12 +193,17 @@ describe("useWizard on the shared state helpers", () => {
 		};
 		wizard.actions.restore(serialized);
 
-		// Synchronous restore emission.
 		expect(wizard.state.data.value.name).toBe("");
 		expect(wizard.validation.isValid.value).toBe(true);
-
-		// The machine's fire-and-forget re-validate emits onStateChange later.
+		// restore() runs no validator, now or later.
 		await new Promise((r) => setTimeout(r, 20));
+		expect(validate).not.toHaveBeenCalled();
+		expect(wizard.validation.isValid.value).toBe(true);
+		expect(wizard.validation.validationErrors.value).toBeUndefined();
+		expect(wizard.actions.serialize()).toEqual(serialized);
+
+		// Asked for, the verdict is published.
+		await wizard.actions.validate();
 		expect(wizard.validation.isValid.value).toBe(false);
 		expect(wizard.validation.validationErrors.value).toEqual({
 			name: "required",

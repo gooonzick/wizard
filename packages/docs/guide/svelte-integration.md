@@ -152,6 +152,7 @@ $wizard.isValidating;
 $wizard.isSubmitting;
 $wizard.isNavigating;
 $wizard.isLoadingStep; // a lazy step's implementation is loading (see Lazy Steps)
+$wizard.isEntering; // the first step is still being entered (see When the wizard is ready)
 ```
 
 The aggregate is subscribed to the manager's `"all"` channel, so it re-emits on *any*
@@ -243,16 +244,41 @@ can pass `wizard.goNext` straight to `onclick`. They resolve `true` when the wiz
 (or submitted, or completed) and `false` when it did not:
 
 - Validation failed. The messages are in `validationErrors`.
-- The move was refused: another navigation is in flight, there is no step to go to, or the
-  target is disabled.
-- Something threw: `onComplete`, a lifecycle hook, a resolver or a lazy step load. The error
-  goes to your `onError` callback, or to `console.error` when no `onError` is set.
+- The move was refused: another navigation or a `cancel()` is in flight, the wizard is
+  completed (Back included), there is no step to go to, or the target is disabled.
+- A plugin vetoed it, or it was dropped: a `reset()`, `cancel()` or `restore()` superseded it,
+  or the data changed while it was being decided. Nothing is reported.
+- Something threw: the definition's `onComplete`, a lifecycle hook, a resolver or a lazy step
+  load. The error goes to your `onError` callback, or to `console.error` when no `onError` is
+  set. (A callback such as `onStepEnter` or `onComplete` that throws is reported the same way
+  and does not count: the move or the completion stands.) When the
+  `onEnter` of the target threw, the wizard is back on the step it left, and the same call
+  tries again.
+- The wizard was destroyed (see [Lifecycle](#lifecycle-autodestroy-and-destroy)). Nothing runs
+  and nothing is reported.
 
 ```typescript
 if (await wizard.goNext()) {
   // the wizard moved
 }
 ```
+
+**While Next or Finish is working.** A navigation or a submit is decided on the data its
+validator was given. If the data changes before the step has been left or the
+completion handler has been called (the user keeps typing during a slow check), the wizard drops the move: nothing
+further runs (`onSubmit`, `onLeave` and `onComplete` are never handed data that was not
+validated), nothing is reported, and the wizard stays on its step until the button is
+pressed again. Disable the inputs of a step while `isNavigating` or `isSubmitting` is on,
+so that a keystroke does not cost the user the click. A hook must not write wizard data
+while its step is being left, for the same reason; an `onSubmit` that has something to store
+(the id of what it created) returns it as a patch, which the wizard applies itself.
+
+**The validation state.** `isValid` and `validationErrors` show the verdict of the latest
+validation of the step the wizard is on: an answer that arrives after a newer validation
+was started, or after the wizard moved to another step, is not written. A validator that
+throws is a failed validation: next to the error `onError` receives, `isValid` is `false`
+and `validationErrors` is `{ general: "Validation error occurred" }`. See
+[Validation and data that changes while the wizard is working](./defining-wizards.md#validation-and-data-that-changes-while-the-wizard-is-working).
 
 Everything else is under `wizard.actions`:
 
@@ -292,6 +318,15 @@ Loading flags are owned by `WizardStateManager`, the same model React uses:
 navigation method toggles `isNavigating`, and `reset` / `cancel` / `restore` run through
 `manager.runReset` / `runCancel` / `runRestore` so `wizard.loading` stays accurate for them
 too.
+
+`reset()` does not wait for a navigation or a submit that is in flight: that call is dropped
+at its next step, the wizard can be used at once, and an error its request raises later is
+not reported. `cancel()` owns the wizard while its handlers run: `isNavigating` is `true`
+and navigation and `submit()` resolve `false` without validating anything. A second
+`cancel()` during that time joins the first (the handlers run once), and a `reset()` during
+it takes the wizard over, so the cancel does not reset a second time. `cancel()` rejects if
+the definition's `onCancel` throws; the wizard is reset all the same. An `onCancel` callback
+that throws is reported to `onError`, and the cancel resolves.
 
 `isLoadingStep` is the one loading flag the manager does not track: it mirrors the machine's `isLoadingStep` (`true` while a lazy step's implementation loads) and is never set by `actions.preloadStep`, which never rejects. See [Lazy Steps](./defining-wizards.md#lazy-steps).
 
@@ -353,6 +388,14 @@ await wizard.destroy();
 `destroy()` is idempotent and safe to fire-and-forget (`void wizard.destroy()`), which is
 what the `onDestroy` registration does because Svelte's `onDestroy` is synchronous-only.
 Plugin `destroy()` hooks are async and their rejections are isolated inside the plugin host.
+
+A destroyed wizard does nothing more, from the call on. A `submit()` that was waiting for a
+validator does not go on to `onSubmit` and `onComplete`, and whatever you kept of the wizard
+is inert: `goNext` / `goPrevious` / `goTo` and `actions.submit` resolve `false`, the data
+actions, `reset`, `restore` and a field's `set` / `value` do nothing, `actions.validate` and
+`validateAll` run no validator (`validateAll` resolves a summary with `valid: false` and no
+steps), and `actions.cancel` rejects with `WizardDestroyedError`, because the cancel handlers
+did not run. The stores and getters keep their last values.
 
 ## Sharing a wizard through context
 
@@ -450,9 +493,10 @@ async resolver (or leads through an async guard) starts as "not last" until the 
 arrives.
 
 The authoritative values land once `getNextStepId()` / `getPreviousStepId()` /
-`getAvailableSteps()` resolve, one microtask later. Until then `canGoPrevious` is `false` and
-`availableSteps` is empty on the first snapshot; after a step change they keep their previous
-values. The behaviour is identical in React, Vue and Solid.
+`getAvailableSteps()` resolve, one microtask later for a synchronous graph. Until then
+`canGoPrevious` is `false` and `availableSteps` is empty on the first snapshot; after a step
+change they keep their previous values until the computation for the new step lands.
+Every change starts a new computation and the latest wins: an answer that belongs to a step the wizard has left, or to a session a `reset()` ended, is dropped. A slow `next` resolver holds up only `canGoNext` and `isLastStep`; `canGoPrevious` and `availableSteps` land a task after they are answered. On a completed wizard `canGoNext` and `canGoPrevious` are `false`: every move is refused there. The behaviour is identical in React, Vue and Solid.
 
 In tests, await a macrotask before asserting `canGoPrevious`, `availableSteps`, or anything
 only an async resolver can decide:
@@ -471,11 +515,11 @@ expect(get(wizard).availableSteps.length).toBeGreaterThan(0);
 `machine.updateField` short-circuits when `Object.is(prev[field], value)`. No state change,
 no `onDataChange`, no emission. A `field()` store's `set` therefore does not always emit.
 
-### `restore()` emits twice
+### `restore()` emits once
 
-The machine writes the restored state synchronously and then fires a fire-and-forget
-`validate()`, producing a second, asynchronous emission. Never assume one emission per
-restore.
+The machine writes the restored state synchronously, its validation state included, and
+runs no validator afterwards: one emission per restore. Only a lazy step that is restored
+before it was loaded emits again, when `isLoadingStep` turns on and off for its load.
 
 ### `$` auto-subscription only works at the top level of `<script>`
 

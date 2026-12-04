@@ -381,10 +381,17 @@ import { createStandardSchemaValidator } from "@wizardkit/core";
 import { mySchema } from "./schema"; // Anything exposing the ~standard interface
 
 const step = {
-  validate: createStandardSchemaValidator(mySchema, {
-    mapIssueToField: (issue) => issue.path?.[0]?.toString(),
-  }),
+  // Issues go under the first segment of their path (`address.city` under
+  // "address"); several messages under one key are joined with "; ".
+  validate: createStandardSchemaValidator(mySchema),
 };
+
+// Your own keys: a path segment is a key (Zod) or an object { key } (Valibot).
+// Returning undefined files the issue under "general".
+const dotted = createStandardSchemaValidator(mySchema, {
+  mapIssueToField: (issue) =>
+    issue.path?.map((s) => String(typeof s === "object" ? s.key : s)).join("."),
+});
 ```
 
 ### Guard Combinators
@@ -525,7 +532,7 @@ wizard-vite/
 In the framework bindings (`@wizardkit/react`, `@wizardkit/vue`, `@wizardkit/svelte`, `@wizardkit/solid`), `goNext`, `goPrevious`, `goBack`, `goTo`, `goToStep` and `submit` now return `Promise<boolean>` and never reject:
 
 - `true`: the wizard moved, submitted or completed.
-- `false`: it did not. Either validation failed (the messages are in `validationErrors`), the move was refused (another navigation is in flight, there is no step to go to, or the target is disabled), or something threw. A thrown error goes to the `onError` option, or to `console.error` when no `onError` is set.
+- `false`: it did not. Either validation failed (the messages are in `validationErrors`), the move was refused (another navigation or a `cancel()` is in flight, there is no step to go to, or the target is disabled), or something threw. A thrown error goes to the `onError` option, or to `console.error` when no `onError` is set.
 
 Remove the `try`/`catch` and `.catch(() => {})` around these calls.
 
@@ -561,7 +568,9 @@ if (await wizard.navigation.goNext()) {
 }
 ```
 
-`cancel()`, `validate()` and `validateAll()` are unchanged. `WizardMachine` is unchanged too: its methods still throw `WizardValidationError` and `WizardNavigationError`, so keep `try`/`catch` where you call the machine directly. See the [2.0 migration guide](https://wizardkit.dev/guide/migrating-to-v2).
+`cancel()`, `validate()` and `validateAll()` keep their signatures, and the methods of `WizardMachine` still throw `WizardValidationError` and `WizardNavigationError`, so keep `try`/`catch` where you call the machine directly.
+
+2.0 also makes `destroy()` terminal (a destroyed wizard runs nothing more: on the machine navigation, `submit` and `cancel` reject with `WizardDestroyedError`, and `validate()` answers "not valid" without running a validator), lets `cancel()` hold the wizard while its handlers run, frees the wizard at once after `reset()` / `cancel()` / `restore()`, and no longer reports the late error of an operation one of them superseded. See the [2.0 migration guide](https://wizardkit.dev/guide/migrating-to-v2).
 
 ### Migrating from `@gooonzick/wizard-*`
 

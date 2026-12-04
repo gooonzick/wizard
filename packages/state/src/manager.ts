@@ -6,6 +6,7 @@ import type {
 	WizardState,
 	WizardStepDefinition,
 } from "@wizardkit/core";
+import { toError } from "./errors";
 import type {
 	LoadingState,
 	NavigationState,
@@ -42,18 +43,36 @@ export class WizardStateManager<T extends WizardData> {
 		isSubmitting: 0,
 		isNavigating: 0,
 	};
-	// Bumped whenever the flags are forced off (reset/restore/cancel). A tracked
-	// operation that started in an older epoch was aborted by that force-off, so
-	// its later release is ignored instead of stealing a newer operation's count.
+	// The loading epoch of the pending cancel, until the machine session that
+	// cancel runs in has ended (see handleStateChange): the references of that
+	// session are retired there, once. While it equals `loadingEpoch` and the
+	// machine is busy, the machine is still in that cancel, and another
+	// runCancel() starts no cancel of its own.
+	private cancelEpoch: number | undefined;
+	// The loading epoch of a runRestore() whose restore has not announced its
+	// state yet: the first state change routed while it is set is that of the
+	// restore, which retires the references of the session it ended there
+	// (see handleStateChange). A refused restore announces nothing, and
+	// nothing is retired (FINDING-61).
+	private restoreEpoch: number | undefined;
+	// Bumped whenever the references are retired (reset/restore/cancel). A
+	// tracked operation that started in an older epoch was superseded with its
+	// session, so its later release is ignored instead of stealing the count of
+	// an operation of the session that followed.
+	//
+	// Ownership: a reference belongs to the session it was acquired in. The
+	// references of a session are retired ONCE, when that session ends and
+	// before any listener of the reset / restore can start the work of the next
+	// one, never again "to be safe" when the call that ended it returns: by
+	// then the next session may hold references of its own.
 	private loadingEpoch = 0;
 	// Cached raw machine snapshot (FIX 12): same reference until state changes
 	private snapshotCache: WizardState<T>;
 
-	// Promise for async navigation computation
-	private navigationPromise: Promise<void> | null = null;
-	// Set when a recompute is requested while one is already in flight (M2):
-	// triggers a single trailing recompute so nav state reflects the last edit.
-	private navigationDirty = false;
+	// The number of the latest navigation computation. Every request starts
+	// one at once; an answer of an older one is dropped (latest wins), so a
+	// slow resolver of a state the wizard has left holds nothing up.
+	private navigationRun = 0;
 	// Set by destroy(): short-circuits notify/compute so no async callback can
 	// touch a torn-down manager.
 	private destroyed = false;
@@ -94,13 +113,15 @@ export class WizardStateManager<T extends WizardData> {
 		// Initialize state cache
 		const snapshot = this.machine.snapshot;
 
-		// Loading flags: the three UI flags start off; isLoadingStep mirrors the
-		// machine, which may already be loading a lazy initial step (WIZ-013).
+		// Loading flags: the three UI flags start off; isLoadingStep and
+		// isEntering mirror the machine, which may already be loading a lazy
+		// initial step (WIZ-013) or waiting for the initial step's onEnter.
 		this.loadingCache = {
 			isValidating: false,
 			isSubmitting: false,
 			isNavigating: false,
 			isLoadingStep: snapshot.isLoadingStep,
+			isEntering: snapshot.isEntering,
 		};
 
 		this.snapshotCache = snapshot;
@@ -128,7 +149,7 @@ export class WizardStateManager<T extends WizardData> {
 		// "Finish" on a non-last step. The async compute overrides with the
 		// authoritative values.
 		this.navigationCache = {
-			canGoNext: !snapshot.progress.isLastStep,
+			canGoNext: !snapshot.isCompleted && !snapshot.progress.isLastStep,
 			canGoPrevious: false,
 			canGoBack: snapshot.canGoBack,
 			availableSteps: [],
@@ -256,7 +277,10 @@ export class WizardStateManager<T extends WizardData> {
 	 * changes) the previous values are kept and the async compute corrects
 	 * them if needed — re-seeding there would flicker an async-proven
 	 * `isLastStep: true` back to the conservative `false` on every edit.
-	 * canGoPrevious/availableSteps always keep their last computed values.
+	 * canGoPrevious/availableSteps keep their last computed values.
+	 *
+	 * On a completed wizard `canGoNext` and `canGoPrevious` are `false` at
+	 * once: every move is refused there.
 	 */
 	private updateNavigationCacheSync(): void {
 		const snapshot = this.snapshotCache;
@@ -264,11 +288,14 @@ export class WizardStateManager<T extends WizardData> {
 		if (reseed) {
 			this.navigationSeedStepId = snapshot.currentStepId;
 		}
+		const canGoNext = reseed
+			? !snapshot.progress.isLastStep
+			: this.navigationCache.canGoNext;
 		this.navigationCache = {
 			...this.navigationCache,
-			canGoNext: reseed
-				? !snapshot.progress.isLastStep
-				: this.navigationCache.canGoNext,
+			canGoNext: canGoNext && !snapshot.isCompleted,
+			canGoPrevious:
+				this.navigationCache.canGoPrevious && !snapshot.isCompleted,
 			isLastStep: reseed
 				? snapshot.progress.isLastStep
 				: this.navigationCache.isLastStep,
@@ -313,84 +340,143 @@ export class WizardStateManager<T extends WizardData> {
 	}
 
 	/**
-	 * Compute navigation state asynchronously and notify subscribers when ready
+	 * Computes the navigation flags asynchronously and notifies the
+	 * "navigation" channel when they change.
+	 *
+	 * **Latest wins.** Every request (every change of what the flags depend
+	 * on) starts a computation at once and gives it a number; an answer of a
+	 * computation that is not the latest is dropped. A computation that is
+	 * still waiting for a slow resolver of a step the wizard has left, or of
+	 * a session a `reset()` has ended, holds nothing up.
+	 *
+	 * **A slow question holds up only what it decides.** `getNextStepId()`
+	 * (for `canGoNext` and `isLastStep`), `getPreviousStepId()` (for
+	 * `canGoPrevious`) and `getAvailableSteps()` are committed together, in
+	 * one notification, when all three have answered. When one of them is
+	 * still waiting a task after another has answered, what has answered is
+	 * committed without it, so a slow `next` resolver holds up only the two
+	 * flags it decides.
+	 *
+	 * An answer for a step the wizard is no longer on (it was asked while a
+	 * move was entering its target, say) is dropped, and the flags are asked
+	 * again for the step it is on. The failure of a question is reported once
+	 * per computation, and only while that computation is the latest; the
+	 * answers of the other questions are still committed.
 	 */
 	private computeNavigationStateAsync(): void {
-		// If a compute is in flight, record that another recompute is needed
-		// (M2): the trailing pass will run against live data once it finishes.
-		if (this.navigationPromise) {
-			this.navigationDirty = true;
-			return;
-		}
 		// Never start work after teardown.
 		if (this.destroyed) {
 			return;
 		}
-		this.navigationDirty = false;
+		this.navigationRun += 1;
+		const run = this.navigationRun;
+		// The step this computation's answers belong to.
+		const stepId = this.machine.snapshot.currentStepId;
+		const answers: Partial<NavigationState> = {};
+		let unanswered = 3;
+		let reported = false;
+		let partialCommit: ReturnType<typeof setTimeout> | undefined;
+		const current = () => !this.destroyed && run === this.navigationRun;
 
-		// The step this compute's next/previous resolution belongs to.
-		const computedForStepId = this.machine.snapshot.currentStepId;
-
-		this.navigationPromise = (async () => {
-			try {
-				const [nextStep, prevStep, available] = await Promise.all([
-					this.machine.getNextStepId(),
-					this.machine.getPreviousStepId(),
-					this.machine.getAvailableSteps(),
-				]);
-
-				if (this.destroyed) {
-					return; // resolved after destroy(): drop, no commit / no notify
-				}
-
-				const machineSnapshot = this.machine.snapshot;
-
-				// The step changed while resolving: these values describe the
-				// previous step (e.g. a stale `isLastStep: true` after Back). Drop
-				// them and let the trailing recompute resolve the current step.
-				if (machineSnapshot.currentStepId !== computedForStepId) {
-					this.navigationDirty = true;
-					return;
-				}
-
-				const newNavigationState: NavigationState = {
-					canGoNext: !!nextStep,
-					canGoPrevious: !!prevStep,
-					canGoBack: machineSnapshot.canGoBack,
-					availableSteps: available,
-					isFirstStep: machineSnapshot.currentStepId === this.initialStepId,
-					isLastStep: !nextStep,
-					visitedSteps: [...this.machine.visited],
-					stepHistory: [...this.machine.history],
-				};
-
-				// Only update and notify if values actually changed. Compare ALL
-				// semantic fields (M1): availableSteps/canGoBack are written only
-				// here, so a boolean-only gate silently dropped their changes.
-				if (
-					!this.navigationStateEqual(this.navigationCache, newNavigationState)
-				) {
-					this.navigationCache = newNavigationState;
-					this.navigationSeedStepId = computedForStepId;
-
-					// Notify navigation subscribers that data is ready
-					this.notifySubscribersForChannel("navigation");
-				}
-			} catch (error) {
-				// A throwing user guard/resolver must not break the manager, but it
-				// must not vanish either: report it (unless torn down meanwhile).
-				if (!this.destroyed) {
-					this.reportError(error);
-				}
-			} finally {
-				this.navigationPromise = null;
-				// Trailing recompute (M2): a request arrived while we were computing.
-				if (this.navigationDirty && !this.destroyed) {
-					this.navigationDirty = false;
-					this.computeNavigationStateAsync();
-				}
+		const commit = (): void => {
+			if (partialCommit !== undefined) {
+				clearTimeout(partialCommit);
+				partialCommit = undefined;
 			}
-		})();
+			if (current() && Object.keys(answers).length > 0) {
+				this.commitNavigation(stepId, { ...answers });
+			}
+		};
+		const settled = (): void => {
+			unanswered -= 1;
+			if (unanswered === 0) {
+				commit();
+			} else if (partialCommit === undefined) {
+				partialCommit = setTimeout(() => {
+					partialCommit = undefined;
+					if (unanswered > 0) {
+						commit();
+					}
+				}, 0);
+			}
+		};
+		const land = <V>(
+			question: Promise<V>,
+			toFlags: (answer: V) => Partial<NavigationState>,
+		): void => {
+			question.then(
+				(answer) => {
+					if (!current()) {
+						return;
+					}
+					if (this.machine.snapshot.currentStepId !== stepId) {
+						// The values describe a step the wizard has left: ask again.
+						this.computeNavigationStateAsync();
+						return;
+					}
+					Object.assign(answers, toFlags(answer));
+					settled();
+				},
+				(error: unknown) => {
+					if (!current()) {
+						return;
+					}
+					// A throwing user guard/resolver must not break the manager, but
+					// it must not vanish either: report it, once per computation.
+					if (!reported) {
+						reported = true;
+						this.reportError(error);
+					}
+					settled();
+				},
+			);
+		};
+
+		land(this.machine.getNextStepId(), (nextStep) => ({
+			canGoNext: !!nextStep,
+			isLastStep: !nextStep,
+		}));
+		land(this.machine.getPreviousStepId(), (prevStep) => ({
+			canGoPrevious: !!prevStep,
+		}));
+		land(this.machine.getAvailableSteps(), (availableSteps) => ({
+			availableSteps,
+		}));
+	}
+
+	/**
+	 * Writes answers of the latest navigation computation into the cache,
+	 * with the synchronous fields read again from the machine, and notifies
+	 * the "navigation" channel when anything changed.
+	 */
+	private commitNavigation(
+		stepId: StepId,
+		answers: Partial<NavigationState>,
+	): void {
+		const machineSnapshot = this.machine.snapshot;
+		const next: NavigationState = {
+			...this.navigationCache,
+			...answers,
+			canGoBack: machineSnapshot.canGoBack,
+			isFirstStep: machineSnapshot.currentStepId === this.initialStepId,
+			visitedSteps: [...this.machine.visited],
+			stepHistory: [...this.machine.history],
+		};
+		if (machineSnapshot.isCompleted) {
+			// Every move is refused on a completed wizard.
+			next.canGoNext = false;
+			next.canGoPrevious = false;
+		}
+		if ("isLastStep" in answers) {
+			this.navigationSeedStepId = stepId;
+		}
+		// Only update and notify if values actually changed. Compare ALL
+		// semantic fields (M1): a boolean-only gate silently dropped changes of
+		// availableSteps / canGoBack.
+		if (!this.navigationStateEqual(this.navigationCache, next)) {
+			this.navigationCache = next;
+			this.notifySubscribersForChannel("navigation");
+		}
 	}
 
 	/**
@@ -399,7 +485,7 @@ export class WizardStateManager<T extends WizardData> {
 	 * promise, where a throw would become an unhandled rejection.
 	 */
 	private reportError(error: unknown): void {
-		const err = error instanceof Error ? error : new Error(String(error));
+		const err = toError(error);
 		const { onError } = this.options;
 		if (!onError) {
 			console.error("[WizardStateManager] navigation computation failed:", err);
@@ -489,8 +575,8 @@ export class WizardStateManager<T extends WizardData> {
 
 	/**
 	 * Update the manager-owned loading flags and notify the loading channel.
-	 * `isLoadingStep` is machine-owned (mirrored in handleStateChange) and is
-	 * deliberately not accepted here.
+	 * `isLoadingStep` and `isEntering` are machine-owned (mirrored in
+	 * handleStateChange) and are deliberately not accepted here.
 	 */
 	setLoadingState(
 		update: Partial<Pick<LoadingState, TrackedLoadingFlag>>,
@@ -512,10 +598,13 @@ export class WizardStateManager<T extends WizardData> {
 	 * The flag is set synchronously, before `fn` is invoked. `fn`'s result is
 	 * returned and its rejection propagates unchanged.
 	 *
-	 * runReset()/runRestore()/runCancel() force every flag off and discard all
-	 * outstanding references; operations in flight at that moment release
-	 * nothing when they later settle. `isLoadingStep` is machine-owned and is
-	 * not touched by these (the machine resets it itself).
+	 * runReset()/runRestore()/runCancel() retire the references of the session
+	 * they end, once, and force its flags off; operations in flight at that
+	 * moment release nothing when they later settle. A call tracked after that
+	 * moment (also one that a listener of the reset starts before runReset()
+	 * has returned) belongs to the new session and is counted normally.
+	 * `isLoadingStep` is machine-owned and is not touched by these (the machine
+	 * resets it itself).
 	 */
 	async trackLoading<R>(
 		flag: TrackedLoadingFlag,
@@ -586,18 +675,61 @@ export class WizardStateManager<T extends WizardData> {
 	 * every plugin's destroy() hook in reverse registration order. The machine
 	 * isolates plugin-destroy rejections internally (routed to onError /
 	 * console.error), so callers may fire-and-forget the returned promise.
+	 *
+	 * **No loading flag outlives the wizard** (FINDING-74). Every loading
+	 * reference is retired, and the loading slice is all-idle from here on
+	 * (`isLoadingStep` and `isEntering` included: a destroyed machine loads
+	 * and enters nothing any more). When a flag was on, the subscribers of the
+	 * "loading" and "all" channels hear of it once, synchronously, before they
+	 * are dropped; a fresh `getLoadingSnapshot()` returns the idle state too.
+	 * The operations that were in flight turn nothing back on when they end,
+	 * and a subscriber that acts on that last notification finds the machine
+	 * destroyed already (its actions are inert).
 	 */
 	async destroy(): Promise<void> {
+		if (this.destroyed) {
+			await this.machine.destroy();
+			return;
+		}
+		// Any navigation answer still in flight is dropped (`destroyed` is
+		// checked when it lands), no computation starts any more, and no
+		// loading flag can be set (`setLoadingState` checks it).
 		this.destroyed = true;
-		// Ignore any in-flight nav compute result (guarded inside the IIFE) and
-		// stop further recompute scheduling.
-		this.navigationPromise = null;
-		this.navigationDirty = false;
-		// Drop subscribers so no post-destroy notify can reach a listener.
+		this.cancelEpoch = undefined;
+		this.restoreEpoch = undefined;
+		this.discardLoadingRefs();
+		const busy = Object.values(this.loadingCache).some(Boolean);
+		this.loadingCache = {
+			isValidating: false,
+			isSubmitting: false,
+			isNavigating: false,
+			isLoadingStep: false,
+			isEntering: false,
+		};
+		// The last notification goes to the subscribers as they are now; they
+		// are dropped before it, so no later notify can reach a listener.
+		const listeners = busy
+			? new Set([
+					...(this.subscribers.get("loading") ?? []),
+					...(this.subscribers.get("all") ?? []),
+				])
+			: new Set<SubscriptionListener>();
 		for (const set of this.subscribers.values()) {
 			set.clear();
 		}
-		await this.machine.destroy();
+		// The machine is destroyed first (synchronously: its operations are
+		// superseded and every plugin's destroy() has been called when the
+		// call returns), so that what a listener does with the last
+		// notification finds it inert.
+		const machineDestroyed = this.machine.destroy();
+		for (const listener of listeners) {
+			try {
+				listener();
+			} catch (error) {
+				this.reportError(error);
+			}
+		}
+		await machineDestroyed;
 	}
 
 	/**
@@ -612,9 +744,14 @@ export class WizardStateManager<T extends WizardData> {
 	/**
 	 * Reset the wizard to its initial state.
 	 *
-	 * Sets the loading flags + notifies "loading", calls the machine's
-	 * synchronous reset(), then clears the loading flags + notifies "loading".
-	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 * Retires the loading references of the session that ends (every flag off,
+	 * one "loading" notification) and then calls the machine's synchronous
+	 * reset(). In that order, and only once: the machine announces the reset
+	 * to its listeners before reset() returns, and a listener (`onReset`,
+	 * `onStateChange`) may start the first move of the new session right
+	 * there. That move's reference is the new session's and is still held when
+	 * this method returns. (`isLoadingStep` is machine-owned and is not touched
+	 * by this.)
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
 	 * machine's onStateChange auto-routing (handleStateChange), so this method
@@ -622,54 +759,129 @@ export class WizardStateManager<T extends WizardData> {
 	 */
 	async runReset(data?: T): Promise<void> {
 		this.forceLoadingOff();
-		try {
-			this.machine.reset(data);
-		} finally {
-			this.forceLoadingOff();
-		}
+		this.machine.reset(data);
 	}
 
 	/**
 	 * Cancel the wizard.
 	 *
-	 * Sets isNavigating + notifies "loading", awaits the machine's cancel()
-	 * (which always resets, then rejects if a cancel handler threw), then clears
-	 * the loading flags + notifies "loading". Rejections from the machine
-	 * propagate to the caller.
-	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 * `isNavigating` is on for as long as the machine's cancel() is pending:
+	 * the cancel holds a counted reference on the flag, like a navigation does
+	 * through trackLoading(), so a navigation that is refused meanwhile (the
+	 * machine is busy while it cancels), or a validate() that settles, cannot
+	 * turn the flag off under it. Rejections from the machine propagate to the
+	 * caller. (`isLoadingStep` is machine-owned and is not touched by this.)
+	 *
+	 * Who owns what:
+	 *
+	 * - when the cancel starts, the machine supersedes whatever was in flight:
+	 *   those references are retired and their flags (`isValidating`,
+	 *   `isSubmitting`) go off at once;
+	 * - the cancel ends with a reset. The references of the session it ran in
+	 *   (its own, and those of a validate() that was started while it was
+	 *   pending) are retired **at that reset**, before the listeners of the
+	 *   reset are told (see handleStateChange). A move that `onReset` starts
+	 *   therefore keeps its `isNavigating` when the cancel has settled;
+	 * - when the cancel has settled and nothing retired its session (the
+	 *   manager is not wired to the machine's `onStateChange`, or the machine
+	 *   was destroyed), it releases **its own reference and nothing else**.
+	 *
+	 * A second runCancel() while one is pending joins it, as the machine's
+	 * cancel() does: it resolves or rejects with the first and changes no flag.
+	 * One that a cancel handler makes while it is being called is acknowledged
+	 * by the machine and resolves at once; it changes no flag either (the
+	 * handler must not call it after an `await`: see `WizardMachine.cancel`).
+	 *
+	 * A runReset() / runRestore() during a pending cancel supersedes it in the
+	 * machine and retires its references; the superseded cancel then leaves the
+	 * flags alone when its handler answers, so it cannot clear the flag of an
+	 * operation the new session has started meanwhile.
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
 	 * machine's onStateChange auto-routing.
 	 */
 	async runCancel(): Promise<void> {
+		// A cancel of this manager still owns the machine: this call joins it,
+		// or it comes from one of that cancel's own handlers and the machine
+		// acknowledges it. Either way no cancel starts here, and the flags and
+		// the references stay the pending cancel's. (A pending cancel that was
+		// superseded has been retired: its epoch is no longer the current one.)
+		if (
+			this.cancelEpoch !== undefined &&
+			this.cancelEpoch === this.loadingEpoch &&
+			this.machine.isBusy
+		) {
+			return this.machine.cancel();
+		}
 		// machine.cancel() supersedes any in-flight transition immediately, so
-		// release their references now: one settling while the cancel handlers
-		// run must not clear the isNavigating flag cancel() is holding.
+		// retire their references now: one settling while the cancel handlers
+		// run must not clear the isNavigating flag cancel() is holding. Their
+		// flags go off with them; isNavigating is the cancel's from here on.
 		this.discardLoadingRefs();
-		this.setLoadingState({ isNavigating: true });
+		const epoch = this.loadingEpoch;
+		this.loadingCounts.isNavigating += 1;
+		this.setLoadingState({
+			isValidating: false,
+			isSubmitting: false,
+			isNavigating: true,
+		});
+		// Set before the machine is called: a cancel without a handler resets
+		// (and announces that) inside the call, and a handler may call back.
+		this.cancelEpoch = epoch;
 		try {
 			await this.machine.cancel();
 		} finally {
-			this.forceLoadingOff();
+			if (this.cancelEpoch === epoch) {
+				this.cancelEpoch = undefined;
+			}
+			// A newer epoch means that the session of this cancel was retired:
+			// at its own reset, or by a reset, a restore or a later cancel that
+			// superseded it. Whatever holds a reference now is not this cancel's.
+			// Otherwise only the cancel's own reference is given back.
+			if (epoch === this.loadingEpoch) {
+				this.loadingCounts.isNavigating = Math.max(
+					0,
+					this.loadingCounts.isNavigating - 1,
+				);
+				if (this.loadingCounts.isNavigating === 0) {
+					this.setLoadingFlag("isNavigating", false);
+				}
+			}
 		}
 	}
 
 	/**
 	 * Restore the wizard from a serialized state.
 	 *
-	 * Sets the loading flags + notifies "loading", calls the machine's
-	 * synchronous restore(), then clears the loading flags + notifies "loading".
-	 * (`isLoadingStep` is machine-owned and is not touched by this.)
+	 * Like runReset(): the loading references of the session that ends are
+	 * retired once (every flag off, one "loading" notification), before the
+	 * restored state is routed to anybody, so that work a listener starts
+	 * from that announcement keeps its flag. They are retired by the state
+	 * change of the restore itself (`handleStateChange`), the first thing the
+	 * machine does once it has accepted the payload: a payload the machine
+	 * refuses (it throws `WizardRestoreError` before it changes anything)
+	 * changes nothing here either, not even the loading flags (FINDING-61),
+	 * and the error propagates. (`isLoadingStep` is machine-owned and is not
+	 * touched by this.)
 	 *
 	 * The state/navigation/validation channels are notified automatically via the
-	 * machine's onStateChange auto-routing (restore emits sync + async-validate
-	 * onStateChange).
+	 * machine's onStateChange auto-routing.
 	 */
 	async runRestore(serializedState: WizardSerializedState<T>): Promise<void> {
-		this.forceLoadingOff();
+		const epoch = this.loadingEpoch;
+		this.restoreEpoch = epoch;
 		try {
 			this.machine.restore(serializedState);
 		} finally {
+			// No state change was routed here (a manager that is not wired to
+			// the machine's onStateChange, or a destroyed machine, where the
+			// restore does nothing): a restore that was accepted retires the
+			// references now. A refused one leaves everything as it was.
+			if (this.restoreEpoch === epoch) {
+				this.restoreEpoch = undefined;
+			}
+		}
+		if (this.loadingEpoch === epoch && !this.machine.isDestroyed) {
 			this.forceLoadingOff();
 		}
 	}
@@ -709,6 +921,31 @@ export class WizardStateManager<T extends WizardData> {
 		// Keep lastState current for callers that still pass oldState themselves.
 		this.lastState = newState;
 		if (this.destroyed) return;
+		// A cancel holds the machine (`isBusy`) from its first line to the reset
+		// it ends with, so the first state change of a pending cancel that finds
+		// the machine free IS the end of the cancel's session: its own reset, or
+		// a reset / restore that superseded it. The references of that session
+		// are retired here, before this change is routed to anybody: a listener
+		// of the reset that starts the next move acquires its reference after
+		// this line, in the new epoch.
+		// The first state change of a restore is the restore itself: the
+		// machine has accepted the payload and ended the session. Its
+		// references are retired here, before the change is routed (see
+		// runRestore()).
+		if (this.restoreEpoch !== undefined) {
+			const epoch = this.restoreEpoch;
+			this.restoreEpoch = undefined;
+			if (epoch === this.loadingEpoch) {
+				this.forceLoadingOff();
+			}
+		}
+		if (this.cancelEpoch !== undefined && !this.machine.isBusy) {
+			const epoch = this.cancelEpoch;
+			this.cancelEpoch = undefined;
+			if (epoch === this.loadingEpoch) {
+				this.forceLoadingOff();
+			}
+		}
 		const affected: SubscriptionChannel[] = [];
 
 		// Data changes affect state, navigation, and validation
@@ -721,9 +958,10 @@ export class WizardStateManager<T extends WizardData> {
 			affected.push("state", "navigation");
 		}
 
-		// Completion affects state
+		// Completion affects state, and navigation: a completed wizard refuses
+		// every move (canGoNext / canGoPrevious / canGoBack are false).
 		if (newState.isCompleted !== oldState.isCompleted) {
-			affected.push("state");
+			affected.push("state", "navigation");
 		}
 
 		// Validation changes affect validation channel
@@ -757,12 +995,16 @@ export class WizardStateManager<T extends WizardData> {
 			affected.push("navigation");
 		}
 
-		// WIZ-013: isLoadingStep is owned by the machine. Mirror it into the
-		// loading cache.
-		if (newState.isLoadingStep !== oldState.isLoadingStep) {
+		// WIZ-013: isLoadingStep is owned by the machine, and so is isEntering.
+		// Mirror them into the loading cache.
+		if (
+			newState.isLoadingStep !== this.loadingCache.isLoadingStep ||
+			newState.isEntering !== this.loadingCache.isEntering
+		) {
 			this.loadingCache = {
 				...this.loadingCache,
 				isLoadingStep: newState.isLoadingStep,
+				isEntering: newState.isEntering,
 			};
 			affected.push("loading");
 		}

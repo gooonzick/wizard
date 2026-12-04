@@ -2,13 +2,15 @@ import { createSignal, For, Match, Switch } from "solid-js";
 import { BasicExample } from "./BasicExample";
 import { ContextExample } from "./ContextExample";
 import { LazyStepsExample } from "./LazyStepsExample";
+import { ScenariosExample } from "./scenarios/ScenariosExample";
 
-type Tab = "basic" | "context" | "lazy";
+type Tab = "basic" | "context" | "lazy" | "scenarios";
 
 const TABS: Array<{ id: Tab; label: string }> = [
 	{ id: "basic", label: "createWizard" },
 	{ id: "context", label: "Context" },
 	{ id: "lazy", label: "Lazy Steps" },
+	{ id: "scenarios", label: "Scenarios" },
 ];
 
 export function App() {
@@ -47,6 +49,9 @@ export function App() {
 				</Match>
 				<Match when={tab() === "lazy"}>
 					<LazyStepsExample />
+				</Match>
+				<Match when={tab() === "scenarios"}>
+					<ScenariosExample />
 				</Match>
 			</Switch>
 		</main>

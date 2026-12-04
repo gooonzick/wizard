@@ -4,6 +4,12 @@ import type {
 	LazyStepImplementation,
 	WizardStepDefinition,
 } from "../types/step";
+import {
+	asDataPatch,
+	type DataPatch,
+	mergeDataPatches,
+	patchData,
+} from "./data-patch";
 import { combineValidators } from "./validators";
 
 /** The only keys read from a loaded implementation (WIZ-013). */
@@ -59,15 +65,23 @@ export function getComposedHookParts<T>(
 /**
  * Runs `first` then `second`, each awaited, with the same arguments. The
  * result is tagged with its parts (`COMPOSED_HOOK_PARTS`); called directly it
- * always runs both.
+ * always runs both, and resolves the patches the two returned as one (the
+ * skeleton's `onSubmit` and the loaded one may both return a patch).
  */
 function sequence<T>(
 	first: LifecycleFn<T>,
 	second: LifecycleFn<T>,
 ): LifecycleFn<T> {
-	const composed = async (data: T, ctx: WizardContext): Promise<void> => {
-		await first(data, ctx);
-		await second(data, ctx);
+	const composed = async (
+		data: T,
+		ctx: WizardContext,
+	): Promise<DataPatch<T> | undefined> => {
+		const patch = asDataPatch<T>(await first(data, ctx));
+		const merged = mergeDataPatches(
+			patch,
+			asDataPatch<T>(await second(data, ctx)),
+		);
+		return merged && patchData(merged);
 	};
 	Object.defineProperty(composed, COMPOSED_HOOK_PARTS, {
 		value: Object.freeze([first, second] as const),
@@ -86,7 +100,9 @@ function sequence<T>(
  * - `onEnter` / `onLeave` / `onSubmit` → the skeleton hook runs first, then
  *   the loaded one, each awaited (a throw stops the sequence). The machine
  *   runs the parts itself and stops between them when the operation is
- *   superseded (reset/cancel/restore).
+ *   superseded (reset/cancel/restore). Both parts of an `onSubmit` are
+ *   handed the same data, and the patches they return are applied as one
+ *   (the fields of the loaded one win).
  * Keys outside `LAZY_KEYS` are ignored.
  */
 export function mergeLazyImplementation<T>(
@@ -101,11 +117,14 @@ export function mergeLazyImplementation<T>(
 			? combineValidators(skeleton.validate, impl.validate)
 			: impl.validate;
 	}
+	// One loop for the three hooks: `onSubmit` differs from the other two
+	// only in what it may return, which `sequence` passes on.
+	const hooks = merged as Record<LifecycleKey, LifecycleFn<T> | undefined>;
 	for (const key of ["onEnter", "onLeave", "onSubmit"] as const) {
 		const loaded = impl[key];
 		if (loaded) {
 			const own = skeleton[key];
-			merged[key] = own ? sequence(own, loaded) : loaded;
+			hooks[key] = own ? sequence(own, loaded) : loaded;
 		}
 	}
 	return merged;

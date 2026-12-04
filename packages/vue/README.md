@@ -199,7 +199,7 @@ Main composable for wizard state management. Returns organized state slices.
 - `state` - Current step, data, `stepStatuses`, `progress` (`ComputedRef`s)
 - `validation` - Validation state and errors
 - `navigation` - Navigation state and methods (`goPrevious`, `goTo`, …)
-- `loading` - Async operation states (`isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`)
+- `loading` - Async operation states (`isValidating`, `isSubmitting`, `isNavigating`, `isLoadingStep`, `isEntering`)
 - `actions` - Data mutations, `validate` / `validateAll`, `submit`, `reset` / `cancel`, `serialize` / `restore`, `preloadStep`
 
 The navigation methods and `actions.submit()` return `Promise<boolean>` and never reject: `true` when the wizard moved (or submitted, or completed), `false` when it did not. On a validation failure the messages are in `validation.validationErrors`. A thrown error goes to `onError`, or to `console.error` when no `onError` is set.
@@ -221,6 +221,10 @@ The navigation methods and `actions.submit()` return `Promise<boolean>` and neve
 Provider component for sharing wizard state via provide/inject.
 
 **Props:** Same as `useWizard` options, plus `children`
+
+## Things to know
+
+A navigation or a submit is decided on the data its validator was given. If the data changes before the step has been left or the completion handler has been called (the user types during a slow check), the wizard drops the move: nothing further runs, nothing is reported, and it stays on its step. Lock a step's inputs while `loading.isNavigating.value` or `loading.isSubmitting.value` is on. A validator that throws shows as `isValid: false` with `validationErrors` set to `{ general: "Validation error occurred" }`, next to the error `onError` receives. See [Validation and data that changes while the wizard is working](https://wizardkit.dev/guide/defining-wizards#validation-and-data-that-changes-while-the-wizard-is-working).
 
 ## TypeScript Support
 

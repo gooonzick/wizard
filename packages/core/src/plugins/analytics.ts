@@ -1,4 +1,5 @@
 import type { WizardError } from "../errors";
+import type { WizardSerializedState } from "../machine/wizard-machine";
 import type { StepId } from "../types/base";
 import type {
 	DeepReadonly,
@@ -17,7 +18,7 @@ export interface BacktrackEntry {
 
 /** Aggregated analytics snapshot returned by `getReport()`. */
 export interface AnalyticsReport {
-	/** `now()` at session start (onInit, or first hook if onInit never ran, or last reset). */
+	/** `now()` at session start (onInit, or first hook if onInit never ran, or the last reset or restore). */
 	startedAt: number;
 	/** Accumulated ms per step id, INCLUDING the current step's open visit so far. */
 	stepTimings: Record<StepId, number>;
@@ -25,9 +26,9 @@ export interface AnalyticsReport {
 	backtrackCount: number;
 	/** Ordered list of backward navigations. */
 	backtrackHistory: BacktrackEntry[];
-	/** Most recently entered step, or null before any step is known. */
+	/** The step the wizard stands on (the most recently entered, restored or reset to), or null before any step is known. */
 	currentStep: StepId | null;
-	/** True once onWizardComplete has fired (reset clears it). */
+	/** True once onWizardComplete has fired, or a completed state was restored, or the plugin was initialised on a completed wizard (reset clears it). */
 	completed: boolean;
 	/** completed ? completedAt - startedAt : now() - startedAt. */
 	totalDuration: number;
@@ -58,11 +59,28 @@ export type AnalyticsPlugin<TData> = WizardPlugin<TData> & {
  * Timing uses `config.now` (default `Date.now`) — NOT `TransitionEvent.timestamp` — so
  * durations are injectable/deterministic in tests.
  *
- * `onInit` fully re-seeds the session (idempotent under React StrictMode re-mounts).
- * On an `onEnter` throw the machine stays on the committed target but never fires
- * `afterTransition`; the plugin resyncs via `onError` (phase `"transition"`, whose
- * `ctx.stepId` is the committed step) and, as a deterministic backstop, self-heals in
- * `afterTransition` when `e.fromStepId` no longer matches its last-known step. When the
+ * **Sessions.** `onInit` starts the report on the step the wizard stands on,
+ * `onRestore` starts it again on the restored step (a session resumed after a
+ * reload: the time before the reload is not in this report), and `onReset`
+ * starts it again on the initial step. So the report follows the wizard
+ * whichever of the analytics and the persistence plugin was registered first:
+ * `onInit` seeds the session from the wizard as it finds it, as `onRestore`
+ * does (the steps it has visited count as viewed, and a completed wizard is a
+ * finished session: no timer, no `onStepView`, no drop-off), because a plugin
+ * whose `onInit` comes after the restore of an earlier plugin is not told of
+ * that restore (FINDING-58).
+ *
+ * `onInit` fully re-seeds the session, and `destroy()` closes it: one plugin object
+ * can serve several wizards one after the other (React StrictMode, a remount with a
+ * hoisted plugin). The wizards never overlap its lives (see `WizardPlugin`), so the
+ * drop-off of a teardown is always that of the wizard that is torn down, never of
+ * the one built after it.
+ * On an `onEnter` throw the machine takes the move back and never fires
+ * `afterTransition`, so the plugin stays on the step it was on. Should it ever lose
+ * track of the machine's step, it resyncs via `onError` (phase `"transition"`, whose
+ * `ctx.stepId` is the machine's step when the error is reported) and, as a
+ * deterministic backstop, self-heals in `afterTransition` when `e.fromStepId` no
+ * longer matches its last-known step. When the
  * plugin is added mid-transition via `use()`, it absorbs the already-accounted in-flight
  * `afterTransition` instead of double-counting it. Recovery is "forward-only": missed steps
  * get no fabricated `onStepView`/`onStepComplete`.
@@ -75,7 +93,10 @@ export function createAnalyticsPlugin<TData>(
 	// ── session state ──────────────────────────────────────────────
 	let initialized = false;
 	let startedAt = 0;
-	let initialStepId: StepId | null = null; // captured in onInit, used by onReset
+	// The step onInit found: what onReset falls back on when it has no machine
+	// to look at (a hook driven by hand). Not the initial step of the wizard
+	// when an earlier plugin restored a state before this one's onInit ran.
+	let initialStepId: StepId | null = null;
 	let currentStepId: StepId | null = null; // most recently entered step
 	let activeSince = 0; // now() when the current visit started
 	let timerOpen = false; // is the current visit still accumulating?
@@ -98,6 +119,30 @@ export function createAnalyticsPlugin<TData>(
 		}
 	}
 
+	/**
+	 * Begins a new session at `at` on `stepId`: every count and timing of the
+	 * previous one is dropped, and the step's timer starts (none without a
+	 * step).
+	 */
+	function restartSession(at: number, stepId: StepId | null): void {
+		initialized = true;
+		startedAt = at;
+		completed = false;
+		completedAt = null;
+		backtracks = 0;
+		backtrackHistory.length = 0;
+		viewedSteps.clear();
+		for (const k of Object.keys(stepTimings)) delete stepTimings[k];
+		currentStepId = stepId;
+		if (stepId !== null) {
+			viewedSteps.add(stepId);
+			activeSince = at;
+			timerOpen = true;
+		} else {
+			timerOpen = false;
+		}
+	}
+
 	/** Accumulate the open visit's elapsed time into stepTimings and mark it closed.
 	 *  Returns the closed visit's duration, or null if no timer was open. */
 	function closeTimer(at: number): number | null {
@@ -114,26 +159,55 @@ export function createAnalyticsPlugin<TData>(
 		onInit(machine: WizardMachineReadonly<TData>): void {
 			const at = now();
 			machineView = machine;
-			// Full re-seed: onInit MUST be idempotent. Under React StrictMode / concurrent
-			// rendering the SAME plugin instance is destroyed and re-onInit-ed, so clear ALL
-			// prior-session residue (mirrors onReset) — not just the scalar fields.
-			initialized = true;
-			startedAt = at;
-			completed = false;
-			completedAt = null;
-			backtracks = 0;
-			backtrackHistory.length = 0;
-			viewedSteps.clear();
-			for (const k of Object.keys(stepTimings)) delete stepTimings[k];
+			// Full re-seed: a new life on a new machine. Under React StrictMode, or on
+			// a remount with a hoisted plugin, the SAME plugin instance is destroyed
+			// and initialised again, so clear ALL prior-session residue (mirrors
+			// onReset) — not just the scalar fields.
 			const id = machine.snapshot.currentStepId;
+			restartSession(at, id);
 			initialStepId = id;
-			currentStepId = id;
-			activeSince = at;
-			timerOpen = true;
 			awaitingInitTransition = true; // see Finding 3: absorb an in-flight use() transition
-			viewedSteps.add(id);
+			// The wizard as this plugin finds it, seeded as onRestore seeds a
+			// restored one (FINDING-58): a plugin registered after another
+			// plugin restored a draft in its onInit is not told of that
+			// restore, and one added to a wizard under way joins it there. The
+			// steps it has visited count as viewed (a goTo back is a
+			// backtrack); a finished wizard is a finished session.
+			for (const visited of machine.serialize?.().visitedSteps ?? []) {
+				viewedSteps.add(visited);
+			}
+			if (machine.snapshot.isCompleted) {
+				timerOpen = false;
+				completed = true;
+				completedAt = at;
+				return;
+			}
 			// internal state is fully consistent before the user callback:
 			config.onStepView?.(id, machine.snapshot.data);
+		},
+
+		onRestore(state: DeepReadonly<WizardSerializedState<TData>>): void {
+			// A restored state begins a new session on the restored step, as
+			// onInit does on the step it finds (FINDING-28): whichever of the
+			// persistence plugin and this one was registered first, the report
+			// follows the wizard. The steps the restored state had visited count
+			// as viewed, so a later goTo back to one of them is a backtrack.
+			const at = now();
+			const id = state.currentStepId;
+			restartSession(at, id);
+			// No use() transition is in flight across a restore: it superseded it.
+			awaitingInitTransition = false;
+			for (const visited of state.visitedSteps) {
+				viewedSteps.add(visited);
+			}
+			if (state.isCompleted) {
+				// A finished wizard put back: nothing is being viewed or timed.
+				timerOpen = false;
+				completed = true;
+				completedAt = at;
+				return;
+			}
+			config.onStepView?.(id, state.data);
 		},
 
 		afterTransition(e: TransitionEvent<TData>): void {
@@ -146,7 +220,7 @@ export function createAnalyticsPlugin<TData>(
 			if (
 				wasAwaitingInit &&
 				e.toStepId === currentStepId && // onInit already seeded the target
-				!viewedSteps.has(e.fromStepId) // and the from step is genuinely unseen
+				e.fromStepId !== e.toStepId // and it is a move, not a step entered again
 			) {
 				// use() registered this plugin mid-transition: state was already committed
 				// to e.toStepId when onInit seeded it, so this afterTransition is the SAME
@@ -195,11 +269,12 @@ export function createAnalyticsPlugin<TData>(
 		},
 
 		onError(_error: WizardError | Error, ctx: ErrorContext<TData>): void {
-			// FIX F4 desync recovery. On an onEnter throw the machine stays on the
-			// committed target but afterTransition never fires, leaving our currentStepId
-			// stale. For a "transition"-phase error ctx.stepId is the machine's real
-			// committed step, so re-point to it. Other phases (validation/lifecycle/submit/
-			// data) do not move the committed step, so ignore them.
+			// Desync recovery. A failed move never fires afterTransition, and the
+			// machine is where its state says when the error is reported (a target
+			// whose onEnter threw is taken back), so for a "transition"-phase error
+			// ctx.stepId is the machine's real step: re-point to it if we lost it.
+			// Other phases (validation/lifecycle/submit/data) do not move the step,
+			// so ignore them.
 			if (ctx.phase !== "transition") return;
 			if (!initialized) return;
 			if (ctx.stepId === currentStepId) return; // already in sync — nothing to do
@@ -232,26 +307,14 @@ export function createAnalyticsPlugin<TData>(
 		},
 
 		onReset(): void {
-			// Restart the analytics session in place. Reset provides no stepId/data, so we
-			// restore the initial step (captured in onInit) and do NOT emit onStepView.
+			// Restart the analytics session in place, on the step the wizard
+			// stands on now: its initial step (the machine has been reset when
+			// plugins hear of it). Not the step onInit found, which is the
+			// restored one when an earlier plugin restored before this one was
+			// initialised (FINDING-28). No onStepView, as before.
 			const at = now();
-			startedAt = at;
-			initialized = true;
+			restartSession(at, machineView?.snapshot.currentStepId ?? initialStepId);
 			awaitingInitTransition = false; // a post-reset transition must not trigger the absorb guard
-			completed = false;
-			completedAt = null;
-			backtracks = 0;
-			backtrackHistory.length = 0;
-			viewedSteps.clear();
-			for (const k of Object.keys(stepTimings)) delete stepTimings[k];
-			currentStepId = initialStepId;
-			if (currentStepId !== null) {
-				viewedSteps.add(currentStepId);
-				activeSince = at;
-				timerOpen = true;
-			} else {
-				timerOpen = false;
-			}
 		},
 
 		destroy(): void {
