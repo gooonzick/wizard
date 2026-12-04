@@ -233,7 +233,7 @@ const checkoutWizard = createWizard<CheckoutData>("checkout")
     // Lifecycle
     .onEnter(async (data, ctx) => { /* ... */ })
     .onLeave(async (data, ctx) => { /* ... */ })
-    .onSubmit(async (data, ctx) => { /* ... */ }) // may return a patch of the data
+    .onSubmit(async (data, ctx) => { /* ... */ }) // may return patchData({ ... })
 
     // Availability
     .enabled(true) // or (data) => boolean
@@ -591,12 +591,12 @@ In a UI, disable the inputs of a step while `isNavigating` or `isSubmitting` is 
 .step("slot", (s) =>
   s.next("contact").onSubmit(async (data) => {
     const hold = await api.holdSlot(data.slot);
-    return { holdId: hold.id }; // Partial<BookingData>
+    return patchData({ holdId: hold.id }); // fields of BookingData
   }),
 )
 ```
 
-`onSubmit` may return nothing, or a plain object with the fields it wants to set (`SubmitHandler<T>` returns `void | Partial<T>`, directly or as a promise; a lazily loaded `onSubmit` may do the same, and when the skeleton and the loaded implementation both return a patch they are applied as one, the loaded fields last). The wizard then:
+`onSubmit` may return nothing, or a patch with the fields it wants to set, made with `patchData()` from `@wizardkit/core` (`SubmitHandler<T>` returns `void | DataPatch<T>`, directly or as a promise; a lazily loaded `onSubmit` may do the same, and when the skeleton and the loaded implementation both return a patch they are applied as one, the loaded fields last). The wizard then:
 
 1. makes sure that the data is still what this operation validated. If the user typed while the request was on its way, the move is dropped as always and the patch is **not** applied: the request was made for data the step no longer holds;
 2. applies the patch as **the operation's own write**. It reaches `onStateChange`, `onDataChange`, the field watchers and the plugins like any write, and it is not "a change of the data while the move was deciding". A field that an `onDataChange` listener or a watcher derives from it synchronously belongs to the same write;
@@ -606,7 +606,7 @@ Why a return value, and not a rule that lets a hook write: the id arrives after 
 
 The patched data is **not validated again**. The validator of the step judged what the user entered, before the request was sent; the patch is what the request produced. A verdict against it could only refuse a move whose side effect has already happened, and the retry would repeat that side effect. Return only fields the hook is the authority for, and check what a server sends you inside the hook, where you can still throw. A hook that throws or rejects applies nothing.
 
-Anything else `onSubmit` returns is ignored (`undefined`, `null`, a number, an array, an instance of a class), as every return value was before 2.0. A plain object is a patch now: an `onSubmit` written as `(data) => api.save(data)` must not resolve the server's response body.
+Only what `patchData()` made is a patch. Anything else `onSubmit` returns is ignored, as every return value was before 2.0: `undefined`, a number, an array, and a plain object too, so an `onSubmit` written as `(data) => api.save(data)` writes nothing when it resolves the server's response body. `patchData()` throws a `TypeError` for anything but an object of fields.
 
 ### Using Context in Validation
 

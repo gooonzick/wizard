@@ -381,12 +381,12 @@ onSubmit: async (data, ctx) => {
 };
 ```
 
-`onSubmit` may **return a patch** of the wizard data: what its request produced and the wizard should keep, such as the id of a record it created.
+`onSubmit` may **return a patch** of the wizard data, made with `patchData()` from `@wizardkit/core`: what its request produced and the wizard should keep, such as the id of a record it created. Anything else it returns is ignored.
 
 ```typescript
 onSubmit: async (data, ctx) => {
   const order = await ctx.api.createOrder(data);
-  return { orderId: order.id };
+  return patchData({ orderId: order.id });
 };
 ```
 

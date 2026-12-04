@@ -35,11 +35,15 @@ import type {
 } from "../types/step";
 import {
 	asDataPatch,
+	type DataPatch,
+	mergeDataPatches,
+	patchData,
+} from "./data-patch";
+import {
 	getComposedHookParts,
 	type LifecycleFn,
 	type LifecycleKey,
 	loadStepDefinition,
-	mergeDataPatches,
 } from "./lazy-steps";
 import { resolveStepInDirection } from "./step-resolver";
 import { evaluateGuard } from "./transitions";
@@ -4434,7 +4438,7 @@ export class WizardMachine<T extends WizardData> {
 	private async runComposedHookParts(
 		parts: readonly LifecycleFn<T>[],
 		isStale: () => boolean,
-	): Promise<Partial<T> | undefined> {
+	): Promise<DataPatch<T> | undefined> {
 		const data = this.state.data;
 		let patch: Partial<T> | undefined;
 		for (const [index, part] of parts.entries()) {
@@ -4446,7 +4450,7 @@ export class WizardMachine<T extends WizardData> {
 				asDataPatch<T>(await part(data, this.context)),
 			);
 		}
-		return patch;
+		return patch && patchData(patch);
 	}
 
 	/**

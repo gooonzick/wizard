@@ -1,3 +1,4 @@
+import type { DataPatch } from "../machine/data-patch";
 import type {
 	StepId,
 	SyncOrAsync,
@@ -104,10 +105,19 @@ export type Validator<T> = (
  * Submit handler of a step: runs after the step's validation and before the
  * wizard moves on (or completes).
  *
- * **It may return a patch**: a plain object with the fields of the wizard
- * data it wants to set, typically what its request produced (the id of the
- * record it created, a token, a value the server normalised). This is the
- * supported way for a hook to write wizard data while a move is being made:
+ * **It may return a patch**, made with `patchData()`: the fields of the
+ * wizard data it wants to set, typically what its request produced (the id
+ * of the record it created, a token, a value the server normalised):
+ *
+ * ```ts
+ * .onSubmit(async (data) => {
+ *   const order = await api.createOrder(data);
+ *   return patchData({ orderId: order.id });
+ * })
+ * ```
+ *
+ * This is the supported way for a hook to write wizard data while a move is
+ * being made:
  *
  * - the machine applies the patch only if the data is still what this
  *   operation validated. If the user typed while the handler was working,
@@ -124,16 +134,17 @@ export type Validator<T> = (
  *   only fields the handler is the authority for;
  * - a handler that throws or rejects applies nothing.
  *
- * Anything else it returns (`undefined`, `null`, a primitive, an array, an
- * instance of a class) is ignored. A write with `updateField()` /
- * `updateData()` / `setData()` from inside the handler is a change of the
- * data like the user's and drops the move.
+ * Only a value made by `patchData()` is a patch. Anything else the handler
+ * returns is ignored, a plain object as well: a handler that hands back the
+ * response of its request (`(data) => api.save(data)`) writes nothing. A
+ * write with `updateField()` / `updateData()` / `setData()` from inside the
+ * handler is a change of the data like the user's and drops the move.
  */
 export type SubmitHandler<T> = (
 	data: T,
 	ctx: WizardContext,
 	// biome-ignore lint/suspicious/noConfusingVoidType: a handler that returns nothing is the common case.
-) => SyncOrAsync<void | Partial<T>>;
+) => SyncOrAsync<void | DataPatch<T>>;
 
 /**
  * Lifecycle hook

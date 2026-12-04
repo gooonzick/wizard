@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { patchData } from "../src/machine/data-patch";
 import {
 	type WizardEvents,
 	WizardMachine,
@@ -392,7 +393,7 @@ describe("the write itself is immediate (FINDING-30)", () => {
 				a: {
 					id: "a",
 					next: { type: "static", to: "b" },
-					onSubmit: async (data) => ({ price: PRICES[data.plan] }),
+					onSubmit: async (data) => patchData({ price: PRICES[data.plan] }),
 				},
 				b: { id: "b" },
 			},

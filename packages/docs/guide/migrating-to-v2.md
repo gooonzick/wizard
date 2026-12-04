@@ -283,7 +283,7 @@ A change is what `onDataChange` reports: an `updateField()`, `updateData()` or `
 **What to change:**
 
 - Disable the inputs of a step while `isNavigating` or `isSubmitting` is on, if your validators, hooks or plugins take time. Nothing breaks without it, but a keystroke during a slow check now costs the user the click, where in 1.x it slipped through unvalidated.
-- If your `onSubmit` writes wizard data (`machine.updateField()` or an action, typically the id of what it created on the server), **return the fields instead**. A write from a hook is a change like any other and drops the operation that called the hook, every time; what `onSubmit` returns is applied by the wizard as the operation's own write (see [`onSubmit` may return a patch of the data](#onsubmit-may-return-a-patch-of-the-data)):
+- If your `onSubmit` writes wizard data (`machine.updateField()` or an action, typically the id of what it created on the server), **return them as a patch instead**, with `patchData()`. A write from a hook is a change like any other and drops the operation that called the hook, every time; the patch `onSubmit` returns is applied by the wizard as the operation's own write (see [`onSubmit` may return a patch of the data](#onsubmit-may-return-a-patch-of-the-data)):
 
 ```ts
 // 1.x: worked, because nothing looked at the data again
@@ -294,11 +294,11 @@ A change is what `onDataChange` reports: an `updateField()`, `updateData()` or `
   }),
 )
 
-// 2.0: return what the request produced
+// 2.0: return what the request produced, as a patch
 .step("slot", (s) =>
   s.next("contact").onSubmit(async (data) => {
     const hold = await api.holdSlot(data.slot);
-    return { holdId: hold.id };
+    return patchData({ holdId: hold.id });
   }),
 )
 ```
@@ -309,30 +309,22 @@ A change is what `onDataChange` reports: an `updateField()`, `updateData()` or `
 
 ### `onSubmit` may return a patch of the data
 
-New in 2.0. `SubmitHandler<T>` returns `void | Partial<T>`, directly or as a promise:
+New in 2.0. `SubmitHandler<T>` returns `void | DataPatch<T>`, directly or as a promise, and `patchData()` (exported from `@wizardkit/core`) makes the patch:
 
 ```ts
+import { patchData } from "@wizardkit/core";
+
 .onSubmit(async (data) => {
   const order = await api.createOrder(data);
-  return { orderId: order.id };
+  return patchData({ orderId: order.id });
 })
 ```
 
-The wizard applies a returned plain object as the operation's own write, **if the data is still what the operation validated** (if the user typed meanwhile, the move is dropped and the patch with it). The write reaches `onDataChange`, the watchers and the plugins like any other; the `onSubmit` event, the `next` transition, the guards, `beforeTransition`, `onLeave` and `onComplete` see the data with the patch; the step is not validated a second time. A lazily loaded `onSubmit` may return a patch as well.
+The wizard applies the patch as the operation's own write, **if the data is still what the operation validated** (if the user typed meanwhile, the move is dropped and the patch with it). The write reaches `onDataChange`, the watchers and the plugins like any other; the `onSubmit` event, the `next` transition, the guards, `beforeTransition`, `onLeave` and `onComplete` see the data with the patch; the step is not validated a second time. A lazily loaded `onSubmit` may return a patch as well.
 
 **What to change:**
 
-- An `onSubmit` that returns something by accident must stop doing so. In 1.x every return value was ignored; in 2.0 a plain object is a patch. The compiler finds most of them (a handler that returns a `Response`, or an object with fields the data does not have, no longer matches `SubmitHandler<T>`); a handler that resolves a plain object with fields the data *does* have compiles, and would be applied:
-
-```ts
-// 1.x: the response body was ignored
-.onSubmit((data) => api.save(data))
-
-// 2.0: return nothing, or exactly the fields you mean
-.onSubmit(async (data) => {
-  await api.save(data);
-})
-```
+- Nothing for an `onSubmit` that returns something by accident. Only a value made by `patchData()` is a patch; anything else a handler returns is ignored, as in 1.x, a plain object too: `(data) => api.save(data)` writes nothing when it resolves the response body. In the first 2.0 pre-releases a returned plain object was applied as a patch: wrap it, `return patchData({ ... })`. `patchData()` throws a `TypeError` for anything but an object of fields.
 
 - Type your definitions. Because a definition now also *produces* data of type `T`, `WizardDefinition<T>` and `WizardStepDefinition<T>` are invariant in `T`. A definition typed for `WizardData` (or `Record<string, unknown>`) is no longer assignable where one for your data type is expected, and `new WizardMachine(definition, ctx, data)` takes its data type from the definition, not from the data you pass: with a `WizardDefinition<WizardData>` the fields of `machine.snapshot.data` are `unknown`. Use `createWizard<MyData>(...)`, `createLinearWizard<MyData>(...)` or `WizardDefinition<MyData>`.
 

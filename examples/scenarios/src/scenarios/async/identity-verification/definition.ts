@@ -2,6 +2,7 @@ import {
 	combineValidators,
 	createValidator,
 	createWizard,
+	patchData,
 	type SubmitHandler,
 	type WizardDefinition,
 } from "@wizardkit/core";
@@ -15,7 +16,7 @@ import type { VerificationContext } from "./verification-service";
  *
  * The check of the personal details answers with the reference of the
  * applicant's file, and the wizard keeps it for the application. The hook
- * **returns** it as a patch of the data and does not write it with
+ * **returns** it as a patch of the data (`patchData()`) and does not write it with
  * `updateField()`: a write while a move is being made drops that move,
  * whoever makes it, and a hook that wrote the reference itself would keep
  * the wizard on its step for good (every attempt gets a new reference). The
@@ -27,7 +28,7 @@ const check =
 	async (data, ctx) => {
 		const { verification, signal } = ctx as VerificationContext;
 		const applicantId = await verification.check(stage, data, signal);
-		return applicantId === undefined ? undefined : { applicantId };
+		return applicantId === undefined ? undefined : patchData({ applicantId });
 	};
 
 /**

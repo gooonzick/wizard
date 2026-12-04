@@ -4,6 +4,12 @@ import type {
 	LazyStepImplementation,
 	WizardStepDefinition,
 } from "../types/step";
+import {
+	asDataPatch,
+	type DataPatch,
+	mergeDataPatches,
+	patchData,
+} from "./data-patch";
 import { combineValidators } from "./validators";
 
 /** The only keys read from a loaded implementation (WIZ-013). */
@@ -57,38 +63,6 @@ export function getComposedHookParts<T>(
 }
 
 /**
- * What a hook returned, as a data patch: the value itself when it is a plain
- * object (an object literal, or one without a prototype), `undefined` for
- * everything else. Only `onSubmit` returns a patch; `undefined`, `null`, a
- * primitive, an array and an instance of a class are no patch and are
- * ignored, as every return value of a hook was before `onSubmit` could
- * return one.
- */
-export function asDataPatch<T>(returned: unknown): Partial<T> | undefined {
-	if (typeof returned !== "object" || returned === null) {
-		return undefined;
-	}
-	const prototype = Object.getPrototypeOf(returned);
-	return prototype === Object.prototype || prototype === null
-		? (returned as Partial<T>)
-		: undefined;
-}
-
-/**
- * The patches two parts of a composed hook returned, as one: the fields of
- * the later part win. `undefined` when neither returned a patch.
- */
-export function mergeDataPatches<T>(
-	first: Partial<T> | undefined,
-	second: Partial<T> | undefined,
-): Partial<T> | undefined {
-	if (first === undefined || second === undefined) {
-		return first ?? second;
-	}
-	return { ...first, ...second };
-}
-
-/**
  * Runs `first` then `second`, each awaited, with the same arguments. The
  * result is tagged with its parts (`COMPOSED_HOOK_PARTS`); called directly it
  * always runs both, and resolves the patches the two returned as one (the
@@ -101,9 +75,13 @@ function sequence<T>(
 	const composed = async (
 		data: T,
 		ctx: WizardContext,
-	): Promise<Partial<T> | undefined> => {
+	): Promise<DataPatch<T> | undefined> => {
 		const patch = asDataPatch<T>(await first(data, ctx));
-		return mergeDataPatches(patch, asDataPatch<T>(await second(data, ctx)));
+		const merged = mergeDataPatches(
+			patch,
+			asDataPatch<T>(await second(data, ctx)),
+		);
+		return merged && patchData(merged);
 	};
 	Object.defineProperty(composed, COMPOSED_HOOK_PARTS, {
 		value: Object.freeze([first, second] as const),

@@ -1295,28 +1295,30 @@ type CompleteHandler<T> = (data: T, ctx: WizardContext) => SyncOrAsync<void>;
 
 ### SubmitHandler
 
-Handler called when step is submitted: after the step's validation, before the wizard moves on or completes. It may return a patch of the wizard data.
+Handler called when step is submitted: after the step's validation, before the wizard moves on or completes. It may return a patch of the wizard data, made with `patchData()`.
 
 ```ts
 type SubmitHandler<T> = (
   data: T,
   ctx: WizardContext,
-) => SyncOrAsync<void | Partial<T>>;
+) => SyncOrAsync<void | DataPatch<T>>;
+
+function patchData<T>(fields: Partial<T>): DataPatch<T>;
 ```
 
 ```ts
 .onSubmit(async (data) => {
   const order = await api.createOrder(data);
-  return { orderId: order.id };
+  return patchData({ orderId: order.id });
 })
 ```
 
-- A returned plain object is applied by the wizard as a write of the operation itself, **if the data is still what the operation validated**. When the user typed while the handler worked, the move is dropped and the patch is not applied.
+- A patch made with `patchData()` is applied by the wizard as a write of the operation itself, **if the data is still what the operation validated**. When the user typed while the handler worked, the move is dropped and the patch is not applied.
 - The write is announced like any other (`onStateChange`, `onDataChange`, field watchers, plugins) and does not drop the operation; a field a listener derives from it synchronously belongs to it. The `onSubmit` event, the `next` transition, the guards, `beforeTransition`, `onLeave` and `onComplete` are handed the data with the patch.
 - The step is not validated again for the patch.
 - A handler that throws or rejects applies nothing.
 - A lazily loaded `onSubmit` may return a patch as well. When the skeleton's and the loaded hook both return one, both are handed the same data and the patches are applied as one write, the loaded fields last.
-- Any other return value (`undefined`, `null`, a primitive, an array, an instance of a class) is ignored. A write with `updateField()` / `updateData()` / `setData()` from inside the handler is a change of the data like the user's, and drops the move.
+- Only a value made by `patchData()` is a patch. Any other return value is ignored, a plain object included (`undefined`, `null`, a primitive, an array, the response of a request), as in 1.x. `patchData()` throws a `TypeError` for anything but an object of fields. A write with `updateField()` / `updateData()` / `setData()` from inside the handler is a change of the data like the user's, and drops the move.
 
 Because of the return type, `WizardStepDefinition<T>` and `WizardDefinition<T>` are **invariant** in `T`: a definition typed for a wider data type (`WizardDefinition<WizardData>`) is no longer assignable to one for a narrower type, and `new WizardMachine(definition, ctx, data)` takes its data type from the definition. Type the definition (`createWizard<MyData>(...)`).
 

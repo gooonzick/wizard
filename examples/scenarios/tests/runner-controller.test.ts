@@ -1,5 +1,6 @@
 import {
 	createWizard,
+	patchData,
 	type ValidationSummary,
 	type WizardData,
 	type WizardDefinition,
@@ -323,8 +324,9 @@ describe("trackWork", () => {
 		it("hands on the patch an onSubmit returns: the very object, and the very promise of one", async () => {
 			// What `onSubmit` returns is a patch the library applies: a harness
 			// that swallowed it, or wrapped it, would change what the wizard does.
-			const patch = { name: "from the server" };
-			const promised = Promise.resolve({ name: "from the server, later" });
+			const patch = patchData({ name: "from the server" });
+			const later = patchData({ name: "from the server, later" });
+			const promised = Promise.resolve(later);
 			const { bare, tracked } = both({
 				a: { id: "a", onSubmit: () => patch },
 				b: { id: "b", onSubmit: () => promised },
@@ -335,9 +337,7 @@ describe("trackWork", () => {
 				bare.a?.onSubmit?.(data, context),
 			);
 			expect(tracked.b?.onSubmit?.(data, context)).toBe(promised);
-			await expect(tracked.b?.onSubmit?.(data, context)).resolves.toEqual({
-				name: "from the server, later",
-			});
+			await expect(tracked.b?.onSubmit?.(data, context)).resolves.toBe(later);
 		});
 
 		it("calls a function with the receiver the library used", async () => {

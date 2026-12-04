@@ -18,6 +18,8 @@ export {
 	WizardStepLoadError,
 	WizardValidationError,
 } from "./errors";
+// The patch an `onSubmit` returns
+export { type DataPatch, patchData } from "./machine/data-patch";
 // Transitions
 export {
 	andGuards,

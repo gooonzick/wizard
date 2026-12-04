@@ -2,6 +2,7 @@ import {
 	createPersistencePlugin,
 	createWizard,
 	type PersistedWizardSnapshot,
+	patchData,
 	type WizardContext,
 	type WizardDefinition,
 	type WizardPlugin,
@@ -197,7 +198,10 @@ function createServices(
 				// What the reservation produced is returned, not written: the
 				// wizard applies it as the move's own write.
 				...(options.reserve
-					? { onSubmit: (data: AsyncProbeData) => services.reserve(data) }
+					? {
+							onSubmit: async (data: AsyncProbeData) =>
+								patchData(await services.reserve(data)),
+						}
 					: {}),
 			};
 		},
