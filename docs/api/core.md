@@ -837,13 +837,7 @@ if (savedState) {
 
 `restore()` checks the whole payload before it changes anything: the version,
 that every serialized step ID still exists in the wizard definition, and the
-type of every field (`data` a plain object that can be cloned, whose prototype
-is `null` or the `Object.prototype` of any realm: a payload parsed in an iframe
-passes, an instance of a class does not, nor an object whose prototype only
-names `Object` as its constructor; it is told by the prototype alone, so a
-`Symbol.toStringTag` of the data's own does not matter, and the copy that is
-installed must be a plain object too, so a `Map` or a `Date` whose prototype
-was swapped for a plain one is refused; `isValid` and
+type of every field (`data` an object that can be cloned: what is installed is its structured clone, which must be a plain record, so an instance of a class comes back as a plain object with its own fields (its prototype, methods and getters are not kept), and a `Map`, a `Date`, an array or a primitive is refused; `isValid` and
 `isCompleted` booleans, `validationErrors` absent, `null` or a record of
 strings, `history` and `visitedSteps` arrays of step IDs, `history` ending with
 the current step, `stepStatuses` a record of known statuses). Every field, and

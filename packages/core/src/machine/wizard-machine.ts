@@ -331,17 +331,10 @@ type EntryStep = (() => unknown) | undefined;
 type EntryBody = Generator<EntryStep, void, unknown>;
 
 /**
- * What `Function.prototype.toString` gives for the intrinsic `Object` of a
- * realm, and for no function written in JavaScript (`restore()`'s check of
- * plain data from another realm).
- */
-const INTRINSIC_OBJECT_SOURCE =
-	/^function Object\(\) \{\s*\[native code\]\s*\}$/;
-
-/**
  * Whether `value` is a record (`restore()`'s envelope, `validationErrors`,
- * `stepStatuses`). Never throws: a value that cannot be looked at (a revoked
- * proxy, on which `Array.isArray` throws) is no record.
+ * `stepStatuses`, and the copy of its `data`). Never throws: a value that
+ * cannot be looked at (a revoked proxy, on which `Array.isArray` throws) is
+ * no record.
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
 	try {
@@ -352,48 +345,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 			// Realm-safe: a payload parsed in another realm (an iframe) has
 			// another `Object.prototype`.
 			Object.prototype.toString.call(value) === "[object Object]"
-		);
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Whether `value` is plain data for `restore()` (the rule is on
- * `WizardMachine.restore`). The data is installed as a copy of its own
- * fields, so any other prototype (a class's methods, getters, inherited
- * fields) would be silently dropped (FINDING-72). Plain: no prototype, or
- * the `Object.prototype` of any realm, told by the prototype alone
- * (FINDING-80). Another realm's `Object.prototype` ends its chain, and its
- * own `constructor` is that realm's intrinsic `Object`, whose own
- * `prototype` is it; a prototype that only names `Object` as its
- * constructor is not it (FINDING-79). Never throws: a value that cannot be
- * looked at is not plain.
- */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	try {
-		if (typeof value !== "object" || value === null || Array.isArray(value)) {
-			return false;
-		}
-		const proto: unknown = Object.getPrototypeOf(value);
-		if (proto === null || proto === Object.prototype) {
-			return true;
-		}
-		if (
-			typeof proto !== "object" ||
-			proto === null ||
-			Object.getPrototypeOf(proto) !== null
-		) {
-			return false;
-		}
-		const ctor: unknown = Object.getOwnPropertyDescriptor(
-			proto,
-			"constructor",
-		)?.value;
-		return (
-			typeof ctor === "function" &&
-			Object.getOwnPropertyDescriptor(ctor, "prototype")?.value === proto &&
-			INTRINSIC_OBJECT_SOURCE.test(Function.prototype.toString.call(ctor))
 		);
 	} catch {
 		return false;
@@ -1432,12 +1383,11 @@ export class WizardMachine<T extends WizardData> {
 	 *
 	 * **A payload is checked whole before anything changes.** The envelope
 	 * and the type of every field (`version`, a known `currentStepId`, `data`
-	 * a plain object that can be cloned, whose prototype is `null` or the
-	 * `Object.prototype` of any realm, told by the prototype alone: an
-	 * instance of a class is refused, a `Symbol.toStringTag` does not matter,
-	 * and the copy that is installed must be a plain object too: a `Map` or a
-	 * `Date` under a plain prototype is refused; `isValid` and `isCompleted`
-	 * booleans, `validationErrors` absent, `null` or a record of strings,
+	 * an object that can be cloned: what is installed is its structured
+	 * clone, which must be a plain record, so an instance of a class comes
+	 * back as a plain object with its own fields (its prototype is not
+	 * kept), and a `Map`, a `Date`, an array or a primitive is refused;
+	 * `isValid` and `isCompleted` booleans, `validationErrors` absent, `null` or a record of strings,
 	 * `history` and `visitedSteps` arrays of known step ids, `history` ending
 	 * with the current step, `stepStatuses` a record of known statuses of
 	 * known steps). Every field, and every entry of its lists and records, is
@@ -4558,14 +4508,13 @@ export class WizardMachine<T extends WizardData> {
 				cause: error,
 			});
 		}
-		// What is installed is the copy, and a structured clone keeps what a
-		// built-in object is under the prototype of a plain one (a Map, a
-		// Date): the copy itself must be a plain object (FINDING-85). Of any
-		// realm: where the code runs in a vm context with the
-		// `structuredClone` of the process (the vm pools of a test runner),
-		// every copy has the `Object.prototype` of the other realm
-		// (FINDING-86).
-		if (!isPlainObject(data)) {
+		// What is installed is the copy, so the copy is what is checked: it
+		// must be a record. A structured clone makes a plain object of an
+		// instance of a class (its own fields; the prototype is not kept) and
+		// keeps what a built-in is (a Map, a Date, an array), which is
+		// refused: every write spreads the data. Told by the tag, so that the
+		// realm of the copy does not matter (FINDING-86).
+		if (!isRecord(data)) {
 			throw new WizardRestoreError("Serialized `data` must be a plain object");
 		}
 		const { currentStepId, history, isCompleted, validationErrors } = payload;
@@ -4607,7 +4556,8 @@ export class WizardMachine<T extends WizardData> {
 	 */
 	private readRestorePayload(serializedState: WizardSerializedState<T>): {
 		currentStepId: StepId;
-		data: Record<string, unknown>;
+		/** As it was read: its copy is checked by `prepareRestore()`. */
+		data: unknown;
 		isValid: boolean;
 		isCompleted: boolean;
 		validationErrors: Record<string, string> | undefined;
@@ -4653,10 +4603,6 @@ export class WizardMachine<T extends WizardData> {
 				"Serialized state is missing required `data`",
 			);
 		}
-		if (!isPlainObject(data)) {
-			throw new WizardRestoreError("Serialized `data` must be a plain object");
-		}
-
 		if (typeof isValid !== "boolean") {
 			throw new WizardRestoreError("Serialized `isValid` must be a boolean");
 		}
