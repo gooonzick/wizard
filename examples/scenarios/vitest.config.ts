@@ -16,6 +16,10 @@ export default defineConfig({
 		// `@vitest-environment jsdom` docblock.
 		environment: "node",
 		include: ["tests/**/*.test.ts"],
+		// The walkthroughs are slow on a CI runner with coverage on: a test
+		// that takes a second locally took up to 21 s there, past the
+		// default 5 s.
+		testTimeout: 60_000,
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "json", "html"],

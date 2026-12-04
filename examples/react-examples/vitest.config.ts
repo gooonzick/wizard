@@ -13,6 +13,10 @@ export default defineConfig({
 		include: ["tests/**/*.test.{ts,tsx}"],
 		globals: true,
 		passWithNoTests: true,
+		// The walkthroughs are slow on a CI runner with coverage on: a test
+		// that takes a second locally took up to 21 s there, past the
+		// default 5 s.
+		testTimeout: 60_000,
 		coverage: {
 			provider: "v8",
 			reporter: ["text"],
