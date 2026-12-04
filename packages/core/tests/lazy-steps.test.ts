@@ -1868,23 +1868,20 @@ describe("WIZ-013 lazy steps — concurrent operations wait for the initial-entr
 		expect(t.validate).toHaveBeenCalledTimes(2);
 	});
 
-	it("a validate() started inside the replayed onEnter waits for it (FINDING-83)", async () => {
-		const hook = deferred<void>();
+	it("a replayed onEnter that awaits a validate() it starts at once ends, and so does the operation that replayed it (FINDING-87)", async () => {
 		const validate = vi.fn(() => ({ valid: true }));
 		const onStepEnter = vi.fn();
-		let inner: Promise<unknown> | undefined;
-		let innerSettled = false;
+		let hookEnded = false;
 		let machine!: WizardMachine<Data>;
 		const load = vi
 			.fn<StepLoader<Data>>()
 			.mockRejectedValueOnce(new Error("offline"))
 			.mockResolvedValue({
-				onEnter: () => {
-					inner = machine.validate();
-					void inner.then(() => {
-						innerSettled = true;
-					});
-					return hook.promise;
+				// With the replay's own promise this validation would wait for
+				// the hook that waits for it (FINDING-83 as it was fixed).
+				onEnter: async () => {
+					await machine.validate();
+					hookEnded = true;
 				},
 				validate,
 			});
@@ -1901,24 +1898,26 @@ describe("WIZ-013 lazy steps — concurrent operations wait for the initial-entr
 		));
 		await flush();
 
-		const outer = machine.validate();
+		let outcome: unknown;
+		void machine.goNext().then((result) => {
+			outcome = result;
+		});
 		await flush();
-		expect(inner).toBeDefined();
-		// The entry is not over: nothing validates yet.
-		expect(validate).not.toHaveBeenCalled();
-		expect(innerSettled).toBe(false);
+		await flush();
 
-		hook.resolve();
-		await expect(outer).resolves.toMatchObject({ valid: true });
-		await expect(inner).resolves.toMatchObject({ valid: true });
+		expect(hookEnded).toBe(true);
+		expect(outcome).toBe("done");
+		expect(machine.isBusy).toBe(false);
+		expect(machine.snapshot.currentStepId).toBe("end");
+		expect(onStepEnter.mock.calls.map(([stepId]) => stepId)).toEqual([
+			"start",
+			"end",
+		]);
+		// The hook's validation, then the one of the move.
 		expect(validate).toHaveBeenCalledTimes(2);
-		expect(onStepEnter).toHaveBeenCalledTimes(1);
-		expect(onStepEnter.mock.invocationCallOrder[0]).toBeLessThan(
-			validate.mock.invocationCallOrder[0],
-		);
 	});
 
-	it("a goNext() started inside the replayed onEnter waits for it (FINDING-83)", async () => {
+	it("a goNext() started inside the replayed onEnter leaves only once the replay has ended", async () => {
 		const hook = deferred<void>();
 		const onLeave = vi.fn();
 		const validate = vi.fn(() => ({ valid: true }));

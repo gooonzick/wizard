@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WizardRestoreError } from "../src/errors";
 import {
 	WizardMachine,
@@ -750,10 +750,101 @@ describe("restore() checks the copy it installs (review round 5, FINDING-85)", (
 		const foreign = vm.runInNewContext(`({ name: "foreign" })`) as Data;
 		machine.restore({ ...snapshotOnB(), data: foreign });
 		expect(machine.snapshot.data).toEqual({ name: "foreign" });
-		expect(Object.getPrototypeOf(machine.snapshot.data)).toBe(Object.prototype);
 
 		const bare = Object.assign(Object.create(null), { name: "bare" });
 		machine.restore({ ...snapshotOnB(), data: bare });
 		expect(machine.snapshot.data).toEqual({ name: "bare" });
+	});
+});
+
+describe("restore() where structuredClone answers from another realm (review round 6, FINDING-86)", () => {
+	// A test runner that runs the code in a vm context and hands it the
+	// `structuredClone` of the process (Jest's node environment, the vm pools
+	// of Vitest) gives copies whose prototype is the `Object.prototype` of
+	// the other realm. Simulated here with a cloner made in a vm context.
+	interface ForeignRealm {
+		clone: typeof structuredClone;
+		map: () => object;
+	}
+
+	async function foreignRealm(): Promise<ForeignRealm> {
+		const specifier = "node:vm";
+		const vm: { runInNewContext(code: string): unknown } = await import(
+			/* @vite-ignore */ specifier
+		);
+		return vm.runInNewContext(`({
+			clone: (value) => JSON.parse(JSON.stringify(value)),
+			map: () => new Map([["name", "x"]]),
+		})`) as ForeignRealm;
+	}
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("accepts the payload serialize() produces", async () => {
+		const realm = await foreignRealm();
+		vi.stubGlobal("structuredClone", realm.clone);
+		const { machine } = gatedWizard();
+		const saved = { ...snapshotOnB(), data: { name: "restored" } };
+
+		machine.restore(saved);
+
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.data).toEqual({ name: "restored" });
+		// The copy is of the other realm, as the initial data is there.
+		expect(Object.getPrototypeOf(machine.snapshot.data)).not.toBe(
+			Object.prototype,
+		);
+		expect(machine.serialize().data).toEqual({ name: "restored" });
+	});
+
+	it("the persistence plugin restores a stored draft and keeps it", async () => {
+		const realm = await foreignRealm();
+		vi.stubGlobal("structuredClone", realm.clone);
+		const calls: string[] = [];
+		const stored: PersistedWizardSnapshot<Data> = {
+			envelope: 1,
+			version: 1,
+			savedAt: Date.now(),
+			state: { ...snapshotOnB(), data: { name: "draft" } },
+		};
+		const onRestoreError = vi.fn();
+		const plugin = createPersistencePlugin<Data>({
+			adapter: {
+				load: () => stored,
+				save: () => void calls.push("save"),
+				clear: () => void calls.push("clear"),
+			},
+			onRestoreError,
+		});
+		const { definition } = gatedWizard();
+		const machine = new WizardMachine<Data>(definition, {}, { name: "" }, {}, [
+			plugin,
+		]);
+		const outcome = await plugin.ready;
+		await tick();
+
+		expect(onRestoreError).not.toHaveBeenCalled();
+		expect(outcome.status).toBe("restored");
+		expect(calls).not.toContain("clear");
+		expect(machine.snapshot.currentStepId).toBe("b");
+		expect(machine.snapshot.data).toEqual({ name: "draft" });
+	});
+
+	it("still refuses a copy that is a built-in object of that realm (FINDING-85)", async () => {
+		const realm = await foreignRealm();
+		const { machine, states } = gatedWizard();
+		const before = observable(machine);
+		const changes = states.length;
+		vi.stubGlobal("structuredClone", () => realm.map());
+
+		expect(() =>
+			machine.restore({ ...snapshotOnB(), data: { name: "x" } }),
+		).toThrow(WizardRestoreError);
+		// `serialize()` clones too: observed with the cloner of this realm.
+		vi.unstubAllGlobals();
+		expect(observable(machine)).toEqual(before);
+		expect(states).toHaveLength(changes);
 	});
 });

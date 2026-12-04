@@ -370,8 +370,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * that realm's intrinsic `Object`, whose own `prototype` is it; a prototype
  * that only names `Object` as its constructor is not it (FINDING-79). A
  * built-in object under such a prototype passes here and is refused by the
- * check of its copy (FINDING-85). Never throws: a value that cannot be looked
- * at is not plain.
+ * same check of its copy (FINDING-85, FINDING-86). Never throws: a value
+ * that cannot be looked at is not plain.
  */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	try {
@@ -749,7 +749,7 @@ export class WizardMachine<T extends WizardData> {
 	 * awaits an older replay.
 	 */
 	private initialEntryReplay:
-		| { readonly gen: number; readonly promise: Promise<void> }
+		| { readonly gen: number; promise: Promise<void> }
 		| undefined;
 	/**
 	 * The move whose target is being entered, while it can still be taken
@@ -4668,21 +4668,24 @@ export class WizardMachine<T extends WizardData> {
 	 * session that started it, on a live wizard still on the initial step:
 	 * otherwise nothing more runs.
 	 *
-	 * The replay is published as `initialEntryReplay`, with a promise that
-	 * settles when it ends, before `onEnter` is called: an operation started
-	 * meanwhile, also from inside the hook, waits for it (FINDING-83).
+	 * The replay is published as `initialEntryReplay` before `onEnter` is
+	 * called, so that an operation started meanwhile waits for it. Not one
+	 * that the hook itself starts in the call that enters it: while that call
+	 * is on the stack the published promise is a settled placeholder, and the
+	 * real one, which settles when the replay ends, takes its place when the
+	 * call has returned. A hook may therefore await a `validate()` it starts
+	 * at once; with the real promise that validation would wait for the hook
+	 * that waits for it, for ever (FINDING-87, which reverses FINDING-83).
 	 */
 	private replayInitialEntry(): Promise<void> {
 		this.pendingInitialEntryGen = undefined;
 		const gen = this.generation;
 		const initialStepId = this.definition.initialStepId;
 		let settle!: () => void;
-		const replay = {
-			gen,
-			promise: new Promise<void>((resolve) => {
-				settle = resolve;
-			}),
-		};
+		const ended = new Promise<void>((resolve) => {
+			settle = resolve;
+		});
+		const replay = { gen, promise: Promise.resolve() };
 		this.initialEntryReplay = replay;
 		void this.driveEntry(
 			this.replayedEntry(initialStepId, () => {
@@ -4696,7 +4699,8 @@ export class WizardMachine<T extends WizardData> {
 				!this.isDestroyed &&
 				this.state.currentStepId === initialStepId,
 		);
-		return replay.promise;
+		replay.promise = ended;
+		return ended;
 	}
 
 	/** The steps of a replayed entry (`replayInitialEntry()`). */
@@ -4827,10 +4831,12 @@ export class WizardMachine<T extends WizardData> {
 		}
 		// What is installed is the copy, and a structured clone keeps what a
 		// built-in object is under the prototype of a plain one (a Map, a
-		// Date): the copy itself must be a plain object of this realm
-		// (FINDING-85). A plain record of another realm, or without a
-		// prototype, is copied into one.
-		if (Object.getPrototypeOf(data) !== Object.prototype) {
+		// Date): the copy itself must be a plain object (FINDING-85). Of any
+		// realm: where the code runs in a vm context with the
+		// `structuredClone` of the process (the vm pools of a test runner),
+		// every copy has the `Object.prototype` of the other realm
+		// (FINDING-86).
+		if (!isPlainObject(data)) {
 			throw new WizardRestoreError("Serialized `data` must be a plain object");
 		}
 		const { currentStepId, history, isCompleted, validationErrors } = payload;
