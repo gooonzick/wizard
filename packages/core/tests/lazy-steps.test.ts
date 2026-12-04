@@ -1930,6 +1930,145 @@ describe("WIZ-013 lazy steps — operations started during the initial-entry rep
 		expect(onStepEnter.mock.calls.map((c) => c[0])).toEqual(["start"]);
 	});
 
+	/** start (lazy, replayed): its validator passes only once `onEnter` has finished. */
+	function readyAfterEnter(events: WizardEvents<Data> = {}) {
+		const hook = deferred<void>();
+		let ready = false;
+		const load = vi
+			.fn<StepLoader<Data>>()
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue({
+				onEnter: async () => {
+					await hook.promise;
+					ready = true;
+				},
+				validate: () =>
+					ready
+						? { valid: true }
+						: { valid: false, errors: { name: "not loaded" } },
+			});
+		const { machine } = createMachine(
+			{
+				id: "replay-verdict",
+				initialStepId: "start",
+				steps: {
+					start: { id: "start", load, next: { type: "static", to: "end" } },
+					end: { id: "end" },
+				},
+			},
+			events,
+		);
+		return { machine, hook };
+	}
+
+	it("the validation that replayed the entry writes its verdict, though one that ran during the hook answered first (FINDING-89)", async () => {
+		const onValidation = vi.fn();
+		const { machine, hook } = readyAfterEnter({ onValidation });
+		await flush();
+
+		const starter = machine.validate();
+		await flush();
+		await expect(machine.validate()).resolves.toMatchObject({ valid: false });
+		expect(machine.snapshot.isValid).toBe(false);
+
+		// The starter's validator runs last, after the hook: its verdict is
+		// the one the state shows.
+		hook.resolve();
+		await expect(starter).resolves.toMatchObject({ valid: true });
+		expect(machine.snapshot.isValid).toBe(true);
+		expect(machine.snapshot.validationErrors).toBeUndefined();
+		expect(onValidation.mock.calls.map(([result]) => result.valid)).toEqual([
+			false,
+			true,
+		]);
+	});
+
+	it("a goNext() refused during the hook leaves no stale error once the starter has validated (FINDING-89)", async () => {
+		const { machine, hook } = readyAfterEnter();
+		await flush();
+
+		const starter = machine.validate();
+		await flush();
+		await expect(machine.goNext()).rejects.toThrow(WizardValidationError);
+		expect(machine.getStepStatus("start")).toBe("error");
+
+		hook.resolve();
+		await expect(starter).resolves.toMatchObject({ valid: true });
+		expect(machine.snapshot.isValid).toBe(true);
+		expect(machine.getStepStatus("start")).toBe("active");
+		await expect(machine.goNext()).resolves.toBe("done");
+	});
+
+	it("the replay does not cut off the original entry while it still asks the guards", async () => {
+		const guard = deferred<boolean>();
+		const load = vi
+			.fn<StepLoader<Data>>()
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue({ validate: () => ({ valid: true }) });
+		const { machine } = createMachine({
+			id: "replay-guards",
+			initialStepId: "start",
+			steps: {
+				start: { id: "start", load, next: { type: "static", to: "extra" } },
+				extra: {
+					id: "extra",
+					enabled: () => guard.promise,
+					next: { type: "static", to: "end" },
+				},
+				end: { id: "end" },
+			},
+		});
+		// The load has failed; the original entry is asking the guards.
+		await flush();
+
+		await machine.validate();
+		guard.resolve(false);
+		await flush();
+
+		// The entry that the replay shares its identity with still ends.
+		expect(machine.getStepStatus("extra")).toBe("skipped");
+		expect(machine.snapshot.isEntering).toBe(false);
+	});
+
+	it("a move away that is kept ends the replayed entry: nothing is announced for the step that was left", async () => {
+		const onEnter = parkingHook();
+		const onStepEnter = vi.fn();
+		const load = vi
+			.fn<StepLoader<Data>>()
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue({ onEnter: onEnter.fn });
+		const enterEnd = deferred<void>();
+		const { machine } = createMachine(
+			{
+				id: "replay-kept",
+				initialStepId: "start",
+				steps: {
+					start: { id: "start", load, next: { type: "static", to: "end" } },
+					end: { id: "end", onEnter: () => enterEnd.promise },
+				},
+			},
+			{ onStepEnter },
+		);
+		await flush();
+
+		const starter = machine.validate();
+		await flush();
+		const move = machine.goNext();
+		await flush();
+		// The replayed hook ends while the move is undecided.
+		onEnter.release();
+		await flush();
+		expect(onStepEnter).not.toHaveBeenCalled();
+
+		enterEnd.resolve();
+		await expect(move).resolves.toBe("done");
+		await expect(starter).resolves.toMatchObject({ valid: true });
+		await flush();
+
+		expect(machine.snapshot.currentStepId).toBe("end");
+		expect(onStepEnter.mock.calls.map((c) => c[0])).toEqual(["end"]);
+	});
+
 	/** A wizard whose replayed `onEnter` is `hook`; the replay is started by `validate()`. */
 	function replayWith(hook: (machine: WizardMachine<Data>) => Promise<void>) {
 		const validate = vi.fn(() => ({ valid: true }));

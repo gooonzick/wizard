@@ -1951,8 +1951,9 @@ export class WizardMachine<T extends WizardData> {
 	 * drift during the load and the internal callers (goNext/goTo/submit,
 	 * which check the signal on their own entry) never re-check it mid-flight.
 	 *
-	 * Each call is one **run** with a number of its own (`validationRun`), and
-	 * everything it has to remember is local to it or, for the validation of
+	 * Each call is one **run** with a number of its own (`validationRun`; a
+	 * run that had to wait before its validator takes a new one when it calls
+	 * it), and everything it has to remember is local to it or, for the validation of
 	 * an operation, kept on that operation (`op.validation`): no state is
 	 * shared between two validations in flight.
 	 *
@@ -1981,7 +1982,7 @@ export class WizardMachine<T extends WizardData> {
 	 * looks again, and a superseded run returns the documented result.
 	 */
 	private async runValidation(op?: Operation): Promise<ValidationResult> {
-		const run = ++this.validationRun;
+		let run = ++this.validationRun;
 		// FIX F6: capture the generation so a reset()/cancel() during the awaited
 		// validator supersedes this validation (mirrors isSuperseded).
 		const gen = this.generation;
@@ -2018,6 +2019,15 @@ export class WizardMachine<T extends WizardData> {
 			// later. No validator is started for a session that is over.
 			if (superseded()) {
 				return validationUnavailable();
+			}
+			// A run that waited (for a load, or for the replayed entry of the
+			// first step) and now calls its validator is as new as that call:
+			// a validation that started and answered during the wait is older,
+			// and the verdict of this one is what the state shows (FINDING-89).
+			// A run with nothing to ask (its load failed) keeps its number: of
+			// several that waited for one load, only the latest publishes.
+			if (!result) {
+				run = ++this.validationRun;
 			}
 		}
 

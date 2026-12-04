@@ -69,7 +69,7 @@ When touching data-mutation events specifically (WIZ-010 `onDataChange` /
 2. `wizard-machine.ts`: every hook call site reads the resolved (merged) definition AFTER the
    load it depends on — `initializeFirstStep`, `navigateToStep`, `validate`, `validateAll`,
    `goNext`, `submit` — never a skeleton reference captured before the await (`navigateToStep`
-   reads the departing step right before `onLeave`, after `beforeTransition` and any replay wait)
+   reads the departing step right before `onLeave`, after `beforeTransition`)
 3. `packages/state/src/manager.ts` / `types.ts` / `actions.ts` (`isLoadingStep` mirror,
    `TrackedLoadingFlag`, `preloadStep` action — which swallows failures — and the
    `currentStep` cache refresh) and each binding's loading + actions slices
@@ -104,10 +104,12 @@ Invariants:
   runs its `onLeave` (skeleton or loaded) / `events.onStepLeave` — lifecycle hooks of a step
   run only if it was entered. beforeTransition / afterTransition, history, statuses and the
   target load / entry are unchanged; the commit drops the marker.
-  An in-flight replay is published as `initialEntryReplay` (`{ gen, promise }`, set before
-  `onEnter` runs, cleared when it settles): any `prepareSteps` whose ids include the initial
-  step and `navigateToStep` (right before `onLeave`) await that same promise in its generation
-  instead of proceeding or replaying again; the sync fast path checks it synchronously.
+  Only the operation that starts the replay waits for it (`loadPreparedSteps` awaits the
+  promise of `replayInitialEntry`); nothing else does: an operation that finds the replay
+  running goes on next to it, and the marker is cleared when the replay starts, so it is
+  never replayed again. The replay runs under the identity and the gate of the first step's
+  entry (`initialEntry`, `entryTurn`): a committed move ends it, a move that is taken back
+  gives it back.
   The same skip applies while the initial step's FIRST load is still in flight
   (`initialLoadInFlightGen`, set synchronously in `initializeFirstStep` for a lazy initial
   step, cleared when that load settles): `navigateToStep` checks EITHER marker
