@@ -745,6 +745,14 @@ In 2.0 `WizardState` has `isEntering: boolean`, and every binding's loading slic
 
 **What to change:** code that builds a `WizardState` or a `LoadingState` object literal (a test double, a mock of a binding) adds `isEntering`, and a test that compares a whole loading slice with `toEqual` adds `isEntering: false`. A spinner for the first step that you built from `onStepEnter`, `onReset` and `onError` can use the flag instead.
 
+### No operation waits for the replayed entry of a lazy first step
+
+When the load of a lazy first step fails, the step has not been entered: its `onEnter` and `onStepEnter` run later, in the next operation that validates the step (`validate()`, `canSubmit()`, or the validation of `goNext()`, `goTo()` and `submit()`). In 1.x every operation that used the step while that entry was running waited for its `onEnter`: a second `validate()`, a `goNext()`, a `submit()`, leaving the step. A hook that awaited an operation it had started itself therefore waited for itself. With `onEnter: async () => { await wizard.goNext(); }` the hook never ended, the `validate()` that had started the entry never resolved, and nothing was reported.
+
+In 2.0 only the operation that starts the entry waits for it. Every other operation runs next to the hook, as it does next to the `onEnter` of a first step that loaded at once: a `validate()` runs the validator, a `goNext()` runs `onLeave` and moves. A move that leaves the step ends the entry (`onStepEnter` is not fired for it, also when the user comes back before the hook has settled); a move that is taken back because its target failed to enter gives the entry back, and it goes on where it was.
+
+**What to change:** nothing for a wizard whose first step is not lazy, or whose hooks start no operation. A validator of a lazy first step that needs what `onEnter` prepares must not count on the hook having finished when a second operation validates the step: await the operation that entered the step, or prepare the data in the validator.
+
 ### The context helper types are wizard contexts
 
 In 1.x `RouterContext`, `LoggerContext` and `ApiContext` were interfaces without the index signature of `WizardContext`, so a value of one of them was refused as the context of a wizard (TS2345), and the API reference described other members than the source.

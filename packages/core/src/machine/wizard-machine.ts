@@ -740,18 +740,6 @@ export class WizardMachine<T extends WizardData> {
 	 */
 	private initialLoadInFlightGen: number | undefined;
 	/**
-	 * WIZ-013: the initial step's entry replay (see `replayInitialEntry`) while
-	 * it is in flight, with the generation that started it. Operations of that
-	 * generation that use the initial step (validation's / navigation's
-	 * `prepareSteps`, and `navigateToStep` right before `onLeave`) await this
-	 * same promise instead of proceeding while `onEnter` runs — and never start
-	 * a second replay. Cleared when the replay settles; a new generation never
-	 * awaits an older replay.
-	 */
-	private initialEntryReplay:
-		| { readonly gen: number; promise: Promise<void> }
-		| undefined;
-	/**
 	 * The move whose target is being entered, while it can still be taken
 	 * back (see `serialize()`). Dropped by the end of the entry, and by a
 	 * `reset()` or a `restore()`, which replace the state.
@@ -761,7 +749,9 @@ export class WizardMachine<T extends WizardData> {
 	 * The entry of the first step that `initializeFirstStep()` is running, by
 	 * identity. A committed move takes it away (the user left the step: the
 	 * entry announces nothing more, FINDING-63), and a move that is taken back
-	 * (its target failed to enter) gives it back.
+	 * (its target failed to enter) gives it back. The replay of an entry that
+	 * a failed load skipped (`replayInitialEntry()`) is the same entry, late:
+	 * it goes by the same identity.
 	 */
 	private initialEntry: object | undefined;
 	/**
@@ -3338,21 +3328,10 @@ export class WizardMachine<T extends WizardData> {
 		}
 
 		if (!skipLifecycle) {
-			// WIZ-013: a concurrent validate() may have started replaying the
-			// initial step's entry during the awaits above: the step is left only
-			// once its onEnter has finished.
-			const replay = this.inFlightInitialEntryReplay([
-				this.state.currentStepId,
-			]);
-			if (replay) {
-				await replay;
-				const dropped = this.droppedAs(op);
-				if (dropped) {
-					return dropped;
-				}
-			}
 			// Call onLeave for current step (re-checked here: a concurrent
-			// validate() may have replayed a pending initial entry meanwhile).
+			// validate() may have replayed a pending initial entry meanwhile;
+			// a replay that is still running does not hold the move back, as
+			// an entry made by the constructor does not: FINDING-88).
 			if (!this.isLeavingUnenteredInitialStep()) {
 				// WIZ-013: read the departing step's definition only now — a
 				// concurrent load (e.g. validate() + replay during beforeTransition)
@@ -4533,7 +4512,6 @@ export class WizardMachine<T extends WizardData> {
 		const toLoad = ids.filter((id) => this.needsLoad(id));
 		if (
 			toLoad.length === 0 &&
-			!this.inFlightInitialEntryReplay(ids) &&
 			!(replayPendingEntry && this.isInitialEntryPending(ids))
 		) {
 			return PREPARE_READY;
@@ -4585,14 +4563,11 @@ export class WizardMachine<T extends WizardData> {
 				return { status: "failed", error: failure };
 			}
 		}
-		// Start the pending initial-step entry replay (opt-in), or wait for one
-		// already in flight (started by another operation) before using the step.
-		const replay =
-			replayPendingEntry && this.isInitialEntryPending(ids)
-				? this.replayInitialEntry()
-				: this.inFlightInitialEntryReplay(ids);
-		if (replay) {
-			await replay;
+		// Replay the pending entry of the initial step (opt-in) before the step
+		// is used. Only the operation that starts the replay waits for it: one
+		// that finds it running goes on next to it (FINDING-88).
+		if (replayPendingEntry && this.isInitialEntryPending(ids)) {
+			await this.replayInitialEntry();
 			if (isStale()) {
 				return { status: "stale" };
 			}
@@ -4641,66 +4616,33 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
-	 * WIZ-013: the in-flight initial-entry replay of the current generation, or
-	 * `undefined` (also when `ids` is given and does not include the initial
-	 * step). Synchronous.
-	 */
-	private inFlightInitialEntryReplay(
-		ids?: StepId[],
-	): Promise<void> | undefined {
-		const replay = this.initialEntryReplay;
-		if (
-			replay === undefined ||
-			replay.gen !== this.generation ||
-			(ids !== undefined && !ids.includes(this.definition.initialStepId))
-		) {
-			return undefined;
-		}
-		return replay.promise;
-	}
-
-	/**
 	 * WIZ-013: runs the initial step's skipped entry (loaded `onEnter`, then
-	 * `events.onStepEnter`) at most once, through the same driver and waits
-	 * as the entry it replays (`driveEntry()`). A throwing `onEnter` is
-	 * reported (phase "lifecycle") and skips `onStepEnter`; the caller's
-	 * operation continues either way. Its gate lets it go on only in the
-	 * session that started it, on a live wizard still on the initial step:
-	 * otherwise nothing more runs.
+	 * `events.onStepEnter`) at most once, through the same driver, waits and
+	 * gate as the entry it replays (`driveEntry()`, `entryTurn()`): it is that
+	 * entry, late, and goes by its identity (`initialEntry`). A move that
+	 * leaves the step ends it, a move that is taken back gives it back, and a
+	 * session that ends, ends it. A throwing `onEnter` is reported (phase
+	 * "lifecycle") and skips `onStepEnter`.
 	 *
-	 * The replay is published as `initialEntryReplay` before `onEnter` is
-	 * called, so that an operation started meanwhile waits for it. Not one
-	 * that the hook itself starts in the call that enters it: while that call
-	 * is on the stack the published promise is a settled placeholder, and the
-	 * real one, which settles when the replay ends, takes its place when the
-	 * call has returned. A hook may therefore await a `validate()` it starts
-	 * at once; with the real promise that validation would wait for the hook
-	 * that waits for it, for ever (FINDING-87, which reverses FINDING-83).
+	 * The promise settles when the replay ends, and only the operation that
+	 * started it waits for that (`loadPreparedSteps()`); it goes on either
+	 * way. An operation started meanwhile does not wait: it runs next to the
+	 * replayed `onEnter`, as it would next to the `onEnter` of an entry made
+	 * by the constructor, so a hook may await an operation it starts
+	 * (FINDING-88; until then every operation that used the step waited for
+	 * the replay, and such a hook waited for itself).
 	 */
 	private replayInitialEntry(): Promise<void> {
 		this.pendingInitialEntryGen = undefined;
 		const gen = this.generation;
-		const initialStepId = this.definition.initialStepId;
-		let settle!: () => void;
-		const ended = new Promise<void>((resolve) => {
-			settle = resolve;
+		this.initialEntry ??= {};
+		const entry = this.initialEntry;
+		return new Promise<void>((ended) => {
+			void this.driveEntry(
+				this.replayedEntry(this.definition.initialStepId, ended),
+				() => this.entryTurn(gen, entry),
+			);
 		});
-		const replay = { gen, promise: Promise.resolve() };
-		this.initialEntryReplay = replay;
-		void this.driveEntry(
-			this.replayedEntry(initialStepId, () => {
-				if (this.initialEntryReplay === replay) {
-					this.initialEntryReplay = undefined;
-				}
-				settle();
-			}),
-			() =>
-				this.generation === gen &&
-				!this.isDestroyed &&
-				this.state.currentStepId === initialStepId,
-		);
-		replay.promise = ended;
-		return ended;
 	}
 
 	/** The steps of a replayed entry (`replayInitialEntry()`). */
