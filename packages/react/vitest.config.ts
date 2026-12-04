@@ -14,6 +14,10 @@ export default defineConfig({
 		environment: "jsdom",
 		include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
 		globals: true,
+		// A CI runner with coverage on is several times slower than a local
+		// run: an integration test that takes under a second here ran past the
+		// default 5 s there.
+		testTimeout: 30_000,
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "json", "html"],

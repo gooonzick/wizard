@@ -16,6 +16,10 @@ export default defineConfig({
 		environment: "happy-dom",
 		include: ["tests/**/*.test.ts"],
 		globals: true,
+		// A CI runner with coverage on is several times slower than a local
+		// run: an integration test that takes under a second here ran past the
+		// default 5 s there.
+		testTimeout: 30_000,
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "json", "html"],
