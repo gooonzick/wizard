@@ -349,6 +349,11 @@ describe("fifty-steps: a preload that is still in flight", () => {
 	});
 });
 
+// `process` is read through `globalThis`: this package has no Node types.
+const onCI = Boolean(
+	(globalThis as { process?: { env?: { CI?: string } } }).process?.env?.CI,
+);
+
 describe("fifty-steps: what the wizard costs, timed", () => {
 	it("stays within the budgets", async () => {
 		const [, create100] = await timed(() => {
@@ -422,40 +427,48 @@ describe("fifty-steps: what the wizard costs, timed", () => {
 		await fresh.machine.destroy();
 	});
 
-	it("walks ten times as many steps in far less than a hundred times as long", async () => {
-		// The same kind of wizard at two sizes: linear, one validator per step,
-		// a guard on every tenth step. The best of five runs each, so that a
-		// busy machine does not decide the result.
-		const best = async (steps: number): Promise<number> => {
-			let fastest = Number.POSITIVE_INFINITY;
-			for (let run = 0; run < 5; run++) {
-				const machine = new WizardMachine(linear(steps), {}, { answer: "x" });
-				await tick();
-				const [, elapsed] = await timed(async () => {
-					for (let step = 1; step < steps; step++) {
-						await machine.goNext();
-					}
-				});
-				expect(machine.snapshot.currentStepId).toBe(`s${steps}`);
-				fastest = Math.min(fastest, elapsed);
-				await machine.destroy();
-			}
-			return fastest;
-		};
+	// Not on CI: the suites run there side by side with coverage on, and the
+	// ratio of two wall-clock times went past its bound in one run of three
+	// (664 against 600) with nothing changed. The counts above (notifications
+	// and guard calls per navigation) and the budgets hold there; this
+	// comparison is for a quiet machine.
+	it.skipIf(onCI)(
+		"walks ten times as many steps in far less than a hundred times as long",
+		async () => {
+			// The same kind of wizard at two sizes: linear, one validator per step,
+			// a guard on every tenth step. The best of five runs each, so that a
+			// busy machine does not decide the result.
+			const best = async (steps: number): Promise<number> => {
+				let fastest = Number.POSITIVE_INFINITY;
+				for (let run = 0; run < 5; run++) {
+					const machine = new WizardMachine(linear(steps), {}, { answer: "x" });
+					await tick();
+					const [, elapsed] = await timed(async () => {
+						for (let step = 1; step < steps; step++) {
+							await machine.goNext();
+						}
+					});
+					expect(machine.snapshot.currentStepId).toBe(`s${steps}`);
+					fastest = Math.min(fastest, elapsed);
+					await machine.destroy();
+				}
+				return fastest;
+			};
 
-		const fifty = await best(50);
-		const fiveHundred = await best(500);
+			const fifty = await best(50);
+			const fiveHundred = await best(500);
 
-		// Every move copies the status map and reads the progress, so one move
-		// costs time in proportion to the number of steps and a whole walk
-		// grows with its square: ten times the steps, about a hundred times
-		// the work (measured: 60 to 90 times). A cubic walk would be a
-		// thousand times. The short walk takes a fraction of a millisecond,
-		// so it is counted as half a millisecond at least.
-		expect(fiveHundred / Math.max(fifty, 0.5)).toBeLessThan(600);
-		// And in absolute terms: 500 moves through 500 steps.
-		expect(fiveHundred).toBeLessThan(5000);
-	});
+			// Every move copies the status map and reads the progress, so one move
+			// costs time in proportion to the number of steps and a whole walk
+			// grows with its square: ten times the steps, about a hundred times
+			// the work (measured: 60 to 90 times). A cubic walk would be a
+			// thousand times. The short walk takes a fraction of a millisecond,
+			// so it is counted as half a millisecond at least.
+			expect(fiveHundred / Math.max(fifty, 0.5)).toBeLessThan(600);
+			// And in absolute terms: 500 moves through 500 steps.
+			expect(fiveHundred).toBeLessThan(5000);
+		},
+	);
 });
 
 type Answer = { answer: string };
