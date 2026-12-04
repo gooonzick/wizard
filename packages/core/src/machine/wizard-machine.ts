@@ -850,6 +850,26 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
+	 * Puts a state in the place of the one a session ended with (`reset()`,
+	 * `restore()`), with what belongs to it. Calls no user code.
+	 */
+	private installState(
+		state: InternalState<T>,
+		history: StepId[],
+		visited: Set<StepId>,
+	): void {
+		// WIZ-013: loads of the superseded generation no longer drive the flag.
+		this.loadingStep = false;
+		// The statuses of the new state are its own: an "error" among them is
+		// no mark of a validateAll() of this session.
+		this.errorMarks.clear();
+		this.provisionalMove = undefined;
+		this.stepHistory = history;
+		this.visitedSteps = visited;
+		this.state = state;
+	}
+
+	/**
 	 * Internal state accessor. Writing bumps the state version so the cached
 	 * progress (FIX 10) is invalidated on every state mutation.
 	 */
@@ -859,8 +879,12 @@ export class WizardMachine<T extends WizardData> {
 
 	private set state(next: InternalState<T>) {
 		// A mark of validateAll() that something else has replaced is no longer
-		// its own (see `errorMarks`).
-		if (this.errorMarks.size > 0) {
+		// its own (see `errorMarks`). Only a write of the statuses can have
+		// replaced one: a write of the data carries the same object.
+		if (
+			this.errorMarks.size > 0 &&
+			next.stepStatuses !== this._state.stepStatuses
+		) {
 			for (const stepId of this.errorMarks.keys()) {
 				if (next.stepStatuses[stepId] !== "error") {
 					this.errorMarks.delete(stepId);
@@ -1485,15 +1509,7 @@ export class WizardMachine<T extends WizardData> {
 		const gen = this.generation;
 		const over = () => this.generation !== gen;
 
-		// WIZ-013: loads of the superseded generation no longer drive the flag.
-		this.loadingStep = false;
-		// The statuses of the restored state are its own: an "error" among them
-		// is no mark of a validateAll() of this session.
-		this.errorMarks.clear();
-		this.provisionalMove = undefined;
-		this.stepHistory = prepared.history;
-		this.visitedSteps = prepared.visited;
-		this.state = prepared.state;
+		this.installState(prepared.state, prepared.history, prepared.visited);
 
 		// The validation state comes back as it was serialized: no validator
 		// runs here, and this is the one state change of the restore
@@ -1666,13 +1682,17 @@ export class WizardMachine<T extends WizardData> {
 			this.refuseWrite();
 			return;
 		}
-		this.markDataChanged(changedFields);
 		this.state = {
 			...this.state,
 			data: next,
 			stepStatuses: this.recalculateSkippedStatuses(),
 		};
+		// A write that changes no top-level field is not a change: it is not
+		// announced, and it is no new revision for the operations in flight
+		// (`dataRevision`). The revision is counted before the write is
+		// announced, so whatever a listener starts in response works on it.
 		if (changedFields.length > 0) {
+			this.dataRevision++;
 			this.dataNotifications.push({
 				prev,
 				next,
@@ -1785,18 +1805,6 @@ export class WizardMachine<T extends WizardData> {
 			s.delete(cb);
 			if (s.size === 0) this.fieldWatchers.delete(field);
 		};
-	}
-
-	/**
-	 * Records a write for the operations in flight (see `dataRevision`).
-	 * Called before the write is announced, so whatever a listener starts in
-	 * response already works on the new revision. A write that changes no
-	 * top-level field is not a change: it reaches no `onDataChange` either.
-	 */
-	private markDataChanged(changedFields: readonly unknown[]): void {
-		if (changedFields.length > 0) {
-			this.dataRevision++;
-		}
 	}
 
 	/** Shallow diff of top-level keys (Object.is). Returns changed keys. */
@@ -2092,22 +2100,19 @@ export class WizardMachine<T extends WizardData> {
 				: this.state.stepStatuses,
 		};
 
-		try {
-			this.events.onValidation?.(result);
-		} catch (error) {
-			// A listener that throws must not turn a verdict into a failure, nor
-			// keep the state change from being announced. (Not reported when
-			// the listener ended the session before it threw.)
-			if (superseded()) {
-				return validationUnavailable();
-			}
-			this.handleError(error, "validation");
-		}
-		// The listener, or the error listener that heard of its failure, may
-		// have reset, restored or destroyed the wizard: the verdict belongs to
-		// a session that is over. It is not announced into the one that
-		// follows, and the caller is told that there is none.
-		if (superseded()) {
+		// A listener that throws does not turn a verdict into a failure, nor
+		// keep the state change from being announced. The listener, or the
+		// error listener that heard of its failure, may have reset, restored
+		// or destroyed the wizard: the verdict then belongs to a session that
+		// is over. It is not announced into the one that follows, and the
+		// caller is told that there is none.
+		if (
+			this.observe(
+				() => this.events.onValidation?.(result),
+				"validation",
+				superseded,
+			)
+		) {
 			return validationUnavailable();
 		}
 		this.notifyStateChange();
@@ -2564,66 +2569,7 @@ export class WizardMachine<T extends WizardData> {
 	 * reported with phase `"submit"`.
 	 */
 	async submit(): Promise<NavigationOutcome> {
-		return this.runOperation("submit", async (op) => {
-			if (this.state.isCompleted) {
-				throw new WizardNavigationError("Wizard is already completed");
-			}
-
-			// WIZ-013: a load failure is not a validation failure — load first.
-			// prepareSteps is synchronous when nothing needs loading (no await).
-			const prep = this.prepareSteps(
-				[this.state.currentStepId],
-				[],
-				() => this.isSuperseded(op),
-				false,
-			);
-			if (isPromiseLike(prep)) {
-				const prepared = await prep;
-				if (prepared.status === "stale") {
-					return "superseded";
-				}
-				if (prepared.status === "failed") {
-					throw prepared.error;
-				}
-			}
-
-			// Validate before submit. A reset()/cancel()/restore() during the
-			// awaited validator supersedes this submit, a data change makes it
-			// outdated: either way nothing more runs. An invalid step is marked
-			// and refused (settleValidation).
-			const stopped = this.settleValidation(op, await this.runValidation(op));
-			if (stopped) {
-				return stopped;
-			}
-
-			// WIZ-013: re-read after the load so a lazy step's loaded onSubmit runs.
-			const step = this.currentStep;
-			// Execute step's submit handler
-			if (step.onSubmit) {
-				const returned = await this.runLifecycleHook(step, "onSubmit", () =>
-					this.isDropped(op),
-				);
-				// FIX F5: a reset()/cancel() during onSubmit supersedes this submit;
-				// a data change during it leaves nothing validated to go on with.
-				// Otherwise the patch it returned is applied and announced.
-				const stopped = this.settleSubmit(op, step.id, returned);
-				if (stopped) {
-					return stopped;
-				}
-			}
-
-			// Check if this is the last step
-			const nextStepId = await this.resolveNextStep(() => this.isDropped(op));
-			// FIX F5: the same after resolveNextStep, which may have awaited.
-			const dropped = this.droppedAs(op);
-			if (dropped) {
-				return dropped;
-			}
-			if (!nextStepId) {
-				return this.complete(op);
-			}
-			return "done";
-		});
+		return this.runOperation("submit", (op) => this.advance(op, false));
 	}
 
 	/**
@@ -2707,78 +2653,85 @@ export class WizardMachine<T extends WizardData> {
 	 * Nothing of it is committed, and no further event of it is delivered.
 	 */
 	async goNext(): Promise<NavigationOutcome> {
-		return this.runOperation("navigation", async (op) => {
-			if (this.state.isCompleted) {
-				throw new WizardNavigationError("Wizard is already completed");
-			}
+		return this.runOperation("navigation", (op) => this.advance(op, true));
+	}
 
-			// WIZ-013: a load failure is not a validation failure — load first.
-			// prepareSteps is synchronous when nothing needs loading (no await).
-			const prep = this.prepareSteps(
-				[this.state.currentStepId],
-				[],
-				() => this.isSuperseded(op),
-				false,
+	/**
+	 * The body of `submit()` and of `goNext()`, which differ in their last
+	 * step only: the current step is loaded, validated and submitted
+	 * (`onSubmit`), the way forward is resolved, and without a next step the
+	 * wizard completes. With one, `goNext()` moves there (`move`) and
+	 * `submit()` is done. An `onSubmit` that throws is reported by
+	 * `runOperation` with the phase of the operation: `"submit"` for
+	 * `submit()`, `"transition"` for `goNext()`.
+	 */
+	private async advance(
+		op: Operation,
+		move: boolean,
+	): Promise<OperationOutcome> {
+		if (this.state.isCompleted) {
+			throw new WizardNavigationError("Wizard is already completed");
+		}
+
+		// WIZ-013: a load failure is not a validation failure — load first.
+		// prepareSteps is synchronous when nothing needs loading (no await).
+		const prep = this.prepareSteps(
+			[this.state.currentStepId],
+			[],
+			() => this.isSuperseded(op),
+			false,
+		);
+		if (isPromiseLike(prep)) {
+			const prepared = await prep;
+			if (prepared.status === "stale") {
+				return "superseded";
+			}
+			if (prepared.status === "failed") {
+				throw prepared.error;
+			}
+		}
+
+		// Validate the current step. A reset()/cancel()/restore() during the
+		// awaited validator supersedes the operation, a data change makes it
+		// outdated: either way nothing more runs. An invalid step is marked
+		// and refused (settleValidation).
+		const stopped = this.settleValidation(op, await this.runValidation(op));
+		if (stopped) {
+			return stopped;
+		}
+
+		// WIZ-013: re-read after the load so a lazy step's loaded onSubmit runs.
+		const step = this.currentStep;
+		if (step.onSubmit) {
+			const returned = await this.runLifecycleHook(step, "onSubmit", () =>
+				this.isDropped(op),
 			);
-			if (isPromiseLike(prep)) {
-				const prepared = await prep;
-				if (prepared.status === "stale") {
-					return "superseded";
-				}
-				if (prepared.status === "failed") {
-					throw prepared.error;
-				}
-			}
-
-			// Validate current step: superseded or outdated → stop; invalid →
-			// marked and refused (settleValidation).
-			const stopped = this.settleValidation(op, await this.runValidation(op));
+			// A reset()/cancel() during onSubmit supersedes the operation; a data
+			// change during it leaves nothing validated to go on with. Otherwise
+			// the patch it returned is applied and announced.
+			const stopped = this.settleSubmit(op, step.id, returned);
 			if (stopped) {
 				return stopped;
 			}
+		}
 
-			// Submit current step
-			// DOCUMENT (M-e): an `onSubmit` throw here is not locally caught, so it
-			// bubbles to `runOperation`'s catch and is reported with the phase of a
-			// navigation, `"transition"` — whereas the same throw inside `submit()`
-			// is reported with phase `"submit"`. This phase-label inconsistency
-			// between the two `onSubmit` call sites is a known, accepted-for-release
-			// finding.
-			const currentStep = this.currentStep;
-			if (currentStep.onSubmit) {
-				const returned = await this.runLifecycleHook(
-					currentStep,
-					"onSubmit",
-					() => this.isDropped(op),
-				);
-				// FIX 2: a reset()/cancel() during onSubmit supersedes this
-				// transition; a data change during it leaves nothing validated to
-				// go on with. Otherwise the patch it returned is applied and
-				// announced.
-				const stopped = this.settleSubmit(op, currentStep.id, returned);
-				if (stopped) {
-					return stopped;
-				}
-			}
-
-			// Resolve next step
-			const nextStepId = await this.resolveNextStep(() => this.isDropped(op));
-			// FIX 2: the same after resolveNextStep, which may have awaited: the
-			// resolver decided on data the wizard no longer holds.
-			const dropped = this.droppedAs(op);
-			if (dropped) {
-				return dropped;
-			}
-			if (!nextStepId) {
-				// No next step - we're at the end
-				return this.complete(op);
-			}
-
-			// Navigate to next step
-			const outcome = await this.navigateToStep(op, nextStepId, "next");
-			this.debug(`Navigated to next step: ${nextStepId}`);
-			return outcome;
-		});
+		const nextStepId = await this.resolveNextStep(() => this.isDropped(op));
+		// The same after resolveNextStep, which may have awaited: the resolver
+		// decided on data the wizard no longer holds.
+		const dropped = this.droppedAs(op);
+		if (dropped) {
+			return dropped;
+		}
+		if (!nextStepId) {
+			// No next step: the end of the wizard.
+			return this.complete(op);
+		}
+		if (!move) {
+			return "done";
+		}
+		const outcome = await this.navigateToStep(op, nextStepId, "next");
+		this.debug(`Navigated to next step: ${nextStepId}`);
+		return outcome;
 	}
 
 	/**
@@ -3363,36 +3316,33 @@ export class WizardMachine<T extends WizardData> {
 				}
 				// An observer: a throw is reported, and the step is left all
 				// the same.
-				const leaveFailure = this.callObserver(() =>
-					this.events.onStepLeave?.(fromStepId, this.state.data),
-				);
 				// The last call into user code before the commit, and a listener:
 				// it can reset, restore, cancel or destroy the wizard, or write
-				// its data, and returns straight into the lines below.
-				const droppedByListener = this.droppedAs(op);
+				// its data.
+				const droppedByListener = this.observeFor(op, () =>
+					this.events.onStepLeave?.(fromStepId, this.state.data),
+				);
 				if (droppedByListener) {
 					return droppedByListener;
-				}
-				if (leaveFailure) {
-					this.handleError(leaveFailure.error, "transition");
-					const droppedByReport = this.droppedAs(op);
-					if (droppedByReport) {
-						return droppedByReport;
-					}
 				}
 			}
 		}
 
-		// What the commit changes, for a target whose onEnter fails.
-		const beforeMove: MoveRecord<T> = {
-			state: this.state,
-			history: [...this.stepHistory],
-			targetWasVisited: this.visitedSteps.has(stepId),
-			pendingInitialEntryGen: this.pendingInitialEntryGen,
-			errorMarks: new Map(this.errorMarks),
-			initialEntry: this.initialEntry,
-			enteringGen: this.enteringGen,
-		};
+		// What the commit changes, for a target whose onEnter fails: taken only
+		// for a move that enters its target, the only one that can be taken
+		// back.
+		const beforeMove: MoveRecord<T> | undefined =
+			!skipLifecycle && targetStep.onEnter
+				? {
+						state: this.state,
+						history: [...this.stepHistory],
+						targetWasVisited: this.visitedSteps.has(stepId),
+						pendingInitialEntryGen: this.pendingInitialEntryGen,
+						errorMarks: new Map(this.errorMarks),
+						initialEntry: this.initialEntry,
+						enteringGen: this.enteringGen,
+					}
+				: undefined;
 
 		// The commit: from here on the step has been left. The validation state
 		// is reset for the step the wizard arrives on, so a validation of the
@@ -3454,7 +3404,7 @@ export class WizardMachine<T extends WizardData> {
 		// Call onEnter for new step
 		let enterFailure: { error: unknown } | undefined;
 		if (!skipLifecycle) {
-			if (targetStep.onEnter) {
+			if (beforeMove) {
 				// Until the target has been entered the move can be taken back:
 				// `serialize()` reports the state of before it meanwhile.
 				const provisional: ProvisionalMove<T> = {
@@ -3839,26 +3789,24 @@ export class WizardMachine<T extends WizardData> {
 		}
 
 		const initialStepId = this.definition.initialStepId;
-		// WIZ-013: loads of the superseded generation no longer drive the flag.
-		this.loadingStep = false;
 		// The state change of this reset already says that the first step is
 		// being entered (`isEntering`); `initializeFirstStep()` ends it.
 		if (this.entryWillWait()) {
 			this.enteringGen = gen;
 		}
-		this.errorMarks.clear();
-		this.provisionalMove = undefined;
-		this.stepHistory = [initialStepId];
-		this.visitedSteps = new Set([initialStepId]);
-		this.state = {
-			currentStepId: initialStepId,
-			data: this.cloneData(this.initialData),
-			isValid: true,
-			isCompleted: false,
-			canGoBack: false,
-			validationErrors: undefined,
-			stepStatuses: this.initializeStepStatuses(),
-		};
+		this.installState(
+			{
+				currentStepId: initialStepId,
+				data: this.cloneData(this.initialData),
+				isValid: true,
+				isCompleted: false,
+				canGoBack: false,
+				validationErrors: undefined,
+				stepStatuses: this.initializeStepStatuses(),
+			},
+			[initialStepId],
+			new Set([initialStepId]),
+		);
 
 		this.notifyStateChange();
 		if (over()) {
@@ -3867,15 +3815,8 @@ export class WizardMachine<T extends WizardData> {
 		// An observer: a throw is reported, and the reset goes on (the
 		// plugins hear of it, the first step is entered and `isEntering` goes
 		// off again).
-		const resetFailure = this.callObserver(() => this.events.onReset?.());
-		if (over()) {
+		if (this.observe(() => this.events.onReset?.(), "lifecycle", over)) {
 			return;
-		}
-		if (resetFailure) {
-			this.handleError(resetFailure.error, "lifecycle");
-			if (over()) {
-				return;
-			}
 		}
 		// WIZ-007: dispatch plugin onReset (isolated). Fires for reset() and, via
 		// cancel()'s implicit reset(), for cancel() too. Do NOT dispatch in cancel().
@@ -4151,10 +4092,7 @@ export class WizardMachine<T extends WizardData> {
 			this.events.onComplete?.(payload),
 		);
 		if (completeFailure && !this.isSuperseded(op)) {
-			this.handleError(
-				completeFailure.error,
-				op.kind === "submit" ? "submit" : "transition",
-			);
+			this.handleError(completeFailure.error, this.phaseOf(op));
 		}
 		// Not after a teardown or a reset inside `onComplete`: the report would
 		// be made against a session that is over.
@@ -4279,20 +4217,9 @@ export class WizardMachine<T extends WizardData> {
 			}
 		}
 		// An observer: a throw is reported, and the operation goes on.
-		const submitFailure = this.callObserver(() =>
+		return this.observeFor(op, () =>
 			this.events.onSubmit?.(stepId, this.state.data),
 		);
-		const droppedByListener = this.droppedAs(op);
-		if (droppedByListener) {
-			return droppedByListener;
-		}
-		if (submitFailure) {
-			this.handleError(
-				submitFailure.error,
-				op.kind === "submit" ? "submit" : "transition",
-			);
-		}
-		return this.droppedAs(op);
 	}
 
 	/**
@@ -4733,6 +4660,49 @@ export class WizardMachine<T extends WizardData> {
 	}
 
 	/**
+	 * The whole rule for an observer outside an operation: calls it, reports
+	 * what it threw unless it ended the session first, and says whether the
+	 * session is over (`over`), which is asked after the call and again after
+	 * the report, user code as well.
+	 */
+	private observe(
+		call: () => void,
+		phase: ErrorContext<T>["phase"],
+		over: () => boolean,
+	): boolean {
+		const failure = this.callObserver(call);
+		if (over() || !failure) {
+			return over();
+		}
+		this.handleError(failure.error, phase);
+		return over();
+	}
+
+	/**
+	 * The same rule for a listener that an operation calls before its commit:
+	 * the outcome the operation is dropped with (the listener, or the report
+	 * of its failure, ended the session or wrote the data), or `undefined`
+	 * when it goes on.
+	 */
+	private observeFor(
+		op: Operation,
+		call: () => void,
+	): OperationOutcome | undefined {
+		const failure = this.callObserver(call);
+		const dropped = this.droppedAs(op);
+		if (dropped || !failure) {
+			return dropped;
+		}
+		this.handleError(failure.error, this.phaseOf(op));
+		return this.droppedAs(op);
+	}
+
+	/** The phase an operation's failures are reported with. */
+	private phaseOf(op: Operation): "submit" | "transition" {
+		return op.kind === "submit" ? "submit" : "transition";
+	}
+
+	/**
 	 * Notifies about state change
 	 */
 	private notifyStateChange(): void {
@@ -5038,24 +5008,26 @@ export class WizardMachine<T extends WizardData> {
 	 */
 	private recalculateSkippedStatuses(): Record<StepId, StepStatus> {
 		const current = this.state.stepStatuses;
-		let changed = false;
-		const updated: Record<StepId, StepStatus> = { ...current };
+		const steps = this.definition.steps;
+		// Called for every write of the data: the statuses are copied only
+		// when one of them changes.
+		let updated: Record<StepId, StepStatus> | undefined;
 
-		for (const [stepId, step] of Object.entries(this.definition.steps)) {
-			if (typeof step.enabled !== "boolean") {
+		for (const stepId of Object.keys(steps)) {
+			const enabled = steps[stepId].enabled;
+			if (typeof enabled !== "boolean") {
 				continue;
 			}
-			const shouldBeSkipped = !step.enabled;
-			if (shouldBeSkipped && current[stepId] !== "skipped") {
+			if (!enabled && current[stepId] !== "skipped") {
+				updated ??= { ...current };
 				updated[stepId] = "skipped";
-				changed = true;
-			} else if (!shouldBeSkipped && current[stepId] === "skipped") {
+			} else if (enabled && current[stepId] === "skipped") {
+				updated ??= { ...current };
 				updated[stepId] = "pristine";
-				changed = true;
 			}
 		}
 
-		return changed ? updated : current;
+		return updated ?? current;
 	}
 
 	/**
@@ -5492,7 +5464,7 @@ export class WizardMachine<T extends WizardData> {
 			// backstop): reported while its session lasts, never rethrown.
 			if (op.announced) {
 				if (!this.isSuperseded(op)) {
-					this.handleError(error, kind === "submit" ? "submit" : "transition");
+					this.handleError(error, this.phaseOf(op));
 				}
 				return "done";
 			}
@@ -5510,7 +5482,7 @@ export class WizardMachine<T extends WizardData> {
 				!isInstanceOf(error, WizardValidationError) &&
 				!this.isReportedLoadError(error)
 			) {
-				this.handleError(error, kind === "submit" ? "submit" : "transition");
+				this.handleError(error, this.phaseOf(op));
 			}
 			throw error;
 		} finally {
